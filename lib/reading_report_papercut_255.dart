@@ -53,7 +53,7 @@ class _PaperCutPosterComposer extends _ReferencePosterComposer {
     y += 20;
     y +=
         printText(
-          options.signature ? '$readingExportBrandName / WENKU8' : name,
+          options.signature ? readingExportBrandName : name,
           32,
           y,
           width: 536,

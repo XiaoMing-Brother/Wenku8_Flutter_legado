@@ -125,7 +125,7 @@ class _ArchivePosterComposer extends _ReferencePosterComposer {
     y += 27;
     y +=
         printText(
-          options.signature ? '$readingExportBrandName / WENKU8' : name,
+          options.signature ? readingExportBrandName : name,
           32,
           y,
           width: 536,
@@ -716,9 +716,7 @@ class _NightPosterComposer extends _ReferencePosterComposer {
     _nightMoon(550, y - 18, 16);
     y +=
         printText(
-          options.signature
-              ? '$readingExportBrandName / WENKU8 · 私人阅读报告'
-              : name,
+          options.signature ? '$readingExportBrandName · 私人阅读报告' : name,
           32,
           y,
           width: 536,

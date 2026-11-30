@@ -933,7 +933,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           title: appText(context, '还没有书源'),
           message: appText(
             context,
-            '从右上角导入阅读（Legado）格式的书源 JSON 后，搜索结果会和文库结果一起显示。',
+            '从右上角导入阅读（Legado）格式的书源 JSON 后，搜索结果会和官方站点结果一起显示。',
           ),
         )
       : ContentNotice(

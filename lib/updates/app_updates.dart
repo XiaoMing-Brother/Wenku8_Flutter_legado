@@ -7,8 +7,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../legacy_transport.dart';
-
 export 'current_release_content.dart'
     show currentReleaseNotes, publicReleaseNotes;
 
@@ -21,8 +19,8 @@ const updateRepository = String.fromEnvironment(
   'UPDATE_REPOSITORY',
   defaultValue: defaultUpdateRepository,
 );
-const currentAppVersion = '0.5.25.261127.1421';
-const currentAppBuild = 2026127026;
+const currentAppVersion = '0.5.26.261130.1024';
+const currentAppBuild = 2026130027;
 
 class ReleaseVersion implements Comparable<ReleaseVersion> {
   const ReleaseVersion(this.parts, [this.build = 0]);
@@ -610,11 +608,7 @@ class AppUpdates extends ChangeNotifier {
        platform = platform ?? AndroidUpdatePlatform(),
        _directory = directory ?? getTemporaryDirectory,
        _clock = clock ?? DateTime.now,
-       _networkPriority =
-           networkPriority ??
-           (Platform.isAndroid
-               ? LegacyTransport.setUpdatePriority
-               : (_) async {});
+       _networkPriority = networkPriority ?? ((_) async {});
   final SharedPreferences preferences;
   final bool packageUpdates;
 

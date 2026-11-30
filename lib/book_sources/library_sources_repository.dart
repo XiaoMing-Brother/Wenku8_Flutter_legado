@@ -9,19 +9,23 @@ import '../official_books.dart';
 import '../tag_catalogue.dart';
 import 'book_source_repository.dart';
 
-/// Routes the app's existing library contract to the built-in Wenku source and
-/// the optional Legado book-source engine.
+/// Routes the app's existing library contract to the official catalogue and the
+/// optional Legado book-source engine.
 ///
-/// Discovery stays on Wenku. Search is the only merged surface so importing a
+/// Search merges official-site results with book-source results; importing a
 /// book source never changes the home catalogue or its paging.
 class LibrarySourcesRepository extends NovelRepository
     implements ProgressiveTagCatalogue, ProgressiveNovelSearch {
-  LibrarySourcesRepository({required this.library, required this.bookSources,
-    this.officialSearch = OfficialBookService.search});
+  LibrarySourcesRepository({
+    required this.library,
+    required this.bookSources,
+    this.officialSearch = OfficialBookService.search,
+  });
 
   final NovelRepository library;
   final BookSourceRepository bookSources;
-  final Future<OfficialRankingPage> Function(OfficialSite, String, int) officialSearch;
+  final Future<OfficialRankingPage> Function(OfficialSite, String, int)
+  officialSearch;
   final Map<String, _SourceSearchSession> _sourceSearches = {};
   String? _scopeSignature;
   int _searchGeneration = 0;
@@ -67,7 +71,12 @@ class LibrarySourcesRepository extends NovelRepository
     BookSearchField field = BookSearchField.all,
     int page = 1,
     bool refresh = false,
-  }) => searchFilteredPageProgressively(query, field: field, page: page, refresh: refresh);
+  }) => searchFilteredPageProgressively(
+    query,
+    field: field,
+    page: page,
+    refresh: refresh,
+  );
 
   @override
   Future<NovelPage> searchFilteredPageProgressively(
@@ -89,7 +98,10 @@ class LibrarySourcesRepository extends NovelRepository
       if (generation == _searchGeneration && current?.call() != false) {
         onProgress?.call(
           NovelSearchProgress(
-            items: _officialFirst(primaryResult?.items, latestSourceProgress?.items ?? const []),
+            items: _officialFirst(
+              primaryResult?.items,
+              latestSourceProgress?.items ?? const [],
+            ),
             completedSources: latestSourceProgress?.completedSources ?? 0,
             totalSources: latestSourceProgress?.totalSources ?? 0,
             officialItems: primaryResult?.items ?? const [],
@@ -97,16 +109,19 @@ class LibrarySourcesRepository extends NovelRepository
         );
       }
     }
+
     void acceptPrimary(NovelPage result) {
       primaryResult = result;
       publish();
     }
+
     void progress(NovelSearchProgress value) {
       latestSourceProgress = value;
       publish();
     }
+
     return _searchPrimaryThenSources(
-      () => _searchOfficial(query, field, page, refresh, acceptPrimary),
+      () => _searchOfficial(query, field, page, acceptPrimary),
       () => field == BookSearchField.all
           ? _sourceSearchPage(query, page, onProgress: progress)
           : _filteredSourcePage(
@@ -120,47 +135,66 @@ class LibrarySourcesRepository extends NovelRepository
     );
   }
 
-  Future<NovelPage> _searchOfficial(String query, BookSearchField field, int page,
-      bool refresh, void Function(NovelPage) publish) async {
+  Future<NovelPage> _searchOfficial(
+    String query,
+    BookSearchField field,
+    int page,
+    void Function(NovelPage) publish,
+  ) async {
     if (!bookSources.searchScope.isAll || query.trim().isEmpty) {
       return NovelPage(items: const [], page: page, totalPages: page);
     }
     final sites = OfficialBookService.searchSites;
     final pages = <OfficialSite, NovelPage>{};
     final failures = <String, Object>{};
-    NovelPage? wenku;
     final pattern = BookSearch(query, field: field);
     NovelPage snapshot() {
-      final available = [for (final site in sites) ?pages[site], ?wenku];
-      return NovelPage(items: [for (final result in available) ...result.items], page: page,
-        totalPages: available.fold<int>(page, (highest, result) => math.max(highest, result.totalPages ?? (result.hasMore ? page + 1 : page))),
-        searchFailures: wenku?.searchFailures ?? const {}, sourceFailures: Map.of(failures));
+      final available = [for (final site in sites) ?pages[site]];
+      return NovelPage(
+        items: [for (final result in available) ...result.items],
+        page: page,
+        totalPages: available.fold<int>(
+          page,
+          (highest, result) => math.max(
+            highest,
+            result.totalPages ?? (result.hasMore ? page + 1 : page),
+          ),
+        ),
+        sourceFailures: Map.of(failures),
+      );
     }
+
     Future<void> loadSite(OfficialSite site) async {
       try {
-        final result = await officialSearch(site, query.trim(), page).timeout(const Duration(seconds: 8));
-        pages[site] = NovelPage(page: page, totalPages: result.hasMore ? page + 1 : page,
-          items: [for (final book in result.books)
-            if (field == BookSearchField.all || pattern.matches(title: book.title, author: book.author, tags: book.kind)) book.toNovel()]);
+        final result = await officialSearch(
+          site,
+          query.trim(),
+          page,
+        ).timeout(const Duration(seconds: 8));
+        pages[site] = NovelPage(
+          page: page,
+          totalPages: result.hasMore ? page + 1 : page,
+          items: [
+            for (final book in result.books)
+              if (field == BookSearchField.all ||
+                  pattern.matches(
+                    title: book.title,
+                    author: book.author,
+                    tags: book.kind,
+                  ))
+                book.toNovel(),
+          ],
+        );
       } on Object catch (error) {
         failures['${site.label}官方'] = error;
       }
       publish(snapshot());
     }
-    Future<void> loadWenku() async {
-      try {
-        wenku = await (field == BookSearchField.all
-            ? library.searchPage(query, page: page, refresh: refresh)
-            : library.searchFilteredPage(query, field: field, page: page, refresh: refresh));
-      } on OnlineComponentUnavailable {
-        return;
-      } on Object catch (error) {
-        failures['轻小说文库'] = error;
-      }
-      publish(snapshot());
-    }
-    await Future.wait([loadWenku(),
-      if (field != BookSearchField.tags && field != BookSearchField.id && !query.trimLeft().startsWith('#'))
+
+    await Future.wait([
+      if (field != BookSearchField.tags &&
+          field != BookSearchField.id &&
+          !query.trimLeft().startsWith('#'))
         for (final site in sites) loadSite(site),
     ]);
     return snapshot();
@@ -171,12 +205,14 @@ class LibrarySourcesRepository extends NovelRepository
     String author, {
     int page = 1,
     bool refresh = false,
-  }) => _searchPrimaryThenSources(
-    () => library.authorPage(author, page: page, refresh: refresh),
-    () =>
-        _filteredSourcePage(author, field: BookSearchField.author, page: page),
-    page,
-  );
+  }) =>
+      // 作者页与搜索页共用同一入口：官方站点与书源一起按“作者”字段检索。
+      searchFilteredPageProgressively(
+        author,
+        field: BookSearchField.author,
+        page: page,
+        refresh: refresh,
+      );
 
   Future<NovelPage> _filteredSourcePage(
     String query, {
@@ -360,7 +396,6 @@ class LibrarySourcesRepository extends NovelRepository
     final failures = <String, Object>{
       ...?primary?.sourceFailures,
       ...?external?.sourceFailures,
-      '轻小说文库': ?primaryFailure,
       '书源': ?externalError,
     };
     return NovelPage(
@@ -414,24 +449,15 @@ class LibrarySourcesRepository extends NovelRepository
     bool refresh = false,
     bool Function()? current,
     TagProgressCallback? onProgress,
-  }) {
-    final catalogue = library;
-    if (catalogue is ProgressiveTagCatalogue) {
-      return (catalogue as ProgressiveTagCatalogue).tagPage(
+  }) =>
+      // 标签页复用搜索链路，按关键词检索官方站点与书源，不再依赖旧文库
+      // 的分类接口；标签仅作为入口，检索结果与书籍搜索保持一致。
+      searchFilteredPageProgressively(
         tag,
         page: page,
         refresh: refresh,
         current: current,
-        onProgress: onProgress,
       );
-    }
-    return library.searchFilteredPage(
-      tag,
-      field: BookSearchField.tags,
-      page: page,
-      refresh: refresh,
-    );
-  }
 }
 
 class _SourceSearchSession {

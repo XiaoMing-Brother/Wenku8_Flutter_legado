@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'book_group_manager_page.dart';
 import 'feature_pages.dart' show confirmNovelAction;
 import 'local_library_preferences.dart';
 import 'catalog.dart';
@@ -13,7 +14,9 @@ Future<void> showBookCategories(
   bool shelf = false,
   bool reduceMotion = false,
   Iterable<Novel> books = const [],
+  Iterable<int> bookIds = const [],
   int unknownAuthorCount = 0,
+  Map<String, int> Function()? categoryCounts,
 }) async {
   final selected = shelf ? organization.shelfSelected : organization.selected;
   final result = await showJellySheet<String>(
@@ -29,8 +32,7 @@ Future<void> showBookCategories(
           const ArchiveSection(title: '书籍分类', code: 'LIBRARY / CATEGORIES'),
           const SizedBox(height: 16),
           for (final entry in {
-            LocalLibraryPreferences.all: '全部书籍',
-            LocalLibraryPreferences.unfiled: '未分类',
+            ...LocalLibraryPreferences.builtinCategories,
             ...organization.groups,
           }.entries)
             Padding(
@@ -70,6 +72,12 @@ Future<void> showBookCategories(
             child: const AppText('按作者分类'),
           ),
           const SizedBox(height: 12),
+          GlassTextButton(
+            key: const ValueKey('category-manage'),
+            onPressed: () => Navigator.pop(sheet, '_manage'),
+            child: const AppText('管理分类'),
+          ),
+          const SizedBox(height: 12),
           GlassPillButton(
             icon: CupertinoIcons.plus,
             label: '新建分类',
@@ -81,7 +89,17 @@ Future<void> showBookCategories(
   );
   if (!context.mounted || result == null) return;
   try {
-    if (result == '_authors') {
+    if (result == '_manage') {
+      await openBookGroupManager(
+        context,
+        organization: organization,
+        reduceMotion: reduceMotion,
+        bookIds: bookIds.isNotEmpty
+            ? bookIds
+            : [for (final book in books) book.id],
+        categoryCounts: categoryCounts,
+      );
+    } else if (result == '_authors') {
       final counts = <String, int>{};
       for (final book in books) {
         final author = LocalLibraryPreferences.authorName(book.author);
@@ -138,7 +156,7 @@ Future<void> showBookCategories(
         context: context,
         reduceMotion: reduceMotion,
         heightFactor: .58,
-        builder: (_) => _CategoryNameSheet(
+        builder: (_) => BookCategoryNameSheet(
           organization: organization,
           id: result == '_new' ? null : result.substring(7),
         ),
@@ -189,6 +207,11 @@ Future<String?> chooseBookCategory(
         for (final entry in {
           LocalLibraryPreferences.unfiled: '未分类',
           ...organization.groups,
+          // 当前书籍所在分类被隐藏时仍显示，避免用户看不到归属。
+          if (current.length == 1 &&
+              current.single != LocalLibraryPreferences.unfiled &&
+              !organization.groups.containsKey(current.single))
+            current.single: organization.nameOf(current.single),
         }.entries)
           GlassTextButton(
             selected: current.length == 1 && current.single == entry.key,
@@ -209,7 +232,7 @@ Future<String?> chooseBookCategory(
     context: context,
     reduceMotion: reduceMotion,
     heightFactor: .58,
-    builder: (_) => _CategoryNameSheet(organization: organization),
+    builder: (_) => BookCategoryNameSheet(organization: organization),
   );
   if (!context.mounted) return null;
   return chooseBookCategory(
@@ -220,17 +243,17 @@ Future<String?> chooseBookCategory(
   );
 }
 
-class _CategoryNameSheet extends StatefulWidget {
-  const _CategoryNameSheet({required this.organization, this.id});
+class BookCategoryNameSheet extends StatefulWidget {
+  const BookCategoryNameSheet({super.key, required this.organization, this.id});
   final LocalLibraryPreferences organization;
   final String? id;
   @override
-  State<_CategoryNameSheet> createState() => _CategoryNameSheetState();
+  State<BookCategoryNameSheet> createState() => _BookCategoryNameSheetState();
 }
 
-class _CategoryNameSheetState extends State<_CategoryNameSheet> {
+class _BookCategoryNameSheetState extends State<BookCategoryNameSheet> {
   late final text = TextEditingController(
-    text: widget.id == null ? '' : widget.organization.groups[widget.id],
+    text: widget.id == null ? '' : widget.organization.allGroups[widget.id],
   );
   bool busy = false;
   @override

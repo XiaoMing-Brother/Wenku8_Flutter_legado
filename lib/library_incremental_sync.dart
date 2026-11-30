@@ -277,6 +277,8 @@ class LibraryIncrementalSync extends ChangeNotifier {
     final nextOrganization = LocalLibraryPreferences.validateOrganization({
       'version': 1,
       'groups': groups,
+      'groupOrder': organization['groupOrder'],
+      'groupOrderAt': organization['groupOrderAt'],
       'assignments': assignments,
     });
     final updates = <int, List<ReaderBookmark>>{

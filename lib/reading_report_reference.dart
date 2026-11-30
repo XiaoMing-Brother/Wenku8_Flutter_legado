@@ -841,9 +841,7 @@ class _ReferencePosterComposer extends _ReportArtDirectionComposer
         17;
     top +=
         printText(
-          options.signature
-              ? '$readingExportBrandName / WENKU8 · 私人阅读报告'
-              : name,
+          options.signature ? '$readingExportBrandName · 私人阅读报告' : name,
           32,
           top,
           width: 536,

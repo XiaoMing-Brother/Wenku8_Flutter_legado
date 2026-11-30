@@ -1,6 +1,7 @@
 import 'library_state.dart';
 import 'offline_repository.dart';
 import 'local_library_preferences.dart';
+import 'book_identity.dart';
 import 'catalog.dart';
 import 'pending_book.dart';
 
@@ -47,8 +48,48 @@ bool bookshelfMatchesCategory(
         ) ==
         author;
   }
-  return selected == LocalLibraryPreferences.all ||
-      state.organization.groupOf(id) == selected;
+  switch (selected) {
+    case LocalLibraryPreferences.all:
+      return true;
+    case LocalLibraryPreferences.local:
+      return isLocalBook(id);
+    case LocalLibraryPreferences.unread:
+      return !state.hasRead(id);
+    case LocalLibraryPreferences.reading:
+      return state.hasRead(id) && !_finishedCategory(id, state, book);
+    case LocalLibraryPreferences.finished:
+      return _finishedCategory(id, state, book);
+  }
+  return state.organization.groupOf(id) == selected;
+}
+
+bool _finishedCategory(int id, LibraryState state, Novel? book) {
+  final target = book ?? state.cachedNovel(id);
+  return target != null && state.finishedReading(target);
+}
+
+/// 内置分类与自定义分组的本数统计，供分类管理页显示。
+Map<String, int> countShelfCategories(
+  Iterable<int> ids,
+  LibraryState state, {
+  Novel? Function(int id)? bookOf,
+}) {
+  final counts = <String, int>{
+    for (final id in LocalLibraryPreferences.builtinCategories.keys) id: 0,
+  };
+  for (final id in ids) {
+    final book = bookOf?.call(id) ?? state.cachedNovel(id);
+    for (final category in LocalLibraryPreferences.builtinCategories.keys) {
+      // 未分类由下方按归类统计，避免重复计数。
+      if (category == LocalLibraryPreferences.unfiled) continue;
+      if (bookshelfMatchesCategory(id, state, book: book, category: category)) {
+        counts[category] = counts[category]! + 1;
+      }
+    }
+    final group = state.organization.groupOf(id);
+    counts[group] = (counts[group] ?? 0) + 1;
+  }
+  return counts;
 }
 
 bool bookshelfMatchesSource(

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'catalog.dart';
+import 'book_identity.dart';
 import 'book_search.dart';
 import 'book_text_encoding.dart';
 import 'local_import_options.dart';
@@ -24,7 +25,23 @@ class LocalLibraryPreferences extends ChangeNotifier {
   LocalLibraryPreferences(this.preferences);
   static const key = 'localLibraryView.v1';
   static const all = '_all', unfiled = '_unfiled';
+  static const finished = '_reading:finished',
+      unread = '_reading:unread',
+      reading = '_reading:reading',
+      local = '_source:local';
   static const _authorPrefix = '_author:';
+  /// 默认分类；除自定义分组外始终出现在分类选择器里。
+  static const builtinCategories = <String, String>{
+    all: '全部书籍',
+    finished: '已读完',
+    unread: '未读',
+    reading: '在读',
+    local: '本地',
+    unfiled: '未分类',
+  };
+  static bool isBuiltin(String id) => builtinCategories.containsKey(id);
+  static bool isReadingFilter(String id) =>
+      id == finished || id == unread || id == reading;
   static String authorName(String value) {
     final name = value.trim().replaceAll(RegExp(r'\s+'), ' ');
     return name.isEmpty || name == '本地书籍' ? '未知作者' : name;
@@ -44,11 +61,30 @@ class LocalLibraryPreferences extends ChangeNotifier {
     }
   }
 
-  bool matchesCategory(Novel book, String category) {
+  bool matchesCategory(
+    Novel book,
+    String category, {
+    bool Function(int id)? hasRead,
+    bool Function(Novel book)? finishedReading,
+    bool Function(int id)? isLocal,
+  }) {
     if (categoryAuthor(category) case final author?) {
       return authorName(book.author) == author;
     }
-    return category == all || groupOf(book.id) == category;
+    switch (category) {
+      case all:
+        return true;
+      case local:
+        return isLocal?.call(book.id) ?? isLocalBook(book.id);
+      case unread:
+        return !(hasRead?.call(book.id) ?? false);
+      case reading:
+        return (hasRead?.call(book.id) ?? false) &&
+            !(finishedReading?.call(book) ?? false);
+      case finished:
+        return finishedReading?.call(book) ?? false;
+    }
+    return groupOf(book.id) == category;
   }
 
   final SharedPreferences preferences;
@@ -62,6 +98,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
   String readingFilter = 'all';
   String shelfSelected = all;
   final Map<String, Map<String, dynamic>> _groups = {};
+  List<String> _groupOrder = [];
+  int _groupOrderAt = 0;
   final Map<int, Map<String, dynamic>> _assignments = {};
   final _assignmentRevisions = <int, int>{};
   int _nextAssignmentRevision = 0;
@@ -69,11 +107,31 @@ class LocalLibraryPreferences extends ChangeNotifier {
   Future<void> _writes = Future.value();
   bool _disposed = false;
 
+  /// 自定义分组的稳定顺序；旧数据没有记录顺序时按加载顺序追加。
+  List<String> get orderedGroups {
+    final seen = <String>{};
+    return [
+      for (final id in _groupOrder)
+        if (_hasGroup(id) && seen.add(id)) id,
+      for (final id in _groups.keys)
+        if (_hasGroup(id) && seen.add(id)) id,
+    ];
+  }
+
+  /// 分组选择器只列出未隐藏的分组。
   Map<String, String> get groups => {
-    for (final entry in _groups.entries)
-      if (entry.value['deleted'] != true)
-        entry.key: entry.value['name'] as String,
+    for (final id in orderedGroups)
+      if (isGroupVisible(id)) id: _groups[id]!['name'] as String,
   };
+
+  /// 管理页需要同时看到已隐藏的分组。
+  Map<String, String> get allGroups => {
+    for (final id in orderedGroups) id: _groups[id]!['name'] as String,
+  };
+
+  bool isGroupVisible(String id) =>
+      _hasGroup(id) && _groups[id]!['show'] != false;
+
   bool _hasGroup(String id) {
     final group = _groups[id];
     return group != null && group['deleted'] != true;
@@ -101,15 +159,13 @@ class LocalLibraryPreferences extends ChangeNotifier {
       ),
   };
 
-  String nameOf(String id) => id == all
-      ? '全部书籍'
-      : id == unfiled
-      ? '未分类'
-      : categoryAuthor(id) != null
-      ? '作者 · ${categoryAuthor(id)}'
-      : _hasGroup(id)
-      ? _groups[id]!['name'] as String
-      : '全部书籍';
+  String nameOf(String id) =>
+      builtinCategories[id] ??
+      (categoryAuthor(id) != null
+          ? '作者 · ${categoryAuthor(id)}'
+          : _hasGroup(id)
+          ? _groups[id]!['name'] as String
+          : '全部书籍');
   BookCollectionMode get viewMode =>
       BookCollectionMode.parseOrDefault(view.name);
   bool showsShelf(int count) =>
@@ -191,15 +247,13 @@ class LocalLibraryPreferences extends ChangeNotifier {
         : 'all';
     _accept(raw['organization']);
     selected = raw['selected'] is String ? raw['selected'] : all;
-    if (selected != all &&
-        selected != unfiled &&
+    if (!isBuiltin(selected) &&
         categoryAuthor(selected) == null &&
         !groups.containsKey(selected)) {
       selected = all;
     }
     shelfSelected = raw['shelfSelected'] is String ? raw['shelfSelected'] : all;
-    if (shelfSelected != all &&
-        shelfSelected != unfiled &&
+    if (!isBuiltin(shelfSelected) &&
         categoryAuthor(shelfSelected) == null &&
         !groups.containsKey(shelfSelected)) {
       shelfSelected = all;
@@ -211,10 +265,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
     BookShelfContentPreferences value,
   ) {
     final category = value.category;
-    return category == all ||
-            category == unfiled ||
+    return isBuiltin(category) ||
             categoryAuthor(category) != null ||
-            _hasGroup(category)
+            isGroupVisible(category)
         ? value
         : value.copyWith(category: all);
   }
@@ -230,6 +283,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
       for (final e in _groups.entries)
         e.key: Map<String, dynamic>.from(e.value),
     },
+    'groupOrder': [..._groupOrder],
+    'groupOrderAt': _groupOrderAt,
     'assignments': {
       for (final e in _assignments.entries)
         '${e.key}': Map<String, dynamic>.from(e.value),
@@ -261,15 +316,36 @@ class LocalLibraryPreferences extends ChangeNotifier {
           v['name'].length > 30 ||
           v['at'] is! int ||
           v['at'] < 0 ||
-          (v['deleted'] != null && v['deleted'] is! bool)) {
+          (v['deleted'] != null && v['deleted'] is! bool) ||
+          (v['show'] != null && v['show'] is! bool)) {
         throw const FormatException('同步分类数据格式有误');
       }
       result['groups'][e.key] = {
         'name': v['name'].trim(),
         'at': v['at'],
         'deleted': v['deleted'] == true,
+        'show': v['show'] != false,
       };
     }
+    final rawOrder = input['groupOrder'];
+    if (rawOrder != null && rawOrder is! List) {
+      throw const FormatException('同步分类数据格式有误');
+    }
+    final rawOrderAt = input['groupOrderAt'];
+    if (rawOrderAt != null && (rawOrderAt is! int || rawOrderAt < 0)) {
+      throw const FormatException('同步分类数据格式有误');
+    }
+    final order = <String>[];
+    for (final id in (rawOrder as List?) ?? const []) {
+      if (id is! String || id.length > 80) {
+        throw const FormatException('同步分类数据格式有误');
+      }
+      if (result['groups'].containsKey(id) && !order.contains(id)) {
+        order.add(id);
+      }
+    }
+    result['groupOrder'] = order;
+    result['groupOrderAt'] = rawOrderAt is int ? rawOrderAt : 0;
     for (final e in (input['assignments'] as Map).entries) {
       final id = e.key is String ? int.tryParse(e.key) : null, v = e.value;
       if (id == null ||
@@ -293,6 +369,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (replace) {
       _groups.clear();
       _assignments.clear();
+      _groupOrder = [];
+      _groupOrderAt = 0;
     }
     void accept<K>(
       Map<K, Map<String, dynamic>> target,
@@ -319,6 +397,15 @@ class LocalLibraryPreferences extends ChangeNotifier {
         Map<String, dynamic>.from(e.value),
       );
     }
+    final orderAt = valid['groupOrderAt'] as int? ?? 0;
+    if (replace || orderAt > _groupOrderAt) {
+      _groupOrder = [
+        for (final id in valid['groupOrder'] as List? ?? const [])
+          if (id is String) id,
+      ];
+      _groupOrderAt = orderAt;
+    }
+    if (orderAt > _clock) _clock = orderAt;
     final after = _assignmentState();
     for (final id in {...before.keys, ...after.keys}) {
       if (before[id] != after[id]) _assignmentChanged(id);
@@ -370,6 +457,11 @@ class LocalLibraryPreferences extends ChangeNotifier {
             next[collection][e.key] = value;
           }
         }
+      }
+      // 分组顺序是整表偏好：时间较新的整体覆盖，避免逐组合并出现交错顺序。
+      if (incoming['groupOrderAt'] as int > (next['groupOrderAt'] as int)) {
+        next['groupOrder'] = incoming['groupOrder'];
+        next['groupOrderAt'] = incoming['groupOrderAt'];
       }
       await _replaceOrganization(next);
     });
@@ -480,8 +572,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
   }
 
   Future<void> select(String value, {bool shelf = false}) {
-    if (value != all &&
-        value != unfiled &&
+    if (!isBuiltin(value) &&
         categoryAuthor(value) == null &&
         !groups.containsKey(value)) {
       throw const FormatException('分类不存在');
@@ -500,8 +591,10 @@ class LocalLibraryPreferences extends ChangeNotifier {
       throw const FormatException('分类名称需要 1～30 个字');
     }
     return _organize(() async {
-      if (groups.values.contains(name)) throw const FormatException('已有同名分类');
-      if (groups.length >= 100 || _groups.length >= 1000) {
+      if (allGroups.values.contains(name)) {
+        throw const FormatException('已有同名分类');
+      }
+      if (allGroups.length >= 100 || _groups.length >= 1000) {
         throw const FormatException('分类记录已满，请合并现有分类');
       }
       final random = Random.secure();
@@ -509,7 +602,14 @@ class LocalLibraryPreferences extends ChangeNotifier {
           id =
               'g${_clock.toRadixString(36)}-${random.nextInt(0x100000000).toRadixString(36)}${random.nextInt(0x100000000).toRadixString(36)}';
       final next = validateOrganization(exportOrganization());
-      next['groups'][id] = {'name': name, 'at': at, 'deleted': false};
+      next['groups'][id] = {
+        'name': name,
+        'at': at,
+        'deleted': false,
+        'show': true,
+      };
+      next['groupOrder'] = [...(next['groupOrder'] as List), id];
+      next['groupOrderAt'] = at;
       await _replaceOrganization(next);
       return id;
     });
@@ -518,26 +618,75 @@ class LocalLibraryPreferences extends ChangeNotifier {
   Future<void> renameGroup(String id, String name) {
     name = name.trim();
     return _organize(() async {
-      if (!groups.containsKey(id) || name.isEmpty || name.length > 30) {
+      if (!allGroups.containsKey(id) || name.isEmpty || name.length > 30) {
         throw const FormatException('分类名称需要 1～30 个字');
       }
-      if (groups.entries.any((e) => e.key != id && e.value == name)) {
+      if (allGroups.entries.any((e) => e.key != id && e.value == name)) {
         throw const FormatException('已有同名分类');
       }
       final next = validateOrganization(exportOrganization());
-      next['groups'][id] = {'name': name, 'at': _stamp(), 'deleted': false};
+      next['groups'][id] = {
+        ...(next['groups'][id] as Map<String, dynamic>),
+        'name': name,
+        'at': _stamp(),
+        'deleted': false,
+      };
       await _replaceOrganization(next);
     });
   }
 
   Future<void> removeGroup(String id) {
     return _organize(() async {
-      if (!groups.containsKey(id)) return;
+      if (!allGroups.containsKey(id)) return;
       final next = validateOrganization(exportOrganization());
-      next['groups'][id] = {..._groups[id]!, 'at': _stamp(), 'deleted': true};
+      next['groups'][id] = {
+        ..._groups[id]!,
+        'at': _stamp(),
+        'deleted': true,
+        'show': isGroupVisible(id),
+      };
+      next['groupOrder'] = [
+        for (final groupId in next['groupOrder'] as List)
+          if (groupId != id) groupId,
+      ];
       await _replaceOrganization(next);
     });
   }
+
+  /// 保存分组顺序。未列出的分组按现有顺序补在后面，删除的分组会被忽略。
+  Future<void> setGroupOrder(Iterable<String> ids) => _organize(() async {
+    final requested = <String>[];
+    for (final id in ids) {
+      if (_hasGroup(id) && !requested.contains(id)) requested.add(id);
+    }
+    for (final id in orderedGroups) {
+      if (!requested.contains(id)) requested.add(id);
+    }
+    if (listEquals(requested, _groupOrder)) return;
+    final next = validateOrganization(exportOrganization());
+    next['groupOrder'] = requested;
+    next['groupOrderAt'] = _stamp();
+    await _replaceOrganization(next);
+  });
+
+  /// 隐藏的分组不再出现在书架/本地页的分类选择器里，书籍本身不受影响。
+  Future<void> setGroupVisible(String id, bool visible) => _organize(() async {
+    if (!_hasGroup(id) || isGroupVisible(id) == visible) return;
+    if (!visible) {
+      if (selected == id) selected = all;
+      if (shelfSelected == id) shelfSelected = all;
+      if (shelfContent.category == id) {
+        shelfContent = shelfContent.copyWith(category: all);
+      }
+    }
+    final next = validateOrganization(exportOrganization());
+    next['groups'][id] = {
+      ...(next['groups'][id] as Map<String, dynamic>),
+      'at': _stamp(),
+      'show': visible,
+    };
+    await _replaceOrganization(next);
+  });
 
   Future<void> assign(int book, String group) => assignMany([book], group);
 
@@ -591,6 +740,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
     String query = '',
     int Function(int)? readAt,
     int Function(int)? addedAt,
+    bool Function(int id)? hasRead,
+    bool Function(Novel book)? finishedReading,
+    bool Function(int id)? isLocal,
   }) {
     final pattern = BookSearch(query);
     final result = books.where((book) {
@@ -598,7 +750,15 @@ class LocalLibraryPreferences extends ChangeNotifier {
       // With no query/filter, the book metadata needs no matching work.
       if (selected == all && pattern.terms.isEmpty) return true;
       final group = groupOf(book.id);
-      if (!matchesCategory(book, selected)) return false;
+      if (!matchesCategory(
+        book,
+        selected,
+        hasRead: hasRead,
+        finishedReading: finishedReading,
+        isLocal: isLocal,
+      )) {
+        return false;
+      }
       return pattern.terms.isEmpty ||
           pattern.matches(
             title: book.title,

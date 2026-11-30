@@ -164,6 +164,7 @@ class LocalBookImporter extends ChangeNotifier {
             ),
           GlassMenuItem(
             label: '导入本地书籍',
+            icon: CupertinoIcons.arrow_down_doc,
             order: 1,
             onPressed: () => Navigator.pop(menu, 'local'),
           ),
@@ -171,18 +172,21 @@ class LocalBookImporter extends ChangeNotifier {
             GlassMenuItem(
               order: 2,
               label: '导入书籍列表',
+              icon: CupertinoIcons.list_bullet,
               onPressed: () => Navigator.pop(menu, 'bookList'),
             ),
           if (onBatch != null)
             GlassMenuItem(
               order: 3,
               label: '批量整理',
+              icon: CupertinoIcons.square_stack,
               onPressed: () => Navigator.pop(menu, 'batch'),
             ),
           if (management)
             GlassMenuItem(
               order: 4,
               label: '本地分类与同步',
+              icon: CupertinoIcons.folder,
               onPressed: () => Navigator.pop(menu, 'manage'),
             ),
         ],

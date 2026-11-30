@@ -12,8 +12,10 @@ class BookCollectionRegionToolbar extends StatelessWidget {
     required this.category,
     required this.count,
     required this.onCategory,
-    required this.onFilter,
-    required this.onView,
+    this.onFilter,
+    this.onView,
+    this.onSettings,
+    this.settingsKey,
     this.categoryKey,
     this.filterKey,
     this.viewKey,
@@ -29,8 +31,8 @@ class BookCollectionRegionToolbar extends StatelessWidget {
   final int count, activeFilters;
   final bool loading;
   final bool showTitle;
-  final VoidCallback? onCategory, onFilter, onView, onLayout;
-  final Key? categoryKey, filterKey, viewKey, layoutKey;
+  final VoidCallback? onCategory, onFilter, onView, onSettings, onLayout;
+  final Key? categoryKey, filterKey, viewKey, settingsKey, layoutKey;
 
   @override
   Widget build(BuildContext context) {
@@ -40,9 +42,11 @@ class BookCollectionRegionToolbar extends StatelessWidget {
       onCategory: onCategory,
       onOptions: onFilter,
       onView: onView,
+      onSettings: onSettings,
       categoryKey: categoryKey,
       optionsKey: filterKey,
       viewKey: viewKey,
+      settingsKey: settingsKey,
       loading: loading,
       activeFilters: activeFilters,
     );

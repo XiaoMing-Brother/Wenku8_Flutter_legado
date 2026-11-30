@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Color;
 
+import 'package:charset/charset.dart' show gbk;
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:html/dom.dart' as dom;
@@ -14,7 +15,7 @@ import 'catalog.dart';
 import 'cover_disk_cache.dart';
 import 'services/fanqie_core_source.dart';
 
-enum OfficialSite { qidian, fanqie, qimao, shuqi }
+enum OfficialSite { qidian, fanqie, qimao, shuqi, jinjiang }
 
 extension OfficialSiteLabel on OfficialSite {
   String get label => switch (this) {
@@ -22,9 +23,10 @@ extension OfficialSiteLabel on OfficialSite {
     OfficialSite.fanqie => '番茄',
     OfficialSite.qimao => '七猫',
     OfficialSite.shuqi => '书旗',
+    OfficialSite.jinjiang => '晋江',
   };
 
-  /// 起点/番茄/七猫/书旗均支持应用内直读（详情、目录、正文都走官方）。
+  /// 起点/番茄/七猫/书旗/晋江均支持应用内直读（详情、目录、正文都走官方）。
   bool get supportsDirectReading => true;
 }
 
@@ -313,6 +315,56 @@ const officialRankings = <OfficialRanking>[
     site: OfficialSite.shuqi,
     kind: 'girlEnd',
   ),
+  // 晋江：榜单页 /topten.php?orderstr={kind}&t=0，服务端渲染，单页约 200 本不翻页。
+  // kind 直接存 topten 的 orderstr 值。
+  OfficialRanking(
+    id: 'jinjiang-month',
+    title: '月榜',
+    site: OfficialSite.jinjiang,
+    kind: '5',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-quarter',
+    title: '季榜',
+    site: OfficialSite.jinjiang,
+    kind: '4',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-halfyear',
+    title: '半年榜',
+    site: OfficialSite.jinjiang,
+    kind: '6',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-score',
+    title: '总分榜',
+    site: OfficialSite.jinjiang,
+    kind: '7',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-wordcount',
+    title: '字数榜',
+    site: OfficialSite.jinjiang,
+    kind: '8',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-finished-score',
+    title: '完结高分榜',
+    site: OfficialSite.jinjiang,
+    kind: '20',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-income',
+    title: '收入金榜',
+    site: OfficialSite.jinjiang,
+    kind: '12',
+  ),
+  OfficialRanking(
+    id: 'jinjiang-finished',
+    title: '完结金榜',
+    site: OfficialSite.jinjiang,
+    kind: '16',
+  ),
 ];
 
 class OfficialBook {
@@ -446,7 +498,14 @@ class OfficialBookService {
 
   static final Map<String, Uint8List> _coverCache = {};
 
-  static const searchSites = OfficialSite.values;
+  // 官方关键词聚合搜索仍只用起点/番茄/七猫/书旗四站；晋江仅接入发现页榜单与直读。
+  // 晋江站内搜索为自家书库、模糊命中噪声大，不并入全局搜索。
+  static const searchSites = <OfficialSite>[
+    OfficialSite.qidian,
+    OfficialSite.fanqie,
+    OfficialSite.qimao,
+    OfficialSite.shuqi,
+  ];
 
   static Future<OfficialRankingPage> search(
     OfficialSite site,
@@ -464,6 +523,9 @@ class OfficialBookService {
     if (site == OfficialSite.qidian) {
       return _qidianSearch(query.trim(), page);
     }
+    if (site == OfficialSite.jinjiang) {
+      return _jinjiangSearch(query.trim(), page);
+    }
     final uri = switch (site) {
       OfficialSite.qimao => Uri.https(
         'api-www.qimao.com',
@@ -476,6 +538,11 @@ class OfficialBookService {
       }),
       OfficialSite.qidian => Uri.https('m.qidian.com', '/search', {
         'kw': query.trim(),
+      }),
+      // 晋江在上方已提前 return，此分支仅为让 switch 覆盖全部枚举值。
+      OfficialSite.jinjiang => Uri.https('www.jjwxc.net', '/search.php', {
+        'kw': query.trim(),
+        't': '1',
       }),
       // 番茄在上方已提前 return，此分支仅为让 switch 覆盖全部枚举值。
       OfficialSite.fanqie =>
@@ -617,6 +684,29 @@ class OfficialBookService {
           );
         }
         hasMore = page * 10 < (_int(data?['total_count']) ?? 0);
+      case OfficialSite.jinjiang:
+        final document = html_parser.parse(text);
+        final result = document.querySelector('#search_result');
+        if (result == null) {
+          throw const FormatException('晋江搜索结果结构已变化');
+        }
+        for (final heading in result.querySelectorAll('h3.title')) {
+          final link = heading.querySelector('a');
+          final id = _idFromUrl(
+            link?.attributes['href'] ?? '',
+            RegExp(r'novelid=(\d+)'),
+          );
+          add(
+            id,
+            link?.text.trim() ?? '',
+            '',
+            '',
+            '',
+            '',
+            'https://www.jjwxc.net/onebook.php?novelid=$id',
+          );
+        }
+        hasMore = false;
     }
     return OfficialRankingPage(
       books: books,
@@ -1111,6 +1201,9 @@ class OfficialBookService {
       referer = 'https://www.qimao.com/';
     } else if (host.contains('shuqi') || host.contains('11222')) {
       referer = 'https://www.shuqi.com/';
+    } else if (host.contains('jjwxc')) {
+      // 晋江图床带其他站 Referer 会 403，必须用它自家 Referer。
+      referer = 'https://www.jjwxc.net/';
     } else {
       referer = 'https://fanqienovel.com/';
     }
@@ -1134,6 +1227,7 @@ class OfficialBookService {
       OfficialSite.fanqie => _fanqieRanking(ranking, page),
       OfficialSite.qimao => _qimaoRanking(ranking, page),
       OfficialSite.shuqi => _shuqiRanking(ranking, page),
+      OfficialSite.jinjiang => _jinjiangRanking(ranking, page),
     };
   }
 
@@ -1246,6 +1340,7 @@ class OfficialBookService {
       OfficialSite.fanqie => _fanqieDetail(ref),
       OfficialSite.qimao => _qimaoDetail(ref),
       OfficialSite.shuqi => _shuqiDetail(ref),
+      OfficialSite.jinjiang => _jinjiangDetail(ref),
     };
   }
 
@@ -1255,6 +1350,7 @@ class OfficialBookService {
       OfficialSite.fanqie => _fanqieChapters(ref),
       OfficialSite.qimao => _qimaoChapters(ref),
       OfficialSite.shuqi => _shuqiChapters(ref),
+      OfficialSite.jinjiang => _jinjiangChapters(ref),
     };
   }
 
@@ -1265,6 +1361,7 @@ class OfficialBookService {
       OfficialSite.fanqie => _fanqieContent(chapterUrl),
       OfficialSite.qimao => _qimaoContent(chapterUrl),
       OfficialSite.shuqi => _shuqiContent(chapterUrl),
+      OfficialSite.jinjiang => _jinjiangContent(chapterUrl),
     };
   }
 
@@ -1546,6 +1643,202 @@ class OfficialBookService {
       hasMore: books.length >= 10 && page < 50,
       page: page,
     );
+  }
+
+  // ───────────────────────── 晋江：榜单 / 搜索 / 详情 / 目录 / 正文 ─────────────────────────
+
+  static Future<OfficialRankingPage> _jinjiangRanking(
+    OfficialRanking ranking,
+    int page,
+  ) async {
+    // 服务端渲染，单页固定约 200 本，不做翻页。
+    if (page > 1) {
+      return const OfficialRankingPage(books: [], hasMore: false, page: 1);
+    }
+    final uri = Uri.https('www.jjwxc.net', '/topten.php', {
+      'orderstr': ranking.kind,
+      't': '0',
+    });
+    final html = await _getTextGbk(uri, headers: _jinjiangHeaders);
+    final document = html_parser.parse(html);
+    final books = <OfficialBook>[];
+    final seen = <String>{};
+    for (final row in document.querySelectorAll('tr')) {
+      final link = row.querySelector('a[href*="novelid="]');
+      if (link == null) continue;
+      final id = _idFromUrl(
+        link.attributes['href'] ?? '',
+        RegExp(r'novelid=(\d+)'),
+      );
+      if (id.isEmpty || !seen.add(id)) continue;
+      final title = link.text.trim();
+      if (title.isEmpty) continue;
+      final cells = [
+        for (final td in row.querySelectorAll('td')) td.text.trim(),
+      ];
+      // 行结构：序号 / 作者 / 书名 / 分类 / 状态 / 字数 / 作品积分 / 发表时间
+      if (cells.length < 6) continue;
+      String cellAt(int index) => index < cells.length ? cells[index] : '';
+      final author = row.querySelector('a[href*="authorid="]')?.text.trim() ?? '';
+      books.add(
+        OfficialBook(
+          site: OfficialSite.jinjiang,
+          bookId: id,
+          title: title,
+          author: author,
+          kind: cellAt(3),
+          summary: _plainText(link.attributes['rel'] ?? ''),
+          // 晋江提供按 novelid 直出封面的动态接口，榜单无需逐本抓详情。
+          coverUrl: 'https://i9-static.jjwxc.net/novelimage.php?novelid=$id',
+          bookUrl: 'https://www.jjwxc.net/onebook.php?novelid=$id',
+          rank: int.tryParse(cellAt(0)),
+          wordCount: cellAt(5).isEmpty ? null : cellAt(5),
+          votes: cellAt(6).isEmpty ? null : cellAt(6),
+        ),
+      );
+    }
+    return OfficialRankingPage(books: books, hasMore: false, page: page);
+  }
+
+  static Future<OfficialRankingPage> _jinjiangSearch(
+    String query,
+    int page,
+  ) async {
+    if (page > 1) {
+      return const OfficialRankingPage(books: [], hasMore: false, page: 1);
+    }
+    final uri = Uri.https('www.jjwxc.net', '/search.php', {
+      'kw': query,
+      't': '1',
+    });
+    final html = await _getTextGbk(uri, headers: _jinjiangHeaders);
+    return parseSearchPage(OfficialSite.jinjiang, html, page);
+  }
+
+  static Future<OfficialBookData> _jinjiangDetail(BookSourceRef ref) async {
+    final bookId = _idFromUrl(ref.bookUrl, RegExp(r'novelid=(\d+)'));
+    if (bookId.isEmpty) throw const FormatException('晋江书籍地址无效');
+    final tocUrl = 'https://www.jjwxc.net/onebook.php?novelid=$bookId';
+    final html = await _getTextGbk(Uri.parse(tocUrl), headers: _jinjiangHeaders);
+    final doc = html_parser.parse(html);
+
+    var title = doc.querySelector('[itemprop="name"]')?.text.trim() ?? '';
+    if (title.isEmpty) {
+      final pageTitle = doc.querySelector('title')?.text ?? '';
+      title = RegExp(r'《(.+?)》').firstMatch(pageTitle)?.group(1)?.trim() ?? '';
+    }
+
+    var author = doc.querySelector('[itemprop="author"]')?.text.trim() ?? '';
+    if (author.isEmpty) {
+      author =
+          doc.querySelector('meta[name="Author"]')?.attributes['content']
+              ?.trim() ??
+          '';
+    }
+
+    final img =
+        doc.querySelector('img[itemprop="image"]') ??
+        doc.querySelector('img.noveldefaultimage');
+    var cover =
+        (img?.attributes['_src'] ?? img?.attributes['src'] ?? '').trim();
+    if (cover.startsWith('//')) cover = 'https:$cover';
+
+    final introEl = doc.querySelector('#novelintro');
+    final intro = _plainText(
+      introEl?.innerHtml ?? introEl?.text ?? '',
+    );
+
+    final statusText =
+        doc.querySelector('[itemprop="updataStatus"]')?.text.trim() ?? '';
+    final complete = statusText.contains('完');
+    final status = complete ? '已完结' : '连载中';
+
+    int? wordCount;
+    for (final el in doc.querySelectorAll('[itemprop="wordCount"]')) {
+      final match = RegExp(r'(\d+)\s*字').firstMatch(el.text);
+      if (match != null) {
+        wordCount = int.tryParse(match.group(1)!);
+        break;
+      }
+    }
+
+    var chapterCount = doc.querySelectorAll('tr[itemprop="chapter"]').length;
+    if (chapterCount == 0) {
+      chapterCount = doc
+          .querySelectorAll('a[itemprop="url"][href*="chapterid="]')
+          .length;
+    }
+
+    final updateMatch = RegExp(
+      r'最新更新:(\d{4}-\d{2}-\d{2})',
+    ).firstMatch(html);
+
+    return OfficialBookData(
+      title: title,
+      author: author,
+      intro: intro,
+      kind: '',
+      coverUrl: cover,
+      tocUrl: tocUrl,
+      status: status,
+      isComplete: complete,
+      chapterCount: chapterCount,
+      wordCount: wordCount,
+      updateTime: updateMatch?.group(1),
+    );
+  }
+
+  static Future<List<OfficialChapter>> _jinjiangChapters(
+    BookSourceRef ref,
+  ) async {
+    final bookId = _idFromUrl(ref.bookUrl, RegExp(r'novelid=(\d+)'));
+    if (bookId.isEmpty) throw const FormatException('晋江书籍地址无效');
+    final html = await _getTextGbk(
+      Uri.parse('https://www.jjwxc.net/onebook.php?novelid=$bookId'),
+      headers: _jinjiangHeaders,
+    );
+    final document = html_parser.parse(html);
+    final chapters = <OfficialChapter>[];
+    final seen = <String>{};
+    for (final row in document.querySelectorAll('tr[itemprop="chapter"]')) {
+      final link = row.querySelector('a[href*="chapterid="]');
+      if (link == null) continue;
+      final cid = _idFromUrl(
+        link.attributes['href'] ?? '',
+        RegExp(r'chapterid=(\d+)'),
+      );
+      final title = link.text.trim();
+      if (cid.isEmpty || title.isEmpty || !seen.add(cid)) continue;
+      chapters.add(
+        OfficialChapter(
+          title: title,
+          url: 'https://www.jjwxc.net/onebook.php?novelid=$bookId&chapterid=$cid',
+        ),
+      );
+    }
+    if (chapters.isEmpty) throw const FormatException('晋江目录为空');
+    return chapters;
+  }
+
+  static Future<String> _jinjiangContent(String chapterUrl) async {
+    final html = await _getTextGbk(
+      Uri.parse(chapterUrl),
+      headers: _jinjiangHeaders,
+    );
+    final doc = html_parser.parse(html);
+    final body =
+        doc.querySelector('#paragraph_comment_content') ??
+        doc.querySelector('.noveltext');
+    if (body == null) {
+      // 晋江 VIP 章节需登录购买后才能阅读，未购买时页面不含正文容器。
+      return '<p>本章为晋江 VIP 章节，需在晋江文学城购买后方可阅读。</p>';
+    }
+    final text = _plainText(body.innerHtml);
+    final paragraphs = [
+      for (final line in text.split('\n'))
+        if (line.trim().isNotEmpty) '<p>${line.trim()}</p>',
+    ];
+    return paragraphs.join('\n');
   }
 
   static String _qimaoBookId(String href) =>
@@ -1831,6 +2124,14 @@ class OfficialBookService {
     'User-Agent': _desktopUa,
     'Referer': 'https://www.shuqi.com/',
     'Accept': 'application/json, text/plain, */*',
+  };
+
+  static const _jinjiangHeaders = {
+    'User-Agent': _desktopUa,
+    'Referer': 'https://www.jjwxc.net/',
+    'Accept':
+        'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'zh-CN,zh;q=0.9',
   };
 
   static String _idFromUrl(String url, RegExp pattern) =>
@@ -2196,6 +2497,24 @@ class OfficialBookService {
   }) async {
     final bytes = await _getBytes(uri, headers: headers);
     return utf8.decode(bytes, allowMalformed: true);
+  }
+
+  /// 晋江网页为 GB18030（GBK 超集）编码，按 UTF-8 解会乱码，这里单独解码。
+  static Future<String> _getTextGbk(
+    Uri uri, {
+    Map<String, String>? headers,
+  }) async {
+    final bytes = await _getBytes(uri, headers: headers);
+    return _decodeGbk(bytes);
+  }
+
+  /// 优先 GBK 解码；遇到极少数 GB18030 四字节生僻字等异常时退回 UTF-8，保证不抛。
+  static String _decodeGbk(List<int> bytes) {
+    try {
+      return gbk.decode(bytes, allowMalformed: true);
+    } on Object {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
   }
 
   static Future<Uint8List> _getBytes(

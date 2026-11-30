@@ -16,11 +16,13 @@ class LibraryToolbar extends StatelessWidget {
     required this.category,
     required this.count,
     required this.onCategory,
-    required this.onOptions,
+    this.onOptions,
     this.categoryKey,
     this.optionsKey,
     this.onView,
     this.viewKey,
+    this.onSettings,
+    this.settingsKey,
     this.onManage,
     this.manageKey,
     this.activeFilters = 0,
@@ -29,8 +31,8 @@ class LibraryToolbar extends StatelessWidget {
   final String category;
   final int count, activeFilters;
   final bool loading;
-  final VoidCallback? onCategory, onOptions, onView, onManage;
-  final Key? categoryKey, optionsKey, viewKey, manageKey;
+  final VoidCallback? onCategory, onOptions, onView, onSettings, onManage;
+  final Key? categoryKey, optionsKey, viewKey, settingsKey, manageKey;
   @override
   Widget build(BuildContext context) {
     var shareInput = const bool.fromEnvironment(
@@ -121,24 +123,38 @@ class LibraryToolbar extends StatelessWidget {
                     const SizedBox(width: 12),
                     countLabel,
                   ],
-                  const SizedBox(width: 8),
-                  Semantics(
-                    value: activeFilters == 0 ? '未筛选' : '$activeFilters 项筛选',
-                    child: GlassIconButton(
-                      key: optionsKey,
-                      icon: CupertinoIcons.line_horizontal_3_decrease,
-                      label: '筛选',
-                      onPressed: onOptions,
+                  if (onSettings != null) ...[
+                    const SizedBox(width: 8),
+                    // 页面级显示设置收拢为一个入口，避免筛选与视图并排拥挤。
+                    Semantics(
+                      value: activeFilters == 0 ? '未筛选' : '$activeFilters 项筛选',
+                      child: GlassIconButton(
+                        key: settingsKey,
+                        icon: CupertinoIcons.slider_horizontal_3,
+                        label: '显示与筛选',
+                        onPressed: onSettings,
+                      ),
                     ),
-                  ),
-                  if (onView != null) ...[
-                    if (compact) const SizedBox(width: 4),
-                    GlassIconButton(
-                      key: viewKey,
-                      icon: CupertinoIcons.rectangle_grid_1x2,
-                      label: '视图',
-                      onPressed: onView,
+                  ] else ...[
+                    const SizedBox(width: 8),
+                    Semantics(
+                      value: activeFilters == 0 ? '未筛选' : '$activeFilters 项筛选',
+                      child: GlassIconButton(
+                        key: optionsKey,
+                        icon: CupertinoIcons.line_horizontal_3_decrease,
+                        label: '筛选',
+                        onPressed: onOptions,
+                      ),
                     ),
+                    if (onView != null) ...[
+                      if (compact) const SizedBox(width: 4),
+                      GlassIconButton(
+                        key: viewKey,
+                        icon: CupertinoIcons.rectangle_grid_1x2,
+                        label: '视图',
+                        onPressed: onView,
+                      ),
+                    ],
                   ],
                   if (onManage != null) ...[
                     if (compact) const SizedBox(width: 4),
@@ -186,6 +202,8 @@ class LibraryViewOptions extends StatelessWidget {
     this.gridViewport,
     this.onGridDensity,
     this.showView = true,
+    this.headerTitle,
+    this.headerCode,
   });
   final bool shelf;
   final bool showView;
@@ -201,6 +219,72 @@ class LibraryViewOptions extends StatelessWidget {
   final ValueChanged<String>? onSource;
   final Widget? footer;
   final String? viewHint;
+  final String? headerTitle, headerCode;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+    child: LibraryViewOptionsContent(
+      shelf: shelf,
+      reading: reading,
+      sort: sort,
+      onView: onView,
+      onReading: onReading,
+      onSort: onSort,
+      source: source,
+      onSource: onSource,
+      footer: footer,
+      viewHint: viewHint,
+      layout: layout,
+      onLayout: onLayout,
+      gridDensity: gridDensity,
+      gridViewport: gridViewport,
+      onGridDensity: onGridDensity,
+      showView: showView,
+      headerTitle: headerTitle,
+      headerCode: headerCode,
+    ),
+  );
+}
+
+/// 同一组筛选项既可用于独立弹层，也可嵌入书架的统一设置弹层。
+class LibraryViewOptionsContent extends StatelessWidget {
+  const LibraryViewOptionsContent({
+    super.key,
+    required this.shelf,
+    required this.reading,
+    required this.sort,
+    required this.onView,
+    required this.onReading,
+    required this.onSort,
+    this.source,
+    this.onSource,
+    this.footer,
+    this.viewHint,
+    this.layout,
+    this.onLayout,
+    this.gridDensity = const BookGridDensity.auto(),
+    this.gridViewport,
+    this.onGridDensity,
+    this.showView = true,
+    this.headerTitle,
+    this.headerCode,
+  });
+  final bool shelf;
+  final bool showView;
+  final String? layout;
+  final ValueChanged<String>? onLayout;
+  final BookGridDensity gridDensity;
+  final BookGridViewport? gridViewport;
+  final ValueChanged<BookGridDensity>? onGridDensity;
+  final String reading, sort;
+  final String? source;
+  final ValueChanged<bool> onView;
+  final ValueChanged<String> onReading, onSort;
+  final ValueChanged<String>? onSource;
+  final Widget? footer;
+  final String? viewHint;
+  final String? headerTitle, headerCode;
   Widget _choices(
     String label,
     Map<String, String> values,
@@ -214,76 +298,73 @@ class LibraryViewOptions extends StatelessWidget {
     onChanged: changed,
   );
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ArchiveSection(
-          title: showView ? '显示与筛选' : '筛选',
-          code: showView ? 'LIBRARY / VIEW' : 'LIBRARY / FILTER',
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      ArchiveSection(
+        title: headerTitle ?? (showView ? '显示与筛选' : '筛选'),
+        code: headerCode ?? (showView ? 'LIBRARY / VIEW' : 'LIBRARY / FILTER'),
+      ),
+      if (showView)
+        _choices(
+          '视图',
+          {
+            'shelf': '立体书架 + 列表',
+            'list': '仅列表',
+            if (onLayout != null) 'grid': '宫格',
+          },
+          layout ?? (shelf ? 'shelf' : 'list'),
+          onLayout ?? ((v) => onView(v == 'shelf')),
         ),
-        if (showView)
-          _choices(
-            '视图',
-            {
-              'shelf': '立体书架 + 列表',
-              'list': '仅列表',
-              if (onLayout != null) 'grid': '宫格',
-            },
-            layout ?? (shelf ? 'shelf' : 'list'),
-            onLayout ?? ((v) => onView(v == 'shelf')),
-          ),
-        if (showView && viewHint != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 5),
-            child: AppText(
-              viewHint!,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.6,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+      if (showView && viewHint != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: AppText(
+            viewHint!,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.6,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-        if (showView && layout == 'grid' && onGridDensity != null)
-          BookGridDensityOptions(
-            value: gridDensity,
-            viewport: gridViewport,
-            onChanged: onGridDensity!,
-          ),
+        ),
+      if (showView && layout == 'grid' && onGridDensity != null)
+        BookGridDensityOptions(
+          value: gridDensity,
+          viewport: gridViewport,
+          onChanged: onGridDensity!,
+        ),
+      _choices(
+        '阅读状态',
+        const {
+          'all': '全部',
+          'unread': '未读',
+          'reading': '阅读中',
+          'finished': '已读完',
+        },
+        reading,
+        onReading,
+      ),
+      if (source != null && onSource != null)
         _choices(
-          '阅读状态',
+          '书籍来源',
           const {
             'all': '全部',
-            'unread': '未读',
-            'reading': '阅读中',
-            'finished': '已读完',
+            'local': '本地导入',
+            'cached': '已缓存',
+            'online': '在线收藏',
           },
-          reading,
-          onReading,
+          source!,
+          onSource!,
         ),
-        if (source != null && onSource != null)
-          _choices(
-            '书籍来源',
-            const {
-              'all': '全部',
-              'local': '本地导入',
-              'cached': '已缓存',
-              'online': '在线收藏',
-            },
-            source!,
-            onSource!,
-          ),
-        _choices(
-          '排列顺序',
-          const {'recentRead': '最近阅读', 'recentAdded': '最近加入', 'title': '书名'},
-          sort,
-          onSort,
-        ),
-        if (footer != null) ...[const SizedBox(height: 14), footer!],
-      ],
-    ),
+      _choices(
+        '排列顺序',
+        const {'recentRead': '最近阅读', 'recentAdded': '最近加入', 'title': '书名'},
+        sort,
+        onSort,
+      ),
+      if (footer != null) ...[const SizedBox(height: 14), footer!],
+    ],
   );
 }

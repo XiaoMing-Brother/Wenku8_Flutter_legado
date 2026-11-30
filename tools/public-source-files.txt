@@ -470,7 +470,6 @@ lib/archive_shelf_geometry.dart
 lib/archive_shelf_loading.dart
 lib/archive_spine_title.dart
 lib/archive_wave.dart
-lib/author_works_page.dart
 lib/automatic_illustrations.dart
 lib/backup_page.dart
 lib/blocked_tags.dart
@@ -484,6 +483,7 @@ lib/book_collection_view_options.dart
 lib/book_documents.dart
 lib/book_grid_density.dart
 lib/book_grid_density_controls.dart
+lib/book_group_manager_page.dart
 lib/book_identity.dart
 lib/book_import_limits.dart
 lib/book_list_import.dart
@@ -492,6 +492,7 @@ lib/book_navigation.dart
 lib/book_open_monitor.dart
 lib/book_search.dart
 lib/book_search_merger.dart
+lib/book_search_page.dart
 lib/book_shelf_content_preferences.dart
 lib/book_shelf_content_projection.dart
 lib/book_shelf_preferences.dart
@@ -823,6 +824,7 @@ lib/s3_book_documents.dart
 lib/scroll_edge_blur.dart
 lib/setting_menu.dart
 lib/tag_catalogue.dart
+lib/tag_works_page.dart
 lib/touch_sampling.dart
 lib/txt_toc_rules/txt_toc_rule.dart
 lib/txt_toc_rules/txt_toc_rule_engine.dart

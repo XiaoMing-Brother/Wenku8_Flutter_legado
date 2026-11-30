@@ -15,6 +15,7 @@ import 'book_grid_density.dart';
 import 'book_categories.dart';
 import 'book_documents.dart';
 import 'book_sync.dart';
+import 'bookshelf_scope.dart';
 import 'catalog.dart';
 import 'cloud_sources.dart';
 import 'dock_layout.dart';
@@ -44,7 +45,7 @@ Widget _localToolbarPaint(Widget child) =>
     : child;
 
 class LocalLibraryController extends ChangeNotifier {
-  void Function(BuildContext)? importMenu, pageMenu;
+  void Function(BuildContext)? pageMenu;
   VoidCallback? search, refresh;
   bool importing = false;
   void changed() => notifyListeners();
@@ -166,8 +167,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   ) {
     if (_shelfCategories != null) return _shelfCategories!;
     final categories = {
-      LocalLibraryPreferences.all: '全部书籍',
-      LocalLibraryPreferences.unfiled: '未分类',
+      ...LocalLibraryPreferences.builtinCategories,
       ...organization.groups,
       for (final author
           in (_localMembership()
@@ -206,8 +206,19 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     if (preferences.followCollection) return collection;
     if (_shelfBooks != null) return _shelfBooks!;
     final category = _shelfCategory(organization);
+    final categoryIsReading = LocalLibraryPreferences.isReadingFilter(
+      category,
+    );
     final result = _localMembership().where((book) {
-      if (!organization.matchesCategory(book, category)) return false;
+      if (!organization.matchesCategory(
+        book,
+        category,
+        hasRead: widget.state.hasRead,
+        finishedReading: widget.state.finishedReading,
+      )) {
+        return false;
+      }
+      if (categoryIsReading) return true;
       return switch (preferences.readingFilter) {
         'recent' => widget.state.hasRead(book.id),
         'unread' => !widget.state.hasRead(book.id),
@@ -267,17 +278,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
           query: query,
           addedAt: addedAt,
           readAt: readAt,
+          hasRead: widget.state.hasRead,
+          finishedReading: widget.state.finishedReading,
         )
-        .where(
-          (book) => switch (organization.readingFilter) {
+        .where((book) {
+          // 分类本身已是阅读状态时不再叠加「阅读状态」筛选。
+          if (LocalLibraryPreferences.isReadingFilter(organization.selected)) {
+            return true;
+          }
+          return switch (organization.readingFilter) {
             'unread' => !widget.state.hasRead(book.id),
             'reading' =>
               widget.state.hasRead(book.id) &&
                   !widget.state.finishedReading(book),
             'finished' => widget.state.finishedReading(book),
             _ => true,
-          },
-        )
+          };
+        })
         .toList(growable: false);
   }
 
@@ -287,7 +304,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     WidgetsBinding.instance.addObserver(this);
     _controller.refresh = _reload;
     _controller.search = widget.onSearch ?? _toggleSearch;
-    _controller.importMenu = _importMenu;
     _controller.pageMenu = (anchor) => unawaited(_openPageMenu(anchor));
     _importer.addListener(_importChanged);
     // Keep data invalidation cheap even while this retained tab is offstage.
@@ -358,16 +374,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               order: 0,
               onPressed: () => Navigator.pop(menu, 'import'),
             ),
+          if (!_importing)
+            GlassMenuItem(
+              label: '批量整理',
+              icon: CupertinoIcons.square_stack,
+              order: 1,
+              onPressed: () => Navigator.pop(menu, 'batch'),
+            ),
           GlassMenuItem(
             label: '搜索书籍',
             icon: CupertinoIcons.search,
-            order: 1,
+            order: 2,
             onPressed: () => Navigator.pop(menu, 'search'),
           ),
           GlassMenuItem(
             label: '刷新书库',
             icon: CupertinoIcons.arrow_clockwise,
-            order: 2,
+            order: 3,
             onPressed: () => Navigator.pop(menu, 'refresh'),
           ),
         ],
@@ -376,7 +399,16 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     if (!anchor.mounted || !mounted || action == null) return;
     switch (action) {
       case 'import':
-        await _importMenu(anchor);
+        await _importer.openImportPage(context, sync: _sync);
+        if (mounted) _reload();
+        break;
+      case 'batch':
+        await openLocalBookBatch(
+          context,
+          books: widget.books,
+          library: widget.state,
+        );
+        if (mounted) _reload();
         break;
       case 'search':
         _toggleSearch();
@@ -385,20 +417,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
         _reload();
         break;
     }
-  }
-
-  Future<void> _importMenu(BuildContext anchor) async {
-    _searchFocus.unfocus();
-    await _importer.showMenu(
-      anchor,
-      sync: _sync,
-      onBatch: () => openLocalBookBatch(
-        context,
-        books: widget.books,
-        library: widget.state,
-      ),
-    );
-    if (mounted) _reload();
   }
 
   void _importChanged() {
@@ -410,7 +428,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     });
     _controller
       ..importing = _importing
-      ..importMenu = _importing ? null : _importMenu
       ..changed();
   }
 
@@ -589,6 +606,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               options: {
                 LocalLibraryPreferences.unfiled: '未分类',
                 ...organization.groups,
+                if (currentCategory != LocalLibraryPreferences.unfiled &&
+                    !organization.groups.containsKey(currentCategory))
+                  currentCategory: organization.nameOf(currentCategory),
               },
               leading: (value) => ArchiveIcon(
                 value == currentCategory
@@ -606,14 +626,23 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     await _save(() => organization.assign(book.id, category));
   }
 
-  Future<void> _categories() => showBookCategories(
-    context,
-    _organization!,
-    books: widget.books.books.where(
-      (book) => widget.state.localBookVisible(book.id),
-    ),
-    reduceMotion: widget.state.reduceMotion,
-  );
+  Future<void> _categories() {
+    final books = [
+      for (final book in widget.books.books)
+        if (widget.state.localBookVisible(book.id)) book,
+    ];
+    final ids = [for (final book in books) book.id];
+    final byId = {for (final book in books) book.id: book};
+    return showBookCategories(
+      context,
+      _organization!,
+      books: books,
+      bookIds: ids,
+      reduceMotion: widget.state.reduceMotion,
+      categoryCounts: () =>
+          countShelfCategories(ids, widget.state, bookOf: (id) => byId[id]),
+    );
+  }
 
   Future<void> _display({
     BookCollectionViewTarget target = BookCollectionViewTarget.all,
@@ -820,7 +849,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _controller
-      ..importMenu = null
       ..pageMenu = null
       ..search = null
       ..refresh = null;

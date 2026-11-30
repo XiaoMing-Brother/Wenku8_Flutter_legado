@@ -335,11 +335,7 @@ class _AppUpdatePromptSheet extends StatelessWidget {
                 MediaQuery.textScalerOf(context).scale(14) > 19) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  update,
-                  const SizedBox(height: 4),
-                  later,
-                ],
+                children: [update, const SizedBox(height: 4), later],
               );
             }
             return Row(
@@ -379,7 +375,7 @@ class AppUpdatePage extends StatelessWidget {
         key: const ValueKey('update-page-scroll'),
         padding: featurePadding(context),
         children: [
-          const ArchiveSection(title: '文库阅读', code: 'WENKU8 / FLUTTER'),
+          const ArchiveSection(title: '文库阅读', code: 'SYSTEM / ABOUT'),
           const SizedBox(height: 12),
           AppText(
             '当前版本 $version · 构建 $build',

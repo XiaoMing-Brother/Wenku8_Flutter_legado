@@ -166,6 +166,10 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
           for (final e in {
             LocalLibraryPreferences.unfiled: '未分类',
             ...groups.groups,
+            // 书籍已在被隐藏的分类里时仍要显示当前值，避免误以为分类丢失。
+            if (_group != LocalLibraryPreferences.unfiled &&
+                !groups.groups.containsKey(_group))
+              _group: groups.nameOf(_group),
           }.entries)
             GlassTextButton(
               onPressed: () => Navigator.pop(sheet, e.key),
@@ -187,7 +191,7 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
     try {
       final groups = _groups!;
       if (_group != LocalLibraryPreferences.unfiled &&
-          !groups.groups.containsKey(_group)) {
+          !groups.allGroups.containsKey(_group)) {
         throw const FormatException('分类已变化，请重新选择分类');
       }
       final updated = await widget.books.updateMetadata(

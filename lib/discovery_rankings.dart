@@ -119,6 +119,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
         clearCategoryId: item.kind == 'new' || _qimaoCategoryId.isEmpty,
       ),
       OfficialSite.shuqi => item,
+      OfficialSite.jinjiang => item,
     };
   }
 
@@ -135,6 +136,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
             ? qimaoFemaleCategories
             : qimaoMaleCategories,
       OfficialSite.shuqi => const [],
+      OfficialSite.jinjiang => const [],
     };
   }
 
@@ -326,6 +328,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
       OfficialSite.fanqie => _fanqieCategoryId,
       OfficialSite.qimao => _qimaoCategoryId,
       OfficialSite.shuqi => '',
+      OfficialSite.jinjiang => '',
     };
     if (category.id == current && (_loaded || _loading)) return;
     setState(() {

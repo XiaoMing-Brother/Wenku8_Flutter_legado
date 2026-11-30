@@ -8,10 +8,9 @@ class ReleaseSection {
 
 const releaseFreeNotice = '**本项目完全免费，请勿购买所谓付费版、激活码或解锁服务。**';
 const releaseProjectNotice =
-    '本项目为第三方客户端，并非轻小说文库（Wenku8）官方应用，也不运营该站点。在线书目与内容来自轻小说文库及你导入的书源，本地书籍由用户自行导入，安装包不附带小说文件或书源。';
+    '本项目为第三方阅读客户端，不运营在线书库、不自行发布小说资源。在线内容来自你启用的书源，本地书籍由你自行导入，安装包不附带小说文件或书源。';
 const releaseRightsNotice =
     '小说、封面和插图归各自权利人所有。请仅使用有权访问的内容，遵守来源网站规则，不得绕过访问限制、破解 DRM，或未经许可传播、出售内容。';
-const releaseReadingNotice = '**在线内容以轻小说文库开放状态为准，不提供因版权限制而停止开放的在线书籍阅读。**';
 const releaseMaintenanceNotice =
     '后续版本通过当前仓库的 GitHub Release 发布，可在「关于文库阅读」中检查更新。';
 const _coverPicker =
@@ -21,7 +20,15 @@ const _bookBrowsing =
     '列表滚动时暂停实时玻璃背景，封面改用独立重绘边界并只响应自身封面变化；普通目录按需生成，阅读位置直接映射章节，减少长目录和切页卡顿。';
 const _identityAndSource =
     '书源身份索引改为后台编码保存，详情打开不再等待整份索引落盘；书源脚本探测 qread 时的异常可由 Rhino 捕获并回退，Android 阅读页脚安全区不再因导航栏临时显示而跳动。';
-const _changes = [_coverPicker, _titlePage, _bookBrowsing, _identityAndSource];
+const _searchAndLibrary =
+    '官方书库搜索扩展到多个站点并支持按书名、作者和分类筛选；新增标签作品页、搜索独立页面和书架分组管理，调整本地书架分类与筛选偏好。';
+const _changes = [
+  _searchAndLibrary,
+  _coverPicker,
+  _titlePage,
+  _bookBrowsing,
+  _identityAndSource,
+];
 const _androidInstall =
     '**Android**：本版为 arm64-v8a 正式构建，包名仍为 legado.wenku，可直接覆盖同包名的旧版；仍识别旧附件前缀的旧版需手动安装一次。';
 const _iosInstall = '**iOS**：本次发布未提供 IPA。';
@@ -37,14 +44,13 @@ $releaseProjectNotice
 
 $releaseRightsNotice
 
-$releaseReadingNotice
-
 ### 支持范围
 
 **$currentReleaseSourcePolicy**
 
 ### 本次更新
 
+- $_searchAndLibrary
 - $_coverPicker
 - $_titlePage
 - $_bookBrowsing
@@ -66,7 +72,6 @@ const currentReleaseNotes = publicReleaseNotes;
 const currentReleaseSummary = [
   releaseFreeNotice,
   currentReleaseSourcePolicy,
-  releaseReadingNotice,
   ..._changes,
   releaseMaintenanceNotice,
 ];

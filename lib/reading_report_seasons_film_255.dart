@@ -339,9 +339,7 @@ mixin _SeasonFilmFacts on _ReferencePosterComposer {
         20;
     y +=
         printText(
-          options.signature
-              ? '$readingExportBrandName / WENKU8 · 私人阅读报告'
-              : name,
+          options.signature ? '$readingExportBrandName · 私人阅读报告' : name,
           32,
           y,
           width: 536,
