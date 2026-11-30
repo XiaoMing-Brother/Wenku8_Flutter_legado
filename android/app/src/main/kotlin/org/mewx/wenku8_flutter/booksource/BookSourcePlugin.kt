@@ -117,9 +117,39 @@ class BookSourcePlugin :
                     engine.upsert(arguments["source"])
                     result.success(null)
                 }
+                "upsertTransientRssSource" -> {
+                    engine.upsertTransientRssSource(arguments["source"])
+                    result.success(null)
+                }
                 "removeSource" -> {
                     engine.remove(stringArg(arguments, "sourceKey"))
                     result.success(null)
+                }
+                "removeTransientSource" -> {
+                    engine.remove(stringArg(arguments, "sourceKey"))
+                    result.success(null)
+                }
+                "loadRssArticles" -> runAsync(worker, result) {
+                    engine.loadRssArticles(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        requestUrl = stringArg(arguments, "requestUrl"),
+                        config = arguments["rule"] as? Map<String, Any?> ?: emptyMap(),
+                        page = intArg(arguments, "page", 1),
+                    )
+                }
+                "loadRssCategories" -> runAsync(worker, result) {
+                    engine.loadRssCategories(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        requestUrl = stringArg(arguments, "requestUrl"),
+                    )
+                }
+                "loadRssArticleContent" -> runAsync(worker, result) {
+                    engine.loadRssArticleContent(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        url = stringArg(arguments, "url"),
+                        title = stringArg(arguments, "title"),
+                        config = arguments["rule"] as? Map<String, Any?> ?: emptyMap(),
+                    )
                 }
                 "cancelSearches" -> {
                     engine.cancelSearches()

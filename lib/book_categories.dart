@@ -12,13 +12,17 @@ Future<void> showBookCategories(
   BuildContext context,
   LocalLibraryPreferences organization, {
   bool shelf = false,
+  Map<String, String>? categoryOptions,
+  String? selectedCategory,
   bool reduceMotion = false,
   Iterable<Novel> books = const [],
   Iterable<int> bookIds = const [],
   int unknownAuthorCount = 0,
   Map<String, int> Function()? categoryCounts,
 }) async {
-  final selected = shelf ? organization.shelfSelected : organization.selected;
+  final selected =
+      selectedCategory ??
+      (shelf ? organization.shelfSelected : organization.selected);
   final result = await showJellySheet<String>(
     context: context,
     reduceMotion: reduceMotion,
@@ -31,10 +35,8 @@ Future<void> showBookCategories(
         children: [
           const ArchiveSection(title: '书籍分类', code: 'LIBRARY / CATEGORIES'),
           const SizedBox(height: 16),
-          for (final entry in {
-            ...LocalLibraryPreferences.builtinCategories,
-            ...organization.groups,
-          }.entries)
+          for (final entry
+              in (categoryOptions ?? organization.enabledCategories).entries)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
@@ -150,7 +152,13 @@ Future<void> showBookCategories(
           ],
         ),
       );
-      if (category != null) await organization.select(category, shelf: shelf);
+      if (category != null) {
+        if (shelf) {
+          await organization.select(category, shelf: true);
+        } else {
+          await organization.selectLocalCategory(category);
+        }
+      }
     } else if (result == '_new' || result.startsWith('rename:')) {
       await showJellySheet<void>(
         context: context,
@@ -174,7 +182,11 @@ Future<void> showBookCategories(
         await organization.removeGroup(id);
       }
     } else {
-      await organization.select(result, shelf: shelf);
+      if (shelf) {
+        await organization.select(result, shelf: true);
+      } else {
+        await organization.selectLocalCategory(result);
+      }
     }
   } catch (e) {
     if (context.mounted) {

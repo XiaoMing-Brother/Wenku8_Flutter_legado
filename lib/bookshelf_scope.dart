@@ -1,7 +1,6 @@
 import 'library_state.dart';
 import 'offline_repository.dart';
 import 'local_library_preferences.dart';
-import 'book_identity.dart';
 import 'catalog.dart';
 import 'pending_book.dart';
 
@@ -51,8 +50,6 @@ bool bookshelfMatchesCategory(
   switch (selected) {
     case LocalLibraryPreferences.all:
       return true;
-    case LocalLibraryPreferences.local:
-      return isLocalBook(id);
     case LocalLibraryPreferences.unread:
       return !state.hasRead(id);
     case LocalLibraryPreferences.reading:

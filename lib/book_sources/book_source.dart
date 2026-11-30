@@ -206,6 +206,37 @@ class BookSource {
 
   Map<String, dynamic> toJson() => Map<String, dynamic>.from(raw);
 
+  static BookSource forRss(Map<String, dynamic> rssSource) {
+    final url = rssSource['sourceUrl'];
+    if (url is! String || url.trim().isEmpty) {
+      throw const FormatException('Legado 订阅源缺少 sourceUrl');
+    }
+    return BookSource(
+      {
+        'bookSourceUrl': url.trim(),
+        'bookSourceName': rssSource['sourceName'] is String
+            ? (rssSource['sourceName'] as String).trim()
+            : url.trim(),
+        'bookSourceGroup': rssSource['sourceGroup'] is String
+            ? (rssSource['sourceGroup'] as String).trim()
+            : '',
+        'bookSourceType': 0,
+        'header': rssSource['header'],
+        'charset': rssSource['charset'],
+        'bookSourceComment': rssSource['sourceComment'],
+        'concurrentRate': rssSource['concurrentRate'],
+        'enabledCookieJar': rssSource['enabledCookieJar'] ?? true,
+        'loginUrl': rssSource['loginUrl'],
+        'loginUi': rssSource['loginUi'],
+        'loginCheckJs': rssSource['loginCheckJs'],
+        'coverDecodeJs': rssSource['coverDecodeJs'],
+        'jsLib': rssSource['jsLib'],
+        'enabled': true,
+        'enabledExplore': false,
+      }..removeWhere((_, value) => value == null),
+    );
+  }
+
   static const editableRules = [
     'ruleSearch',
     'ruleExplore',

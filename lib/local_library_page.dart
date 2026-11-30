@@ -9,13 +9,13 @@ import 'archive_carousel.dart';
 import 'book_collection_layout.dart';
 import 'book_collection_grid.dart';
 import 'book_collection_view_options.dart';
-import 'book_collection_region_toolbar.dart';
+import 'book_collection_region_toolbar.dart' show BookCollectionRegionToolbar;
+import 'book_collection_region_toolbar.dart'
+    show chooseBookCollectionRegionCategory;
 import 'book_shelf_content_preferences.dart';
 import 'book_grid_density.dart';
-import 'book_categories.dart';
 import 'book_documents.dart';
 import 'book_sync.dart';
-import 'bookshelf_scope.dart';
 import 'catalog.dart';
 import 'cloud_sources.dart';
 import 'dock_layout.dart';
@@ -147,55 +147,43 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   Listenable? _viewChanges;
   List<Novel>? _visibleBooks;
   String? _visibleQuery;
+  String? _visibleCategoryKey;
   List<Novel>? _membershipBooks;
   List<Novel>? _shelfBooks;
-  Map<String, String>? _shelfCategories;
 
   void _invalidateBooks() {
     _visibleBooks = null;
     _membershipBooks = null;
     _shelfBooks = null;
-    _shelfCategories = null;
   }
 
   List<Novel> _localMembership() => _membershipBooks ??= widget.books.books
       .where((book) => widget.state.localBookVisible(book.id))
       .toList(growable: false);
 
+  Map<String, String> _categoryOptions(LocalLibraryPreferences organization) =>
+      organization.localCategoryOptions;
+
+  String _visibleCategory(LocalLibraryPreferences organization, String id) =>
+      LocalLibraryPreferences.categoryAuthor(id) != null ||
+          _categoryOptions(organization).containsKey(id)
+      ? id
+      : LocalLibraryPreferences.all;
+
+  String _collectionCategory(LocalLibraryPreferences organization) =>
+      _visibleCategory(organization, organization.localSelected);
+
   Map<String, String> _shelfCategoryOptions(
     LocalLibraryPreferences organization,
   ) {
-    if (_shelfCategories != null) return _shelfCategories!;
-    final categories = {
-      ...LocalLibraryPreferences.builtinCategories,
-      ...organization.groups,
-      for (final author
-          in (_localMembership()
-              .map((book) => LocalLibraryPreferences.authorName(book.author))
-              .toSet()
-              .toList()
-            ..sort()))
-        LocalLibraryPreferences.authorCategory(author): '作者 · $author',
-    };
+    final categories = _categoryOptions(organization);
     final selected = organization.shelfContent.category;
-    final selectedAuthor = LocalLibraryPreferences.categoryAuthor(selected);
-    if (selectedAuthor != null && !categories.containsKey(selected)) {
-      categories[selected] = '作者 · $selectedAuthor（暂无匹配）';
-    }
-    return _shelfCategories = categories;
+    final label = shelfContentDynamicCategoryLabel(selected);
+    return label == null ? categories : {...categories, selected: label};
   }
 
-  String _shelfCategory(LocalLibraryPreferences organization) {
-    final requested = organization.shelfContent.category;
-    // An author is a query, not a named category that can be deleted. Keep its
-    // condition when no visible book matches instead of broadening to all books.
-    if (LocalLibraryPreferences.categoryAuthor(requested) != null) {
-      return requested;
-    }
-    return _shelfCategoryOptions(organization).containsKey(requested)
-        ? requested
-        : LocalLibraryPreferences.all;
-  }
+  String _shelfCategory(LocalLibraryPreferences organization) =>
+      _visibleCategory(organization, organization.shelfContent.category);
 
   List<Novel> _featuredBooks(
     LocalLibraryPreferences? organization,
@@ -205,10 +193,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     final preferences = organization.shelfContent;
     if (preferences.followCollection) return collection;
     if (_shelfBooks != null) return _shelfBooks!;
-    final category = _shelfCategory(organization);
-    final categoryIsReading = LocalLibraryPreferences.isReadingFilter(
-      category,
-    );
+    final category = preferences.followCollection
+        ? _collectionCategory(organization)
+        : _shelfCategory(organization);
     final result = _localMembership().where((book) {
       if (!organization.matchesCategory(
         book,
@@ -218,7 +205,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
       )) {
         return false;
       }
-      if (categoryIsReading) return true;
       return switch (preferences.readingFilter) {
         'recent' => widget.state.hasRead(book.id),
         'unread' => !widget.state.hasRead(book.id),
@@ -263,8 +249,13 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
   List<Novel> _filteredBooks(LocalLibraryPreferences? organization) {
     if (organization == null) return const [];
     final query = _search.text;
-    if (_visibleBooks != null && _visibleQuery == query) return _visibleBooks!;
+    if (_visibleBooks != null &&
+        _visibleQuery == query &&
+        _visibleCategoryKey == organization.localSelected) {
+      return _visibleBooks!;
+    }
     _visibleQuery = query;
+    _visibleCategoryKey = organization.localSelected;
     final addedTimes = <int, int>{};
     final readTimes = <int, int>{};
     // A combined volume may derive its import date from hundreds of originals.
@@ -275,26 +266,13 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     return _visibleBooks = organization
         .filter(
           _localMembership(),
+          category: _collectionCategory(organization),
           query: query,
           addedAt: addedAt,
           readAt: readAt,
           hasRead: widget.state.hasRead,
           finishedReading: widget.state.finishedReading,
         )
-        .where((book) {
-          // 分类本身已是阅读状态时不再叠加「阅读状态」筛选。
-          if (LocalLibraryPreferences.isReadingFilter(organization.selected)) {
-            return true;
-          }
-          return switch (organization.readingFilter) {
-            'unread' => !widget.state.hasRead(book.id),
-            'reading' =>
-              widget.state.hasRead(book.id) &&
-                  !widget.state.finishedReading(book),
-            'finished' => widget.state.finishedReading(book),
-            _ => true,
-          };
-        })
         .toList(growable: false);
   }
 
@@ -388,9 +366,15 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
             onPressed: () => Navigator.pop(menu, 'search'),
           ),
           GlassMenuItem(
+            label: '布局与筛选',
+            icon: CupertinoIcons.slider_horizontal_3,
+            order: 3,
+            onPressed: () => Navigator.pop(menu, 'display'),
+          ),
+          GlassMenuItem(
             label: '刷新书库',
             icon: CupertinoIcons.arrow_clockwise,
-            order: 3,
+            order: 4,
             onPressed: () => Navigator.pop(menu, 'refresh'),
           ),
         ],
@@ -412,6 +396,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
         break;
       case 'search':
         _toggleSearch();
+        break;
+      case 'display':
+        await _display();
         break;
       case 'refresh':
         _reload();
@@ -626,37 +613,37 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
     await _save(() => organization.assign(book.id, category));
   }
 
-  Future<void> _categories() {
-    final books = [
-      for (final book in widget.books.books)
-        if (widget.state.localBookVisible(book.id)) book,
-    ];
-    final ids = [for (final book in books) book.id];
-    final byId = {for (final book in books) book.id: book};
-    return showBookCategories(
-      context,
-      _organization!,
-      books: books,
-      bookIds: ids,
-      reduceMotion: widget.state.reduceMotion,
-      categoryCounts: () =>
-          countShelfCategories(ids, widget.state, bookOf: (id) => byId[id]),
-    );
-  }
-
   Future<void> _display({
     BookCollectionViewTarget target = BookCollectionViewTarget.all,
   }) async {
     final organization = _organization!;
-    final layout = await showJellySheet<bool>(
+    await showJellySheet<void>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
-      heightFactor: .82,
+      heightFactor: .88,
       builder: (_) => AnimatedBuilder(
         animation: Listenable.merge([organization, _gridViewport]),
-        builder: (context, _) => SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: BookCollectionViewOptions(
+        builder: (context, _) => LibraryViewOptions(
+          shelf: organization.viewMode.hasShelf,
+          reading: organization.readingFilter,
+          sort: organization.sort.name,
+          onView: (value) => _save(
+            () => organization.setView(
+              value ? LocalLibraryView.shelf : LocalLibraryView.list,
+            ),
+          ),
+          onReading: (value) =>
+              _save(() => organization.setReadingFilter(value)),
+          onSort: (value) => _save(
+            () => organization.setSort(LocalLibrarySort.values.byName(value)),
+          ),
+          gridDensity: organization.gridDensity,
+          gridViewport: _gridViewport.value,
+          onGridDensity: (value) =>
+              _save(() => organization.setGridDensity(value)),
+          headerTitle: '本地书籍显示与筛选',
+          headerCode: 'LIBRARY / LOCAL DISPLAY',
+          footer: BookCollectionViewOptions(
             target: target,
             mode: organization.viewMode,
             onModeChanged: (mode) =>
@@ -671,106 +658,45 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               BookShelfContentSort.recentAdded: '最近导入',
               BookShelfContentSort.title: '书名',
             },
-            shelfContentHint: '上方立体书架可独立展示本地分类与阅读状态；下方仍按页面筛选。',
+            shelfContentHint: '立体书架可独立展示本地分类与阅读状态；下方仍按页面筛选。',
             reduceMotion: widget.state.reduceMotion,
             onShelfPreferencesChanged: (preferences) =>
                 _save(() => organization.setShelfPreferences(preferences)),
             gridViewport: _gridViewport.value,
             onGridDensityChanged: (density) =>
                 _save(() => organization.setGridDensity(density)),
-            onShowLayoutOptions: target == BookCollectionViewTarget.all
-                ? null
-                : () => Navigator.pop(context, true),
+            onShelfContentChanged: (value) =>
+                _save(() => organization.setShelfContent(value)),
           ),
         ),
       ),
     );
-    if (mounted && layout == true) await _display();
   }
 
-  Future<void> _shelfFilters() => showJellySheet<void>(
-    context: context,
-    reduceMotion: widget.state.reduceMotion,
-    heightFactor: .82,
-    builder: (_) => AnimatedBuilder(
-      animation: _organization!,
-      builder: (context, _) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: BookShelfContentOptions(
-          value: _organization!.shelfContent,
-          categoryOptions: _shelfCategoryOptions(_organization!),
-          sortOptions: const {
-            BookShelfContentSort.original: '原始顺序',
-            BookShelfContentSort.recentRead: '最近阅读',
-            BookShelfContentSort.recentAdded: '最近导入',
-            BookShelfContentSort.title: '书名',
-          },
-          reduceMotion: widget.state.reduceMotion,
-          onChanged: (value) =>
-              _save(() => _organization!.setShelfContent(value)),
-        ),
-      ),
-    ),
-  );
+  Widget _collectionToolbar(LocalLibraryPreferences? organization, int count) {
+    final category = organization == null
+        ? '全部书籍'
+        : organization.nameOf(_collectionCategory(organization));
+    return LibraryToolbar(
+      category: category,
+      count: count,
+      onCategory: organization == null ? null : _categories,
+      loading: organization == null,
+      activeFilters: organization?.readingFilter == 'all' ? 0 : 1,
+    );
+  }
 
-  Future<void> _chooseShelfCategory() async {
+  Future<void> _categories() async {
     final organization = _organization!;
     final category = await chooseBookCollectionRegionCategory(
       context,
-      options: _shelfCategoryOptions(organization),
-      selected: organization.shelfContent.followCollection
-          ? organization.selected
-          : _shelfCategory(organization),
+      options: organization.localCategoryOptions,
+      selected: organization.localSelected,
       reduceMotion: widget.state.reduceMotion,
     );
     if (category != null && mounted) {
-      await _save(
-        () => organization.setShelfContent(
-          organization.shelfContent.copyWith(
-            followCollection: false,
-            category: category,
-          ),
-        ),
-      );
+      await _save(() => organization.selectLocalCategory(category));
     }
-  }
-
-  Widget _collectionToolbar(
-    LocalLibraryPreferences? organization,
-    int count, {
-    bool region = false,
-  }) {
-    final category = organization?.nameOf(organization.selected) ?? '全部书籍';
-    if (region) {
-      return BookCollectionRegionToolbar(
-        key: const ValueKey('local-collection-region-toolbar'),
-        title: '本地书籍',
-        category: category,
-        count: count,
-        loading: organization == null,
-        activeFilters: organization?.readingFilter == 'all' ? 0 : 1,
-        categoryKey: const ValueKey('local-category'),
-        filterKey: const ValueKey('local-filter'),
-        viewKey: const ValueKey('local-display'),
-        onCategory: organization == null ? null : _categories,
-        onFilter: organization == null ? null : _filters,
-        onView: organization == null
-            ? null
-            : () => _display(target: BookCollectionViewTarget.collection),
-      );
-    }
-    return LibraryToolbar(
-      categoryKey: const ValueKey('local-category'),
-      optionsKey: const ValueKey('local-filter'),
-      viewKey: const ValueKey('local-display'),
-      category: category,
-      count: count,
-      loading: organization == null,
-      activeFilters: organization?.readingFilter == 'all' ? 0 : 1,
-      onCategory: organization == null ? null : _categories,
-      onOptions: organization == null ? null : _filters,
-      onView: organization == null ? null : () => _display(),
-    );
   }
 
   Widget _searchField() => AnimatedOptionSection(
@@ -791,43 +717,16 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
         key: const ValueKey('local-shelf-region-heading'),
         title: '立体书架',
         category: organization.shelfContent.followCollection
-            ? organization.nameOf(organization.selected)
+            ? organization.nameOf(_collectionCategory(organization))
             : organization.nameOf(_shelfCategory(organization)),
         count: count,
         categoryKey: const ValueKey('local-shelf-category'),
         filterKey: const ValueKey('local-shelf-filter'),
         viewKey: const ValueKey('local-shelf-display'),
-        onCategory: _chooseShelfCategory,
-        onFilter: _shelfFilters,
-        onView: () => _display(target: BookCollectionViewTarget.shelf),
+        onCategory: null,
+        onFilter: null,
+        onView: null,
       );
-
-  Future<void> _filters() async {
-    final organization = _organization!;
-    await showJellySheet<void>(
-      context: context,
-      reduceMotion: widget.state.reduceMotion,
-      heightFactor: .72,
-      builder: (_) => AnimatedBuilder(
-        animation: organization,
-        builder: (_, _) => LibraryViewOptions(
-          showView: false,
-          shelf: organization.viewMode.hasShelf,
-          reading: organization.readingFilter,
-          sort: organization.sort.name,
-          onView: (v) => _save(
-            () => organization.setView(
-              v ? LocalLibraryView.shelf : LocalLibraryView.list,
-            ),
-          ),
-          onReading: (v) => _save(() => organization.setReadingFilter(v)),
-          onSort: (v) => _save(
-            () => organization.setSort(LocalLibrarySort.values.byName(v)),
-          ),
-        ),
-      ),
-    );
-  }
 
   void _open(Novel book, Object tag) {
     if (widget.onOpenWithCover case final open?) {
@@ -891,7 +790,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
           final featured = organization?.viewMode.hasShelf == true
               ? _featuredBooks(organization, books)
               : const <Novel>[];
-          final shelf = organization?.showsShelf(featured.length) == true;
+          final shelf = featured.isNotEmpty;
           final mixed = organization?.viewMode.hasShelf == true;
           final grid = organization?.viewMode.isGrid == true;
           final independent =
@@ -902,7 +801,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
           final rows = books;
           return LoadedContentSequence(
             generation: (
-              organization?.selected,
+              organization == null ? null : _collectionCategory(organization),
               organization?.readingFilter,
               organization?.sort,
               organization?.shelfContent.record,
@@ -1034,16 +933,6 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                       ),
                     ),
                   ),
-                if (mixed && featured.isNotEmpty && !shelf)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                    sliver: SliverToBoxAdapter(
-                      child: AppText(
-                        '当前范围共 ${featured.length} 本，达到 ${organization!.shelfPreferences.minimumBooks} 本时显示立体书架。',
-                        style: const TextStyle(fontSize: 13),
-                      ),
-                    ),
-                  ),
                 if (shelf)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -1054,20 +943,14 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                           independent
                               ? organization!.shelfContent.record
                               : (
-                                  organization!.selected,
+                                  _collectionCategory(organization!),
                                   organization.readingFilter,
                                   organization.sort,
                                   _search.text,
                                 ),
                           independent ? _shelfCategory(organization) : null,
                         )),
-                        books: featured
-                            .take(
-                              organization.shelfPreferences.featuredCount(
-                                featured.length,
-                              ),
-                            )
-                            .toList(),
+                        books: featured,
                         repeatFill: organization.shelfPreferences.repeatFill,
                         library: widget.state,
                         entry: ReadingEntry.local,
@@ -1085,11 +968,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _collectionToolbar(
-                              organization,
-                              books.length,
-                              region: true,
-                            ),
+                            _collectionToolbar(organization, books.length),
                             _searchField(),
                           ],
                         ),

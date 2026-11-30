@@ -1784,6 +1784,7 @@ class _NovelCoverState extends State<NovelCover> {
                           placeholder: placeholder,
                           recordArrival: recordArrival,
                           fade: fadeIn,
+                          animateUpdates: !isDetailCover,
                           // Transparent PNGs keep the same substrate when the
                           // skeleton leaves; only the decorative bones vanish.
                           child: ColoredBox(

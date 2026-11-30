@@ -1,7 +1,7 @@
 package org.mewx.wenku8_flutter.booksource
 
-import java.util.concurrent.ConcurrentHashMap
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -66,6 +66,8 @@ internal class BookSourceEngine(
     readerConfig: (() -> Map<String, Any?>)? = null,
 ) {
     private val sources = ConcurrentHashMap<String, BookSource>()
+    private val rssSources = ConcurrentHashMap<String, BookSource>()
+    private val previousRssSources = ConcurrentHashMap<String, BookSource>()
     private val infoMaps = ConcurrentHashMap<String, MutableMap<String, String>>()
     private val http = BookSourceHttp(variables)
     private val loginDefaultsGuard = ThreadLocal<Boolean>()
@@ -161,13 +163,191 @@ internal class BookSourceEngine(
         if (previous != null && previous.concurrentRate != source.concurrentRate) http.rateLimiter.clear(source.key)
     }
 
+    private fun rssSource(key: String, config: Map<String, Any?>): BookSource {
+        val url = key.toHttpUrlOrNull()?.takeIf { it.username.isEmpty() && it.password.isEmpty() }
+            ?: throw IllegalArgumentException("订阅源地址无效")
+        // 使用本机存储的原始 RSS 配置执行规则，避免请求期间修改书源仓库。
+        val rss = BookSource.from(
+            config.filterKeys {
+                it in setOf("sourceUrl", "sourceName", "sourceGroup", "sourceComment", "header", "charset", "enabledCookieJar", "concurrentRate", "loginUrl", "loginUi", "loginCheckJs", "coverDecodeJs", "jsLib", "variableComment")
+            } + mapOf("bookSourceUrl" to key, "bookSourceName" to config.stringValue("sourceName")),
+        )
+        return BookSource.from(
+            rss.rawMap() + mapOf(
+                "ruleContent" to mapOf(
+                    "content" to config["ruleContent"],
+                    "sourceRegex" to config["contentWhitelist"],
+                    "webJs" to config["contentJs"],
+                ),
+            ),
+        )
+    }
+
     fun remove(key: String) {
         sources.remove(key)
+        rssSources.remove(key)
+        previousRssSources.remove(key)
         http.rateLimiter.clear(key)
         infoMaps.remove(key)
         variables?.remove(loginInfoKey(key))
         variables?.remove(loginHeaderKey(key))
         http.removeCookie(key)
+    }
+
+    fun removeTransientRssSource(key: String) {
+        rssSources.remove(key)
+        val previous = previousRssSources.remove(key)
+        if (previous != null) sources[key] = previous else sources.remove(key)
+    }
+
+    fun upsertTransientRssSource(value: Any?) {
+        val raw = value as? Map<*, *> ?: throw IllegalArgumentException("RSS 配置必须是对象")
+        val config = raw.entries.associate { it.key.toString() to it.value }
+        val sourceAddress = config.stringValue("sourceUrl")
+        val key = Regex("\\s*,\\s*(?=\\{)").find(sourceAddress)?.let {
+            sourceAddress.substring(0, it.range.first).trim()
+        } ?: sourceAddress
+        val source = rssSource(key, config)
+        if (!rssSources.containsKey(key)) sources[key]?.let { previousRssSources[key] = it }
+        rssSources[key] = source
+        sources[key] = source
+    }
+
+    fun loadRssCategories(sourceKey: String, requestUrl: String): List<Map<String, String>> {
+        val source = rssSources[sourceKey] ?: throw IllegalArgumentException("RSS 源不存在")
+        val analyzer = analyzer(source)
+        val resolved = resolveAddress(source, analyzer, requestUrl, key = "", page = 1, infoMap = null)
+        val rows = when {
+            resolved.trimStart().startsWith("{") -> runCatching {
+                val json = JSONObject(resolved)
+                json.keys().asSequence().map { name -> name to json.optString(name) }.toList()
+            }.getOrNull()
+            else -> null
+        } ?: resolved.split(Regex("(?:&&|\\r?\\n)+")).mapNotNull { row ->
+            val separator = row.indexOf("::")
+            if (separator < 0) null else
+                row.substring(0, separator).trim() to row.substring(separator + 2).trim()
+        }
+        return rows.filter { it.second.isNotBlank() }
+            .ifEmpty { listOf("" to source.key) }
+            .map { (name, url) -> mapOf("title" to name, "url" to url) }
+    }
+
+    fun loadRssArticles(
+        sourceKey: String,
+        requestUrl: String,
+        config: Map<String, Any?>,
+        page: Int,
+    ): Map<String, Any?> = http.asSearch {
+        val source = rssSources[sourceKey] ?: rssSource(sourceKey, config)
+        val analyzer = analyzer(source)
+        val address = resolveAddress(source, analyzer, requestUrl, key = "", page = page, infoMap = null)
+        val request = http.requestSpec(source.key, address).copy(page = page)
+        val rssRequest = withSourceHeaders(source, applyRequestJs(source, request, "", page, null, null, null), "", page)
+        val response = fetchResponse(source, rssRequest, page = page).let { fetched ->
+            runCatching { applyLoginCheck(source, fetched, "", page) }.getOrElse { error ->
+                val failed = BookSourceResponse(
+                    url = request.url,
+                    text = error.message.orEmpty(),
+                    statusCode = 500,
+                    headers = emptyMap(),
+                )
+                applyLoginCheck(source, failed, "", page)
+            }
+        }
+        require(response.text.isNotBlank()) { "订阅源返回空内容" }
+        val context = RuleContext(
+            content = response.text,
+            baseUrl = response.url,
+            page = page,
+            redirectUrl = response.url,
+        )
+        val ruleArticles = config.stringValue("ruleArticles")
+        val reverse = ruleArticles.startsWith("-")
+        val selected = if (ruleArticles.isBlank()) {
+            val root = Jsoup.parse(response.text, org.jsoup.parser.Parser.xmlParser()).children().firstOrNull()
+            require(root?.normalName() in setOf("rss", "feed", "rdf:rdf")) { "订阅地址未返回有效的 RSS 或 Atom 内容" }
+            root!!.select("item, entry").toList()
+        } else {
+            analyzer.getObjects(ruleArticles.removePrefix("-"), context).filterNotNull()
+        }
+
+        fun read(item: Any, ruleKey: String, fallback: String = ""): String {
+            val rule = config.stringValue(ruleKey)
+            if (rule.isBlank()) return fallback
+            val ruleContext = context.copy(content = item)
+            return splitRssRules(rule).firstNotNullOfOrNull { alternative ->
+                val expanded = analyzer.expand(alternative, page = page, baseUrl = response.url, content = item)
+                analyzer.getString(expanded, ruleContext).trim().takeIf { it.isNotBlank() }
+            }.orEmpty()
+        }
+        val rows = if (reverse) selected.asReversed() else selected
+        val articles = rows.take(200).mapNotNull { item ->
+            val rawTitle = read(item, "ruleTitle", when (item) {
+                is Element -> item.selectFirst("title")?.text() ?: item.attr("title")
+                else -> ""
+            })
+            if (rawTitle.isBlank()) return@mapNotNull null
+            val rawLink = read(item, "ruleLink", when (item) {
+                is Element -> item.selectFirst("link")?.let { it.attr("href").ifBlank { it.text() } }.orEmpty()
+                else -> ""
+            })
+            val ruleDescription = read(item, "ruleDescription", when (item) {
+                is Element -> item.selectFirst("description, summary, content, content\\:encoded")?.text().orEmpty()
+                else -> ""
+            })
+            val rawImage = read(item, "ruleImage", when (item) {
+                is Element -> item.selectFirst("img, thumbnail")?.let { it.attr("src").ifBlank { it.attr("url") } }.orEmpty()
+                else -> ""
+            })
+            val rawDate = read(item, "rulePubDate", when (item) {
+                is Element -> item.selectFirst("pubDate, published, updated")?.text().orEmpty()
+                else -> ""
+            })
+            mapOf(
+                "title" to rawTitle,
+                "summary" to Jsoup.parse(ruleDescription).text(),
+                "image" to http.resolve(response.url, rawImage).takeIf { rawImage.isNotBlank() }.orEmpty(),
+                "published" to rawDate,
+                "link" to http.resolve(response.url, rawLink).takeIf { rawLink.isNotBlank() }.orEmpty(),
+            )
+        }
+        val nextRule = config.stringValue("ruleNextPage")
+        val nextPage = when {
+            articles.isEmpty() || nextRule.isBlank() -> null
+            nextRule.equals("PAGE", ignoreCase = true) -> address
+            else -> splitRssRules(nextRule).firstNotNullOfOrNull { alternative ->
+                analyzer.getString(analyzer.expand(alternative, page = page, baseUrl = response.url, content = response.text), context)
+                    .lineSequence().map(String::trim).firstOrNull(String::isNotEmpty)
+            }?.let { http.resolve(response.url, it) }
+        }
+        mapOf("articles" to articles, "nextPage" to nextPage)
+    }
+
+    fun loadRssArticleContent(
+        sourceKey: String,
+        url: String,
+        title: String,
+        config: Map<String, Any?>,
+    ): Map<String, Any?> = http.asSearch {
+        val source = rssSources[sourceKey] ?: rssSource(sourceKey, config)
+        val chapter = ChapterData(title = title, url = url)
+        val request = applyRequestJs(source, http.requestSpec(source.key, url).copy(chapter = chapter), "", 1, null, chapter, null)
+        val webJs = config.stringValue("webJs")
+        val contentRequest = if (webJs.isBlank()) request else request.copy(
+            option = request.option.copy(webView = true, webJs = webJs, sourceRegex = config.stringValue("sourceRegex")),
+        )
+        val response = applyLoginCheck(source, fetchResponse(source, contentRequest, chapter = chapter), "", 1, chapter = chapter)
+        val content = analyzer(source).getContent(
+            config.stringValue("ruleContent"),
+            RuleContext(
+                content = response.text,
+                baseUrl = response.url,
+                redirectUrl = response.url,
+                chapter = chapter,
+            ),
+        )
+        mapOf("content" to content, "url" to response.url)
     }
 
     fun loginInfo(sourceKey: String): Map<String, Any?> = loginState(sourceKey)
@@ -188,6 +368,12 @@ internal class BookSourceEngine(
             loginDefaultsGuard.remove()
         }
     }
+
+    private fun Map<String, Any?>.stringValue(key: String): String =
+        this[key]?.toString()?.trim().orEmpty()
+
+    private fun splitRssRules(value: String): List<String> =
+        value.split("||").map(String::trim).filter(String::isNotEmpty)
 
     fun login(
         sourceKey: String,

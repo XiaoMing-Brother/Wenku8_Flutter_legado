@@ -8,7 +8,6 @@ import 'book_grid_density_controls.dart';
 import 'book_shelf_preferences.dart';
 import 'book_shelf_content_preferences.dart';
 import 'glass_choices.dart';
-import 'reader_tools.dart';
 import 'setting_menu.dart';
 
 /// Region-specific view sheets never change the other region's presentation.
@@ -149,24 +148,6 @@ class BookCollectionViewOptions extends StatelessWidget {
                   ),
                   const SizedBox(height: 14),
                 ],
-                _ShelfCountSetting(
-                  key: const ValueKey('shelf-minimum-books'),
-                  label: '显示所需最少本数',
-                  value: shelfPreferences.minimumBooks,
-                  onChanged: (value) => onShelfPreferencesChanged!(
-                    shelfPreferences.copyWith(minimumBooks: value),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _ShelfCountSetting(
-                  key: const ValueKey('shelf-maximum-books'),
-                  label: '最多展示本数',
-                  value: shelfPreferences.maximumBooks,
-                  onChanged: (value) => onShelfPreferencesChanged!(
-                    shelfPreferences.copyWith(maximumBooks: value),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 _ShelfToggle(
                   key: const ValueKey('shelf-repeat-fill'),
                   label: '重复填充',
@@ -179,7 +160,7 @@ class BookCollectionViewOptions extends StatelessWidget {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: AppText(
-                    '关闭重复填充时，每本书只展示一次。展示本数不限制藏书数量。',
+                    '关闭重复填充时，每本书只展示一次。',
                     style: TextStyle(
                       fontSize: 12,
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -237,14 +218,13 @@ class BookShelfContentOptions extends StatelessWidget {
     this.reduceMotion = false,
     this.showHeader = true,
     this.showFollow = true,
-    this.showCategory = true,
   });
   final BookShelfContentPreferences value;
   final ValueChanged<BookShelfContentPreferences> onChanged;
   final Map<String, String> categoryOptions, sourceOptions;
   final Map<BookShelfContentSort, String>? sortOptions;
   final String? hint;
-  final bool reduceMotion, showHeader, showFollow, showCategory;
+  final bool reduceMotion, showHeader, showFollow;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -305,19 +285,6 @@ class BookShelfContentOptions extends StatelessWidget {
             onChanged: (value) =>
                 change(shelfContent.copyWith(source: value, category: '_all')),
           ),
-        if (showCategory) ...[
-          const SizedBox(height: 14),
-          GlassSettingMenu<String>(
-            key: const ValueKey('shelf-content-category'),
-            icon: CupertinoIcons.folder,
-            label: '分类',
-            value: category,
-            options: categories,
-            reduceMotion: reduceMotion,
-            onChanged: (value) =>
-                change(shelfContent.copyWith(category: value)),
-          ),
-        ],
         GlassChoiceGroup<String>(
           name: 'shelf-content-reading',
           label: '阅读范围',
@@ -379,31 +346,5 @@ class _ShelfToggle extends StatelessWidget {
       const SizedBox(width: 12),
       AppControls.toggle(context, value: value, onChanged: onChanged),
     ],
-  );
-}
-
-class _ShelfCountSetting extends StatelessWidget {
-  const _ShelfCountSetting({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final int value;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) => ReaderValueSlider(
-    sliderKey: ValueKey('shelf-count-$label'),
-    label: label,
-    value: value.toDouble(),
-    min: 1,
-    max: BookShelfPreferences.maximum.toDouble(),
-    divisions: BookShelfPreferences.maximum - 1,
-    format: (value) => '${value.round()} 本',
-    onCommitted: (value) => onChanged(value.round()),
-    stepper: true,
   );
 }

@@ -17,6 +17,7 @@ class CoverArrival extends StatefulWidget {
     required this.child,
     this.recordArrival = true,
     this.fade = false,
+    this.animateUpdates = true,
   });
 
   final Uint8List bytes;
@@ -25,6 +26,7 @@ class CoverArrival extends StatefulWidget {
   final Widget child;
   final bool recordArrival;
   final bool fade;
+  final bool animateUpdates;
 
   // Weak keys follow the byte cache lifetime; this is not another cover cache.
   static final _presented = Expando<bool>('presented-cover-frame');
@@ -45,6 +47,7 @@ class _CoverArrivalState extends State<CoverArrival>
   bool _done = false;
   bool _queued = false;
   bool _hasFrame = false;
+  bool _hasPresentedFrame = false;
 
   @override
   void didChangeDependencies() {
@@ -98,7 +101,7 @@ class _CoverArrivalState extends State<CoverArrival>
       _clock?.stop();
       _clock?.value = 0;
       _started = false;
-      _done = false;
+      _done = !widget.animateUpdates && _hasPresentedFrame;
       _hasFrame = false;
       _watchActivity();
     }
@@ -114,6 +117,7 @@ class _CoverArrivalState extends State<CoverArrival>
   void _finish() {
     _clock?.stop();
     _done = true;
+    _hasPresentedFrame = true;
     // 已展示的封面不再监听切页和页签状态，避免整屏封面跟着重建。
     _watchActivity();
     if (widget.recordArrival) CoverArrival._presented[widget.bytes] = true;

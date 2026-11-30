@@ -89,8 +89,9 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
       context,
       title: '删除分类？',
       message: count <= 0
-          ? '「$name」将从本机分类中移除，不影响书籍本身。'
-          : '「$name」中的 $count 本书会回到未分类，书籍本身和阅读进度保留。',
+          ? '「$name」将从本机分类中移除。书籍和阅读进度会保留，无需重新导入。'
+          : '「$name」将从本机分类中移除，其中 $count 本书会回到未分类。'
+                '书籍和阅读进度会保留，无需重新导入。',
       confirmLabel: '删除分类',
       reduceMotion: widget.reduceMotion,
     );
@@ -110,13 +111,12 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     }
   }
 
-  Future<void> _reorder(int from, int to) async {
-    final ids = [..._organization.orderedGroups];
-    if (from < 0 || from >= ids.length) return;
-    final moved = ids.removeAt(from);
-    final target = (to > from ? to - 1 : to).clamp(0, ids.length);
-    ids.insert(target, moved);
-    await _guard(() => _organization.setGroupOrder(ids), '已调整分类顺序');
+  Future<void> _reorder(List<String> ids, int from, int to) async {
+    final target = to > from ? to - 1 : to;
+    if (target == from) return;
+    final order = [...ids];
+    order.insert(target, order.removeAt(from));
+    await _guard(() => _organization.setCategoryOrder(order), '已调整分类顺序');
   }
 
   Future<void> _openActions(BuildContext anchor) async {
@@ -145,7 +145,8 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     String name,
     int count,
   ) async {
-    final visible = _organization.isGroupVisible(id);
+    final editable = !LocalLibraryPreferences.isBuiltin(id);
+    final enabled = _organization.isCategoryEnabled(id);
     final action = await showGlassMenu<String>(
       context: anchor,
       reduceMotion: widget.reduceMotion,
@@ -153,23 +154,25 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (editable)
+            GlassMenuItem(
+              label: '编辑分类',
+              icon: CupertinoIcons.pencil,
+              onPressed: () => Navigator.pop(menu, 'rename'),
+            ),
           GlassMenuItem(
-            label: '重命名',
-            icon: CupertinoIcons.pencil,
-            onPressed: () => Navigator.pop(menu, 'rename'),
+            order: editable ? 1 : 0,
+            label: enabled ? '停用分类' : '启用分类',
+            icon: enabled ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
+            onPressed: () => Navigator.pop(menu, 'toggle'),
           ),
-          GlassMenuItem(
-            order: 1,
-            label: visible ? '在分类中隐藏' : '在分类中显示',
-            icon: CupertinoIcons.eye,
-            onPressed: () => Navigator.pop(menu, 'visibility'),
-          ),
-          GlassMenuItem(
-            order: 2,
-            label: '删除分类',
-            icon: CupertinoIcons.trash,
-            onPressed: () => Navigator.pop(menu, 'delete'),
-          ),
+          if (editable)
+            GlassMenuItem(
+              order: 2,
+              label: '删除分类',
+              icon: CupertinoIcons.trash,
+              onPressed: () => Navigator.pop(menu, 'delete'),
+            ),
         ],
       ),
     );
@@ -177,10 +180,12 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     switch (action) {
       case 'rename':
         await _rename(id);
-      case 'visibility':
+      case 'toggle':
         await _guard(
-          () => _organization.setGroupVisible(id, !visible),
-          visible ? '已隐藏分类' : '已显示分类',
+          () => editable
+              ? _organization.setGroupVisible(id, !enabled)
+              : _organization.setBuiltinEnabled(id, !enabled),
+          enabled ? '已停用「$name」' : '已启用「$name」',
         );
       case 'delete':
         await _delete(id, name, count);
@@ -206,170 +211,98 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     child: AnimatedBuilder(
       animation: _organization,
       builder: (context, _) {
-        final counts = _counts();
-        final builtin = widget.categoryCounts?.call() ?? const <String, int>{};
-        final groups = _organization.allGroups.entries.toList();
-        final total =
-            builtin[LocalLibraryPreferences.all] ?? widget.bookIds.length;
-        return Padding(
-          padding: featurePadding(context).copyWith(bottom: 0),
-          child: CustomScrollView(
-            key: const ValueKey('group-manager-list'),
-            slivers: [
-              SliverList.list(
-                children: [
-                  const ArchiveSection(
-                    title: '内置分类',
-                    code: 'LIBRARY / BUILTIN',
-                    subtitle: '内置分类固定显示，不参与排序。',
-                  ),
-                  const SizedBox(height: 12),
-                  for (final entry
-                      in LocalLibraryPreferences.builtinCategories.entries)
-                    _builtinRow(
-                      context,
-                      entry.value,
-                      builtin[entry.key] ??
-                          (entry.key == LocalLibraryPreferences.unfiled
-                              ? counts[LocalLibraryPreferences.unfiled] ?? 0
-                              : entry.key == LocalLibraryPreferences.all
-                              ? total
-                              : 0),
-                    ),
-                  const SizedBox(height: 8),
-                  ArchiveSection(
-                    title: '自定义分类',
-                    code: 'LIBRARY / CUSTOM',
-                    subtitle: groups.isEmpty
-                        ? '还没有自定义分类。'
-                        : '长按拖动可调整顺序，点按可重命名。',
-                  ),
-                  const SizedBox(height: 12),
-                ],
-              ),
-              if (groups.isEmpty)
-                SliverToBoxAdapter(
-                  child: ContentNotice(
-                    icon: CupertinoIcons.folder,
-                    title: '还没有自定义分类',
-                    message: '新建分类后，可以把书架或本地书按分类整理。',
-                    secondaryAction: GlassTextButton(
-                      compact: true,
-                      onPressed: _newGroup,
-                      child: const AppText('新建分类'),
-                    ),
-                  ),
-                )
-              else
-                SliverReorderableList(
-                  itemCount: groups.length,
-                  onReorder: _reorder,
-                  proxyDecorator: (child, _, _) => Material(
-                    color: Theme.of(context).colorScheme.surface,
-                    child: child,
-                  ),
-                  itemBuilder: (context, index) {
-                    final entry = groups[index];
-                    return _groupRow(
-                      context,
-                      index,
-                      entry.key,
-                      entry.value,
-                      counts[entry.key] ?? 0,
-                    );
-                  },
-                ),
-              SliverPadding(
-                padding: EdgeInsets.only(
-                  bottom: MediaQuery.paddingOf(context).bottom + 32,
-                ),
-              ),
-            ],
+        final counts = {
+          ..._counts(),
+          LocalLibraryPreferences.all: widget.bookIds.length,
+          ...?widget.categoryCounts?.call(),
+        };
+        final ids = _organization.orderedCategories.skip(1).toList();
+        return ReorderableListView.builder(
+          key: const ValueKey('group-manager-list'),
+          padding: featurePadding(context),
+          header: _groupRow(
+            context,
+            LocalLibraryPreferences.all,
+            counts[LocalLibraryPreferences.all] ?? 0,
           ),
+          buildDefaultDragHandles: false,
+          itemCount: ids.length,
+          onReorder: (from, to) => _reorder(ids, from, to),
+          proxyDecorator: (child, _, _) =>
+              Material(type: MaterialType.transparency, child: child),
+          itemBuilder: (context, index) {
+            final id = ids[index];
+            return _groupRow(context, id, counts[id] ?? 0, index: index);
+          },
         );
       },
     ),
   );
 
-  Widget _builtinRow(BuildContext context, String name, int count) {
+  Widget _groupRow(BuildContext context, String id, int count, {int? index}) {
+    final name = _organization.nameOf(id);
+    final editable = !LocalLibraryPreferences.isBuiltin(id);
+    final enabled = _organization.isCategoryEnabled(id);
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      child: ContentPanel(
-        child: Row(
-          children: [
-            const SizedBox(width: 44),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppText(
-                    name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 5),
-                  AppText(
-                    '$count 本',
-                    style: TextStyle(fontSize: 12, height: 1.4, color: muted),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _groupRow(
-    BuildContext context,
-    int index,
-    String id,
-    String name,
-    int count,
-  ) {
-    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final visible = _organization.isGroupVisible(id);
-    return Container(
+    return Padding(
       key: ValueKey('group-row-$id'),
-      margin: const EdgeInsets.only(bottom: 14),
-      child: ContentPanel(
-        onTap: () => _rename(id),
-        child: Row(
-          children: [
-            ArchiveReorderHandle(index: index, label: '拖动调整$name的顺序'),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AppText(
-                    name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+      padding: const EdgeInsets.only(bottom: 14),
+      child: GlassMenuAnchor(
+        child: Builder(
+          builder: (anchor) => ContentPanel(
+            onTap: editable
+                ? () => _rename(id)
+                : index == null
+                ? null
+                : () => _openGroupMenu(anchor, id, name, count),
+            child: Row(
+              children: [
+                if (index != null)
+                  ArchiveReorderHandle(
+                    key: ValueKey('group-drag-$id'),
+                    index: index,
+                    label: '拖动调整「$name」的顺序',
                   ),
-                  const SizedBox(height: 5),
-                  AppText(
-                    visible ? '$count 本' : '$count 本 · 已在分类中隐藏',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppText(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 5),
+                      AppText(
+                        enabled ? '$count 本' : '$count 本 · 已停用',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (index != null) ...[
+                  const SizedBox(width: 4),
+                  GlassMenuAnchor(
+                    child: Builder(
+                      builder: (anchor) => CompactRowMenuButton(
+                        key: ValueKey('group-menu-$id'),
+                        label: '$name 分类操作',
+                        onPressed: () =>
+                            _openGroupMenu(anchor, id, name, count),
+                      ),
+                    ),
                   ),
                 ],
-              ),
+              ],
             ),
-            const SizedBox(width: 4),
-            GlassMenuAnchor(
-              child: Builder(
-                builder: (anchor) => CompactRowMenuButton(
-                  label: '$name 分类操作',
-                  onPressed: () => _openGroupMenu(anchor, id, name, count),
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

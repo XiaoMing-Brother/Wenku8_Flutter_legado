@@ -243,6 +243,7 @@ class HomeShellState extends State<HomeShell>
   };
   final _localLibrary = LocalLibraryController();
   final _discoverHeaderKey = GlobalKey<DiscoveryRankingsPageState>();
+  final _shelfKey = GlobalKey<_ShelfPageState>();
   List<Widget> _pageWidgets = const [];
   List<WidgetBuilder> _headers = const [];
   int _tab = 0;
@@ -308,6 +309,7 @@ class HomeShellState extends State<HomeShell>
       onSearch: _openSearch,
     );
     final shelf = ShelfPage(
+      key: _shelfKey,
       books: const [],
       state: widget.state,
       repository: widget.repository,
@@ -351,7 +353,10 @@ class HomeShellState extends State<HomeShell>
           );
     _headers = [
       discover.buildHeader,
-      shelf.buildHeader,
+      (context) => shelf.buildHeader(
+        context,
+        onLayoutSettings: () => _shelfKey.currentState?._openShelfSettings(),
+      ),
       localPage?.buildHeader ??
           (_) => const ArchiveMasthead(title: '本地', code: 'LOCAL / LIBRARY'),
       settings.buildHeader,
@@ -2115,11 +2120,41 @@ class ShelfPage extends StatefulWidget {
   final VoidCallback? onSearch;
   final HomeNavigation? navigation;
 
-  Widget buildHeader(BuildContext context, {VoidCallback? search}) {
+  Widget buildHeader(
+    BuildContext context, {
+    VoidCallback? search,
+    required VoidCallback onLayoutSettings,
+  }) {
     final local = state.combinedShelf && repository is OfflineNovelRepository
         ? (repository as OfflineNovelRepository).local
         : null;
     final searchAction = onSearch ?? search;
+    final offline = repository is OfflineNovelRepository
+        ? repository as OfflineNovelRepository
+        : null;
+    Novel? bookOf(int id) =>
+        offline?.local?.book(id) ??
+        offline?.cache.book(id)?.novel ??
+        state.cachedNovel(id);
+    void openCategories() {
+      final ids = bookshelfIds(
+        state,
+        offline,
+        filterSource: false,
+        filterCategory: false,
+      );
+      unawaited(
+        openBookGroupManager(
+          context,
+          organization: state.organization,
+          reduceMotion: state.reduceMotion,
+          bookIds: ids,
+          categoryCounts: () =>
+              countShelfCategories(ids, state, bookOf: bookOf),
+        ),
+      );
+    }
+
     return AnimatedBuilder(
       animation: state.navigationChanges,
       builder: (context, _) => Row(
@@ -2165,6 +2200,47 @@ class ShelfPage extends StatefulWidget {
                   ),
                 ),
                 reduceMotion: state.reduceMotion,
+              ),
+              onCategorize: openCategories,
+              onLayoutSettings: onLayoutSettings,
+            ),
+          if (local == null)
+            GlassMenuAnchor(
+              child: Builder(
+                builder: (anchor) => GlassIconButton(
+                  key: const ValueKey('shelf-more'),
+                  icon: CupertinoIcons.ellipsis,
+                  label: '更多',
+                  onPressed: () async {
+                    final action = await showGlassMenu<String>(
+                      context: anchor,
+                      reduceMotion: state.reduceMotion,
+                      builder: (menu) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          GlassMenuItem(
+                            label: '布局设置',
+                            icon: CupertinoIcons.slider_horizontal_3,
+                            onPressed: () => Navigator.pop(menu, 'layout'),
+                          ),
+                          GlassMenuItem(
+                            label: '分类管理',
+                            icon: CupertinoIcons.folder_open,
+                            order: 1,
+                            onPressed: () => Navigator.pop(menu, 'categories'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (!anchor.mounted) return;
+                    if (action == 'layout') {
+                      onLayoutSettings();
+                    } else if (action == 'categories') {
+                      openCategories();
+                    }
+                  },
+                ),
               ),
             ),
         ],
@@ -2567,33 +2643,14 @@ class _ShelfPageState extends State<ShelfPage>
 
   Map<String, String> _buildShelfContentCategories() {
     final organization = state.organization;
-    final authors =
-        bookshelfIds(
-              state,
-              _offline,
-              readableOnly: _cacheOnly,
-              filterSource: false,
-              filterCategory: false,
-            )
-            .map(_known)
-            .whereType<Novel>()
-            .map((book) => LocalLibraryPreferences.authorName(book.author))
-            .toSet()
-            .toList()
-          ..sort();
     return {
-      ...LocalLibraryPreferences.builtinCategories,
-      ...organization.groups,
-      for (final author in authors)
-        LocalLibraryPreferences.authorCategory(author): '作者 · $author',
+      ...organization.mergedShelfCategories,
       if (shelfContentDynamicCategoryLabel(state.shelfContent.category)
           case final label?)
-        if (!authors.any(
-          (author) =>
-              LocalLibraryPreferences.authorCategory(author) ==
-              state.shelfContent.category,
+        if (!organization.enabledCategories.containsKey(
+          state.shelfContent.category,
         ))
-          state.shelfContent.category: '$label（暂无匹配）',
+          state.shelfContent.category: label,
     };
   }
 
@@ -2615,10 +2672,6 @@ class _ShelfPageState extends State<ShelfPage>
           (_cacheOnly || state.combinedShelf) &&
           _offline?.cache.loaded == false &&
           _offline?.cacheError == null;
-      final featuredCount = state.shelfViewMode.hasShelf
-          ? state.shelfPreferences.featuredCount(featured.length)
-          : 0;
-      final showPreview = featuredCount > 0;
       final grid = state.shelfViewMode.isGrid;
       final hasShelf = state.shelfViewMode.hasShelf;
       final showCollection = state.shelfViewMode.showsCollection;
@@ -2628,28 +2681,11 @@ class _ShelfPageState extends State<ShelfPage>
       final leadingCount = hasShelf ? 2 + (showCollection ? 1 : 0) : 1;
       return GlassHeaderLayout(
         showHeader: widget.showHeader,
-        header: widget.onSearch != null || state.combinedShelf
-            ? widget.buildHeader(
-                context,
-                search: () =>
-                    setState(() => _standaloneSearch = !_standaloneSearch),
-              )
-            : Row(
-                children: [
-                  const Expanded(
-                    child: ArchiveMasthead(
-                      title: '书架',
-                      code: 'LIBRARY / BOOKSHELF',
-                    ),
-                  ),
-                  GlassIconButton(
-                    icon: CupertinoIcons.search,
-                    label: '搜索书架',
-                    onPressed: () =>
-                        setState(() => _standaloneSearch = !_standaloneSearch),
-                  ),
-                ],
-              ),
+        header: widget.buildHeader(
+          context,
+          search: () => setState(() => _standaloneSearch = !_standaloneSearch),
+          onLayoutSettings: _openShelfSettings,
+        ),
         body: CompactMainPageControls(
           enabled: widget.compactMainPageControls,
           child: cacheLoading
@@ -2702,10 +2738,7 @@ class _ShelfPageState extends State<ShelfPage>
                                 categoryKey: const ValueKey(
                                   'shelf-upper-category',
                                 ),
-                                settingsKey: const ValueKey('shelf-settings'),
                                 onCategory: _upperShelfCategories,
-                                onSettings: _openShelfSettings,
-                                activeFilters: _activeFilters,
                               )
                             : _lowerShelfToolbar(saved.length),
                       );
@@ -2713,14 +2746,12 @@ class _ShelfPageState extends State<ShelfPage>
                     if (hasShelf && index == 1) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 24),
-                        child: showPreview
-                            ? _preview(featured.take(featuredCount).toList())
+                        child: featured.isNotEmpty
+                            ? _preview(featured)
                             : AppText(
-                                featured.isEmpty
-                                    ? state.shelf.isEmpty
-                                          ? '书架还空着，点右上角搜索图书加入'
-                                          : '立体书架暂无符合条件的书籍'
-                                    : '当前范围共 ${featured.length} 本，达到 ${state.shelfPreferences.minimumBooks} 本时显示立体书架。',
+                                state.shelf.isEmpty
+                                    ? '书架还空着，点右上角搜索图书加入'
+                                    : '立体书架暂无符合条件的书籍',
                                 style: const TextStyle(fontSize: 13),
                               ),
                       );
@@ -2830,11 +2861,7 @@ class _ShelfPageState extends State<ShelfPage>
         category: state.organization.nameOf(state.organization.shelfSelected),
         count: count,
         categoryKey: const ValueKey('shelf-category'),
-        settingsKey: const ValueKey('shelf-settings'),
-        activeFilters: _activeFilters,
         onCategory: _lowerShelfCategories,
-        // 有立体书架时设置入口只在顶部出现一次，避免同一页重复。
-        onSettings: state.shelfViewMode.hasShelf ? null : _openShelfSettings,
       ),
       if (_standaloneSearch) ...[
         const SizedBox(height: 12),
@@ -2883,10 +2910,6 @@ class _ShelfPageState extends State<ShelfPage>
       );
     }
   }
-
-  int get _activeFilters =>
-      (state.shelfFilter == 'all' ? 0 : 1) +
-      (state.combinedShelf && state.shelfSourceFilter != 'all' ? 1 : 0);
 
   /// 布局、筛选、排序和立体书架偏好统一收进一个弹层，页面只保留一个入口。
   Future<void> _openShelfSettings() => showJellySheet<void>(
@@ -2944,7 +2967,7 @@ class _ShelfPageState extends State<ShelfPage>
                     : const {},
                 shelfContentHint: state.shelfViewMode.showsCollection
                     ? '仅调整上方立体书架；下方列表保留自己的分类、筛选和排序。'
-                    : '只调整立体书架本身；切换到列表或宫格后可浏览全部书籍。',
+                    : '筛选和排序仅应用于立体书架。',
                 reduceMotion: state.reduceMotion,
                 onModeChanged: (mode) => _saveShelfView(mode: mode),
                 onGridDensityChanged: (density) =>
@@ -4850,6 +4873,8 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   final Set<String> _directoryVolumeKeys = {};
   int? _directoryBook;
   Novel? _switchedNovel;
+  // 保留入口封面的图像和占位样式，避免异步资料到达后重启封面过渡。
+  late Novel _coverNovel;
   bool _sourceSwitching = false;
   bool _sourcePickerOpen = false;
 
@@ -4915,6 +4940,20 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
 
   Object? get coverHeroTag => widget.coverHeroTag;
   Novel? get transitionNovel => widget.transitionNovel;
+  Novel? get _entryIdentity =>
+      _switchedNovel == null && transitionNovel?.id == novel.id
+      ? transitionNovel
+      : null;
+  String get _displayTitle {
+    final entryTitle = _entryIdentity?.title;
+    return entryTitle?.trim().isNotEmpty == true ? entryTitle! : novel.title;
+  }
+
+  String get _displayAuthor {
+    final entryAuthor = _entryIdentity?.author;
+    return entryAuthor?.trim().isNotEmpty == true ? entryAuthor! : novel.author;
+  }
+
   bool get isLoading => widget.isLoading;
   Object? get loadError => widget.loadError;
   VoidCallback? get onRetry => widget.onRetry;
@@ -4924,6 +4963,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
+    _coverNovel = widget.transitionNovel ?? widget.novel;
     state.readerSettingsChanges.addListener(_catalogueSettingsChanged);
     _catalogueOrder.addStatusListener((status) {
       if (status == AnimationStatus.completed &&
@@ -4999,7 +5039,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
 
   void _viewCover() {
     AppHaptics.play(context, HapticCue.action);
-    openNovelCoverImage(context, novel, reduceMotion: state.reduceMotion);
+    openNovelCoverImage(context, _coverNovel, reduceMotion: state.reduceMotion);
   }
 
   @override
@@ -5054,6 +5094,13 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(DetailPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.novel.id != widget.novel.id) {
+      _coverNovel = widget.transitionNovel ?? widget.novel;
+    }
+    if ((_coverNovel.coverUrl?.isNotEmpty != true) &&
+        novelCoverUrl(widget.novel)?.isNotEmpty == true) {
+      _coverNovel = widget.novel;
+    }
     final previousSource = oldWidget.novel.source;
     final nextSource = widget.novel.source;
     if (oldWidget.novel.id != widget.novel.id ||
@@ -5323,19 +5370,16 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
       final wide = constraints.maxWidth >= 650;
       final coverWidth = wide ? 150.0 : 118.0;
+      final hasCover = novelCoverUrl(_coverNovel)?.isNotEmpty == true;
       final cover = Semantics(
         button: true,
-        label: novelCoverUrl(novel)?.isNotEmpty == true
-            ? '查看小说封面，长按更换'
-            : '更换封面',
+        label: hasCover ? '查看小说封面，长按更换' : '更换封面',
         child: GestureDetector(
           key: const ValueKey('detail-view-cover'),
-          onTap: novelCoverUrl(novel)?.isNotEmpty == true
-              ? _viewCover
-              : _changeCover,
+          onTap: hasCover ? _viewCover : _changeCover,
           onLongPress: _changeCover,
           child: NovelCover(
-            novel,
+            _coverNovel,
             width: coverWidth,
             height: coverWidth * 1.4,
             heroTag: coverHeroTag,
@@ -5367,10 +5411,12 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       RevealFromTop(
         key: const ValueKey('detail-title-reveal'),
         axis: ArchiveRevealAxis.horizontal,
-        animation: _intro,
+        animation: !isLoading && _entryIdentity?.title.trim().isEmpty == true
+            ? _contentIntro
+            : _intro,
         end: .46,
         child: AppText(
-          novel.title,
+          _displayTitle,
           style: TextStyle(
             fontWeight: FontWeight.w800,
             fontSize: wide ? 28 : 24,
@@ -5383,20 +5429,22 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       RevealFromTop(
         key: const ValueKey('detail-author-reveal'),
         axis: ArchiveRevealAxis.horizontal,
-        animation: _intro,
+        animation: !isLoading && _entryIdentity?.author.trim().isEmpty == true
+            ? _contentIntro
+            : _intro,
         start: .09,
         end: .56,
-        child: isLoading && novel.author.trim().isEmpty
+        child: isLoading && _displayAuthor.trim().isEmpty
             ? const InlineSkeleton(
                 key: ValueKey('detail-author-skeleton'),
                 height: 20,
                 label: '正在加载作者信息',
               )
-            : novel.author.trim().isEmpty
+            : _displayAuthor.trim().isEmpty
             ? const SizedBox.shrink()
             : Semantics(
                 button: true,
-                label: '查看${novel.author}的作品',
+                label: '查看${_displayAuthor}的作品',
                 child: JellyTapSurface(
                   key: const ValueKey('detail-author-works'),
                   onTap: () => pushNovelPage<void>(
@@ -5404,14 +5452,14 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                     BookSearchPage(
                       repository: repository,
                       state: state,
-                      initialQuery: novel.author,
+                      initialQuery: _displayAuthor,
                       initialField: BookSearchField.author,
                       localOnly: isLocalBook(novel.id),
                     ),
                     reduceMotion: _reduceMotion,
                     explorationKey: (
                       'author',
-                      novel.author.trim(),
+                      _displayAuthor.trim(),
                       isLocalBook(novel.id),
                     ),
                   ),
@@ -5422,7 +5470,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                       children: [
                         Flexible(
                           child: AppText(
-                            novel.author,
+                            _displayAuthor,
                             style: const TextStyle(
                               fontSize: 15,
                               height: 1.4,
@@ -6143,7 +6191,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         result == LocalBookEditResult.regrouped) {
       if (!LibraryWorkspace.close(context)) Navigator.pop(context);
     } else if (result == LocalBookEditResult.saved) {
-      setState(() {});
+      setState(() => _coverNovel = novel);
     }
   }
 
@@ -6371,7 +6419,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
             },
     ),
     title: ArchiveRouteTitle(
-      title: novel.title.trim().isEmpty ? '图书详情' : novel.title,
+      title: _displayTitle.trim().isEmpty ? '图书详情' : _displayTitle,
       code: 'LIBRARY / BOOK DETAIL',
     ),
     actions: [
@@ -6561,7 +6609,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         await store.select(book.id, restore ? null : choice);
       }
       if (mounted) {
-        setState(() {});
+        setState(() => _coverNovel = novel);
         showNovelFeedback(context, '封面已更新');
       }
     } on Object {
@@ -6743,6 +6791,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     if (!mounted) return;
     setState(() {
       _switchedNovel = switched;
+      _coverNovel = switched;
       _expandedVolumes.clear();
       _directoryVolumeKeys.clear();
       _directoryBook = null;
@@ -6792,6 +6841,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
             if (!mounted) return;
             setState(() {
               _switchedNovel = book;
+              _coverNovel = book;
               _expandedVolumes.clear();
               _directoryVolumeKeys.clear();
               _directoryBook = null;

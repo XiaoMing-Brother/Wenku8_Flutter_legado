@@ -182,6 +182,16 @@ class BookSourceRepository extends NovelRepository
     }
   }
 
+  Future<void> registerTransientRssSource(Map<String, dynamic> source) async {
+    await prepare();
+    _requireEngine();
+    await transport.upsertSource(BookSource.forRss(source));
+  }
+
+  Future<void> unregisterTransientRssSource(String sourceKey) async {
+    if (_engineAvailable) await transport.removeTransientSource(sourceKey);
+  }
+
   @override
   Future<void> setSourceEnabled(String key, bool enabled) async {
     await store.setEnabled(key, enabled);

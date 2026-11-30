@@ -145,6 +145,8 @@ class LocalBookImporter extends ChangeNotifier {
     VoidCallback? onManage,
     VoidCallback? onBatch,
     VoidCallback? onImportBookList,
+    VoidCallback? onCategorize,
+    VoidCallback? onLayoutSettings,
     BookSync? sync,
   }) async {
     if (busy) return;
@@ -189,6 +191,20 @@ class LocalBookImporter extends ChangeNotifier {
               icon: CupertinoIcons.folder,
               onPressed: () => Navigator.pop(menu, 'manage'),
             ),
+          if (onCategorize != null)
+            GlassMenuItem(
+              order: 5,
+              label: '分类管理',
+              icon: CupertinoIcons.folder_open,
+              onPressed: () => Navigator.pop(menu, 'categories'),
+            ),
+          if (onLayoutSettings != null)
+            GlassMenuItem(
+              order: 6,
+              label: '布局设置',
+              icon: CupertinoIcons.slider_horizontal_3,
+              onPressed: () => Navigator.pop(menu, 'layout'),
+            ),
         ],
       ),
     );
@@ -199,6 +215,14 @@ class LocalBookImporter extends ChangeNotifier {
     }
     if (action == 'manage') {
       onManage?.call();
+      return;
+    }
+    if (action == 'categories') {
+      onCategorize?.call();
+      return;
+    }
+    if (action == 'layout') {
+      onLayoutSettings?.call();
       return;
     }
     if (action == 'batch') {
@@ -756,12 +780,16 @@ class LocalBookImportButton extends StatefulWidget {
     this.onSearch,
     this.onManage,
     this.onImportBookList,
+    this.onCategorize,
+    this.onLayoutSettings,
   });
   final LocalBookStore books;
   final LibraryState library;
   final VoidCallback? onSearch;
   final VoidCallback? onManage;
   final VoidCallback? onImportBookList;
+  final VoidCallback? onCategorize;
+  final VoidCallback? onLayoutSettings;
   @override
   State<LocalBookImportButton> createState() => _LocalBookImportButtonState();
 }
@@ -827,6 +855,8 @@ class _LocalBookImportButtonState extends State<LocalBookImportButton>
                   onSearch: widget.onSearch,
                   onManage: widget.onManage,
                   onImportBookList: widget.onImportBookList,
+                  onCategorize: widget.onCategorize,
+                  onLayoutSettings: widget.onLayoutSettings,
                 ),
         ),
       ),

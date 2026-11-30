@@ -2459,13 +2459,7 @@ class LocalBookStore extends ChangeNotifier
         throw LocalTextReferenceFailure(base, linkedTextFailureMessage(error));
       }
     }
-    if (_sources[base]?['linkedOriginal'] is Map) {
-      try {
-        await documentAccess.withInput(_documentSource(base), (_) async {});
-      } catch (error) {
-        throw LocalTextReferenceFailure(base, linkedTextFailureMessage(error));
-      }
-    }
+    // 章节正文已在导入时保存。关联原文件仅在读取插图等原书资源时打开。
     final file = File(
       '${directory.path}/$base/${{'layout-rich-v1', 'layout-rich-v2', 'layout-markup-v1'}.contains(_sources[base]?['layoutFolder']) ? '${_sources[base]!['layoutFolder']}/' : ''}c${source?.chapterId ?? chapter.id}.txt',
     );

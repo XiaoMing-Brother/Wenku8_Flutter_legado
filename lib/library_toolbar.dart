@@ -136,18 +136,23 @@ class LibraryToolbar extends StatelessWidget {
                       ),
                     ),
                   ] else ...[
-                    const SizedBox(width: 8),
-                    Semantics(
-                      value: activeFilters == 0 ? '未筛选' : '$activeFilters 项筛选',
-                      child: GlassIconButton(
-                        key: optionsKey,
-                        icon: CupertinoIcons.line_horizontal_3_decrease,
-                        label: '筛选',
-                        onPressed: onOptions,
+                    if (onOptions != null) ...[
+                      const SizedBox(width: 8),
+                      Semantics(
+                        value: activeFilters == 0 ? '未筛选' : '$activeFilters 项筛选',
+                        child: GlassIconButton(
+                          key: optionsKey,
+                          icon: CupertinoIcons.line_horizontal_3_decrease,
+                          label: '筛选',
+                          onPressed: onOptions,
+                        ),
                       ),
-                    ),
+                    ],
                     if (onView != null) ...[
-                      if (compact) const SizedBox(width: 4),
+                      if (onOptions == null)
+                        const SizedBox(width: 8)
+                      else if (compact)
+                        const SizedBox(width: 4),
                       GlassIconButton(
                         key: viewKey,
                         icon: CupertinoIcons.rectangle_grid_1x2,

@@ -39,8 +39,57 @@ class BookSourceTransport {
   Future<void> upsertSource(BookSource source) =>
       _invoke<void>('upsertSource', {'source': source.toJson()});
 
+  Future<void> upsertTransientRssSource(Map<String, dynamic> source) =>
+      _invoke<void>('upsertTransientRssSource', {'source': source});
+
+  Future<List<({String title, String url})>> loadRssCategories({
+    required String sourceKey,
+    required String requestUrl,
+  }) async {
+    final value = await _invoke<List<Object?>>('loadRssCategories', {
+      'sourceKey': sourceKey,
+      'requestUrl': requestUrl,
+    });
+    return [
+      for (final row in value ?? const <Object?>[])
+        if (row is Map)
+          (title: '${row['title'] ?? ''}', url: '${row['url'] ?? ''}'),
+    ];
+  }
+
+  Future<Map<String, Object?>> loadRssArticles({
+    required String sourceKey,
+    required String requestUrl,
+    required Map<String, dynamic> rule,
+    required int page,
+  }) async {
+    final result = await _invoke<Map<Object?, Object?>>('loadRssArticles', {
+      'sourceKey': sourceKey,
+      'requestUrl': requestUrl,
+      'rule': rule,
+      'page': page,
+    });
+    return result == null ? const {} : _stringMap(result);
+  }
+
+  Future<Map<String, Object?>> loadRssArticleContent({
+    required String sourceKey,
+    required String url,
+    required String title,
+    required Map<String, dynamic> rule,
+  }) async {
+    final result = await _invoke<Map<Object?, Object?>>(
+      'loadRssArticleContent',
+      {'sourceKey': sourceKey, 'url': url, 'title': title, 'rule': rule},
+    );
+    return result == null ? const {} : _stringMap(result);
+  }
+
   Future<void> removeSource(String sourceKey) =>
       _invoke<void>('removeSource', {'sourceKey': sourceKey});
+
+  Future<void> removeTransientSource(String sourceKey) =>
+      _invoke<void>('removeTransientSource', {'sourceKey': sourceKey});
 
   Future<void> cancelSearches() async {
     try {

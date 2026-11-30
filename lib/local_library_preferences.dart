@@ -30,18 +30,52 @@ class LocalLibraryPreferences extends ChangeNotifier {
       reading = '_reading:reading',
       local = '_source:local';
   static const _authorPrefix = '_author:';
-  /// 默认分类；除自定义分组外始终出现在分类选择器里。
+
+  /// 主书架支持的内置分类。
   static const builtinCategories = <String, String>{
     all: '全部书籍',
     finished: '已读完',
     unread: '未读',
     reading: '在读',
-    local: '本地',
     unfiled: '未分类',
   };
   static bool isBuiltin(String id) => builtinCategories.containsKey(id);
   static bool isReadingFilter(String id) =>
       id == finished || id == unread || id == reading;
+
+  /// 内置分类除「全部书籍」外可禁用，禁用后不再出现在分类与筛选下拉里。
+  bool isBuiltinEnabled(String id) =>
+      id == all || (isBuiltin(id) && !_disabledBuiltins.contains(id));
+  bool isCategoryEnabled(String id) =>
+      isBuiltin(id) ? isBuiltinEnabled(id) : isGroupVisible(id);
+
+  /// 启用中的内置分类和未隐藏的自定义分组，供主书架使用。
+  Map<String, String> get enabledCategories => {
+    for (final id in orderedCategories)
+      if (isCategoryEnabled(id)) id: nameOf(id),
+  };
+
+  Map<String, String> get localCategoryOptions => {
+    all: builtinCategories[all]!,
+    unread: builtinCategories[unread]!,
+    reading: builtinCategories[reading]!,
+    finished: builtinCategories[finished]!,
+  };
+
+  Map<String, String> get mergedShelfCategories => {
+    for (final entry in enabledCategories.entries)
+      if (entry.key != local && entry.key != unfiled) entry.key: entry.value,
+  };
+
+  bool isLocalCategory(String id) => localCategoryOptions.containsKey(id);
+
+  static String? _legacyLocalReadingFilter(String category) =>
+      switch (category) {
+        unread => 'unread',
+        reading => 'reading',
+        finished => 'finished',
+        _ => null,
+      };
   static String authorName(String value) {
     final name = value.trim().replaceAll(RegExp(r'\s+'), ' ');
     return name.isEmpty || name == '本地书籍' ? '未知作者' : name;
@@ -97,9 +131,12 @@ class LocalLibraryPreferences extends ChangeNotifier {
   String selected = all;
   String readingFilter = 'all';
   String shelfSelected = all;
+  String _localSelected = all;
+  String get localSelected => _localSelected;
   final Map<String, Map<String, dynamic>> _groups = {};
   List<String> _groupOrder = [];
   int _groupOrderAt = 0;
+  final Set<String> _disabledBuiltins = <String>{};
   final Map<int, Map<String, dynamic>> _assignments = {};
   final _assignmentRevisions = <int, int>{};
   int _nextAssignmentRevision = 0;
@@ -107,16 +144,22 @@ class LocalLibraryPreferences extends ChangeNotifier {
   Future<void> _writes = Future.value();
   bool _disposed = false;
 
-  /// 自定义分组的稳定顺序；旧数据没有记录顺序时按加载顺序追加。
-  List<String> get orderedGroups {
-    final seen = <String>{};
+  /// 旧记录只有自定义分组顺序时，保持原来的内置分类在前布局。
+  List<String> get orderedCategories {
+    final saved = _groupOrder.where((id) => isBuiltin(id) || _hasGroup(id));
+    final hasMixedOrder = saved.any(isBuiltin);
     return [
-      for (final id in _groupOrder)
-        if (_hasGroup(id) && seen.add(id)) id,
-      for (final id in _groups.keys)
-        if (_hasGroup(id) && seen.add(id)) id,
+      ...{
+        all,
+        if (hasMixedOrder) ...saved else ...builtinCategories.keys,
+        ...saved,
+        ...builtinCategories.keys,
+        ..._groups.keys.where(_hasGroup),
+      },
     ];
   }
+
+  List<String> get orderedGroups => orderedCategories.where(_hasGroup).toList();
 
   /// 分组选择器只列出未隐藏的分组。
   Map<String, String> get groups => {
@@ -168,8 +211,6 @@ class LocalLibraryPreferences extends ChangeNotifier {
           : '全部书籍');
   BookCollectionMode get viewMode =>
       BookCollectionMode.parseOrDefault(view.name);
-  bool showsShelf(int count) =>
-      viewMode.hasShelf && shelfPreferences.featuredCount(count) > 0;
   void refresh() {
     load();
     if (!_disposed) notifyListeners();
@@ -221,7 +262,10 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   void load() {
     final text = preferences.getString(key);
-    if (text == null) return;
+    if (text == null) {
+      _loadLocalRecord();
+      return;
+    }
     final raw = jsonDecode(text);
     if (raw is! Map || raw['version'] != 1) {
       throw const FormatException('本地分类记录格式有误');
@@ -237,6 +281,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
     shelfContent = BookShelfContentPreferences.parseOrDefault(
       raw['shelfContent'],
     );
+    final rawShelfCategory = shelfContent.category;
     sort = LocalLibrarySort.values.firstWhere(
       (v) => v.name == raw['sort'],
       orElse: () => LocalLibrarySort.recentAdded,
@@ -246,31 +291,76 @@ class LocalLibraryPreferences extends ChangeNotifier {
         ? raw['readingFilter'] as String
         : 'all';
     _accept(raw['organization']);
-    selected = raw['selected'] is String ? raw['selected'] : all;
-    if (!isBuiltin(selected) &&
-        categoryAuthor(selected) == null &&
-        !groups.containsKey(selected)) {
-      selected = all;
+    _disabledBuiltins
+      ..clear()
+      ..addAll([
+        for (final value in (raw['disabledBuiltins'] as List? ?? const []))
+          if (value is String && isBuiltin(value) && value != all) value,
+      ]);
+    final hasIndependentLocalRecord =
+        preferences.getString('localLibraryFilters.v1') != null;
+    final previousLocalSelected = raw['localSelected'] is String
+        ? raw['localSelected'] as String
+        : hasIndependentLocalRecord
+        ? all
+        : raw['selected'] is String
+        ? raw['selected'] as String
+        : all;
+    _localSelected = previousLocalSelected;
+    // 旧版本地阅读状态分类迁移到隔离的本地书架分类偏好。
+    final legacyReading = hasIndependentLocalRecord
+        ? null
+        : _legacyLocalReadingFilter(previousLocalSelected);
+    if (legacyReading != null) {
+      readingFilter = legacyReading;
+      _localSelected = _localReadingCategory(legacyReading);
     }
-    shelfSelected = raw['shelfSelected'] is String ? raw['shelfSelected'] : all;
-    if (!isBuiltin(shelfSelected) &&
-        categoryAuthor(shelfSelected) == null &&
-        !groups.containsKey(shelfSelected)) {
-      shelfSelected = all;
+    if (_legacyLocalReadingFilter(rawShelfCategory) case final legacy?) {
+      shelfContent = shelfContent.copyWith(
+        category: _localReadingCategory(legacy),
+      );
+    } else {
+      shelfContent = _visibleShelfContent(shelfContent);
     }
-    shelfContent = _visibleShelfContent(shelfContent);
+    if (previousLocalSelected == local ||
+        !isLocalCategory(_localSelected) ||
+        !hasIndependentLocalRecord &&
+            _groupOrder.isNotEmpty &&
+            _hasGroup(previousLocalSelected)) {
+      _localSelected = all;
+    }
+    selected = all;
+    shelfSelected = all;
+    final legacyShelfReading = _legacyLocalReadingFilter(rawShelfCategory);
+    if (legacyShelfReading != null) {
+      shelfContent = shelfContent.copyWith(
+        category: _localReadingCategory(legacyShelfReading),
+      );
+    }
+    _loadLocalRecord();
   }
 
   BookShelfContentPreferences _visibleShelfContent(
     BookShelfContentPreferences value,
   ) {
     final category = value.category;
-    return isBuiltin(category) ||
-            categoryAuthor(category) != null ||
-            isGroupVisible(category)
+    if (_legacyLocalReadingFilter(category) case final legacy?) {
+      return value.copyWith(category: _localReadingCategory(legacy));
+    }
+    if (category == local) return value.copyWith(category: all);
+    return isLocalCategory(category) ||
+            category == unfiled ||
+            categoryAuthor(category) != null
         ? value
         : value.copyWith(category: all);
   }
+
+  static String _localReadingCategory(String reading) => switch (reading) {
+    'unread' => unread,
+    'reading' => reading,
+    'finished' => finished,
+    _ => all,
+  };
 
   int _stamp() {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -290,6 +380,42 @@ class LocalLibraryPreferences extends ChangeNotifier {
         '${e.key}': Map<String, dynamic>.from(e.value),
     },
   };
+
+  String _localRecord() => jsonEncode({
+    'selected': _localSelected,
+    'readingFilter': readingFilter,
+    'sort': sort.name,
+  });
+
+  void _loadLocalRecord() {
+    final text = preferences.getString('localLibraryFilters.v1');
+    if (text == null) return;
+    final raw = jsonDecode(text);
+    if (raw is! Map) return;
+    final selected = raw['selected'];
+    if (selected is String && isLocalCategory(selected)) {
+      _localSelected = selected;
+    }
+    final filter = raw['readingFilter'];
+    if (filter is String &&
+        ['all', 'unread', 'reading', 'finished'].contains(filter)) {
+      readingFilter = filter;
+    }
+    sort = LocalLibrarySort.values.firstWhere(
+      (value) => value.name == raw['sort'],
+      orElse: () => LocalLibrarySort.recentAdded,
+    );
+  }
+
+  Future<void> _saveLocalRecord() async {
+    if (!await preferences.setString(
+      'localLibraryFilters.v1',
+      _localRecord(),
+    )) {
+      throw const FormatException('本地筛选偏好保存失败');
+    }
+    if (!_disposed) notifyListeners();
+  }
 
   static Map<String, dynamic> validateOrganization(Object? input) {
     if (input is! Map ||
@@ -340,7 +466,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
       if (id is! String || id.length > 80) {
         throw const FormatException('同步分类数据格式有误');
       }
-      if (result['groups'].containsKey(id) && !order.contains(id)) {
+      if (id != all &&
+          (isBuiltin(id) || result['groups'].containsKey(id)) &&
+          !order.contains(id)) {
         order.add(id);
       }
     }
@@ -420,26 +548,30 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   Future<void> _replaceOrganization(Map<String, dynamic> valid) async {
     final record = jsonDecode(_record()) as Map<String, dynamic>;
-    bool visible(String id) =>
-        id == all ||
-        id == unfiled ||
-        categoryAuthor(id) != null ||
-        valid['groups'][id] != null && valid['groups'][id]['deleted'] != true;
     record['organization'] = valid;
-    record['selected'] = visible(selected) ? selected : all;
-    record['shelfSelected'] = visible(shelfSelected) ? shelfSelected : all;
-    final nextShelfContent = visible(shelfContent.category)
+    record['selected'] = all;
+    record['shelfSelected'] = all;
+    final nextShelfContent = isLocalCategory(shelfContent.category)
         ? shelfContent
         : shelfContent.copyWith(category: all);
     record['shelfContent'] = nextShelfContent.toJson();
-    if (!await preferences.setString(key, jsonEncode(record))) {
+    await _saveCombinedLocalRecords(record);
+    _accept(valid, replace: true);
+    selected = all;
+    shelfSelected = all;
+    shelfContent = nextShelfContent;
+    // The synchronized organization record only contains group assignments.
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _saveCombinedLocalRecords(Map<String, dynamic> record) async {
+    if (!await preferences.setString(key, jsonEncode(record)) ||
+        !await preferences.setString(
+          'localLibraryFilters.v1',
+          _localRecord(),
+        )) {
       throw const FormatException('本地分类保存失败');
     }
-    _accept(valid, replace: true);
-    selected = record['selected'];
-    shelfSelected = record['shelfSelected'];
-    shelfContent = nextShelfContent;
-    if (!_disposed) notifyListeners();
   }
 
   Future<void> mergeOrganization(Object? raw) {
@@ -486,10 +618,11 @@ class LocalLibraryPreferences extends ChangeNotifier {
     'gridDensity': gridDensity.value,
     'shelfPreferences': shelfPreferences.toJson(),
     'shelfContent': (content ?? shelfContent).toJson(),
-    'sort': sort.name,
-    'readingFilter': readingFilter,
-    'selected': selected,
-    'shelfSelected': shelfSelected,
+    'sort': LocalLibrarySort.recentAdded.name,
+    'readingFilter': 'all',
+    'selected': all,
+    'shelfSelected': all,
+    'disabledBuiltins': [..._disabledBuiltins],
     'organization': assignments == null
         ? exportOrganization()
         : {
@@ -502,6 +635,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   Future<void> _save() {
     final work = _writes.catchError((Object _) {}).then((_) async {
+      await _saveLocalRecord();
       if (!await preferences.setString(key, _record())) {
         throw const FormatException('本地分类保存失败');
       }
@@ -553,14 +687,18 @@ class LocalLibraryPreferences extends ChangeNotifier {
     required Future<void> Function(String record) commit,
   }) => _organize(() async {
     final next = _visibleShelfContent(value);
-    await commit(_record(content: next));
+    final record = jsonDecode(_record(content: next)) as Map<String, dynamic>;
+    record['selected'] = all;
+    record['shelfSelected'] = all;
+    await commit(jsonEncode(record));
     shelfContent = next;
     if (!_disposed) notifyListeners();
   });
 
   Future<void> setSort(LocalLibrarySort value) {
     sort = value;
-    return _save();
+    selected = all;
+    return _saveLocalRecord();
   }
 
   Future<void> setReadingFilter(String value) {
@@ -568,20 +706,36 @@ class LocalLibraryPreferences extends ChangeNotifier {
       throw const FormatException('阅读状态无效');
     }
     readingFilter = value;
-    return _save();
+    _localSelected = _localReadingCategory(value);
+    selected = all;
+    return _saveLocalRecord();
   }
 
   Future<void> select(String value, {bool shelf = false}) {
-    if (!isBuiltin(value) &&
-        categoryAuthor(value) == null &&
-        !groups.containsKey(value)) {
+    if (!isCategoryEnabled(value) && categoryAuthor(value) == null) {
       throw const FormatException('分类不存在');
     }
     if (shelf) {
       shelfSelected = value;
+      return _save();
     } else {
       selected = value;
     }
+    return _save();
+  }
+
+  Future<void> selectLocalCategory(String value) {
+    if (!isLocalCategory(value)) {
+      throw const FormatException('请选择有效分类');
+    }
+    _localSelected = value;
+    selected = all;
+    readingFilter = switch (value) {
+      unread => 'unread',
+      reading => 'reading',
+      finished => 'finished',
+      _ => 'all',
+    };
     return _save();
   }
 
@@ -653,21 +807,29 @@ class LocalLibraryPreferences extends ChangeNotifier {
     });
   }
 
-  /// 保存分组顺序。未列出的分组按现有顺序补在后面，删除的分组会被忽略。
+  /// 兼容只调整自定义分组的调用，保留内置分类的相对位置。
   Future<void> setGroupOrder(Iterable<String> ids) => _organize(() async {
-    final requested = <String>[];
-    for (final id in ids) {
-      if (_hasGroup(id) && !requested.contains(id)) requested.add(id);
-    }
-    for (final id in orderedGroups) {
-      if (!requested.contains(id)) requested.add(id);
-    }
+    final groups = {...ids.where(_hasGroup), ...orderedGroups}.iterator;
+    await _saveCategoryOrder([
+      for (final id in orderedCategories)
+        if (_hasGroup(id) && groups.moveNext()) groups.current else id,
+    ]);
+  });
+
+  Future<void> setCategoryOrder(Iterable<String> ids) =>
+      _organize(() => _saveCategoryOrder(ids));
+
+  Future<void> _saveCategoryOrder(Iterable<String> ids) async {
+    final requested = {
+      ...ids.where((id) => isBuiltin(id) || _hasGroup(id)),
+      ...orderedCategories,
+    }.where((id) => id != all).toList();
     if (listEquals(requested, _groupOrder)) return;
     final next = validateOrganization(exportOrganization());
     next['groupOrder'] = requested;
     next['groupOrderAt'] = _stamp();
     await _replaceOrganization(next);
-  });
+  }
 
   /// 隐藏的分组不再出现在书架/本地页的分类选择器里，书籍本身不受影响。
   Future<void> setGroupVisible(String id, bool visible) => _organize(() async {
@@ -687,6 +849,31 @@ class LocalLibraryPreferences extends ChangeNotifier {
     };
     await _replaceOrganization(next);
   });
+
+  /// 内置分类可在管理页禁用；「全部书籍」始终保留，防止没有任何可选分类。
+  Future<void> setBuiltinEnabled(String id, bool enabled) {
+    if (!isBuiltin(id) || id == all) {
+      throw const FormatException('请选择有效分类');
+    }
+    if (isBuiltinEnabled(id) == enabled) return Future.value();
+    final previous = {..._disabledBuiltins};
+    if (enabled) {
+      _disabledBuiltins.remove(id);
+    } else {
+      _disabledBuiltins.add(id);
+      if (selected == id) selected = all;
+      if (shelfSelected == id) shelfSelected = all;
+      if (shelfContent.category == id) {
+        shelfContent = shelfContent.copyWith(category: all);
+      }
+    }
+    return _save().catchError((Object error, StackTrace stack) {
+      _disabledBuiltins
+        ..clear()
+        ..addAll(previous);
+      Error.throwWithStackTrace(error, stack);
+    });
+  }
 
   Future<void> assign(int book, String group) => assignMany([book], group);
 
@@ -737,6 +924,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   List<Novel> filter(
     Iterable<Novel> books, {
+    String? category,
     String query = '',
     int Function(int)? readAt,
     int Function(int)? addedAt,
@@ -744,15 +932,16 @@ class LocalLibraryPreferences extends ChangeNotifier {
     bool Function(Novel book)? finishedReading,
     bool Function(int id)? isLocal,
   }) {
+    final activeCategory = category ?? selected;
     final pattern = BookSearch(query);
     final result = books.where((book) {
       // Looking up one assignment must not materialize every category.
       // With no query/filter, the book metadata needs no matching work.
-      if (selected == all && pattern.terms.isEmpty) return true;
+      if (activeCategory == all && pattern.terms.isEmpty) return true;
       final group = groupOf(book.id);
       if (!matchesCategory(
         book,
-        selected,
+        activeCategory,
         hasRead: hasRead,
         finishedReading: finishedReading,
         isLocal: isLocal,

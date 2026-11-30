@@ -12,6 +12,7 @@ import 'feature_pages.dart';
 import 'library_state.dart';
 import 'offline_repository.dart';
 import 'pages.dart' show SettingsPage, openDetail;
+import 'subscription_page.dart';
 import 'ui_notifiers.dart';
 import 'updates/app_updates.dart';
 import 'updates/update_page.dart';
@@ -119,16 +120,28 @@ class MyPage extends StatelessWidget {
                   },
                 ),
               FeatureEntry(
+                key: const ValueKey('my-subscriptions'),
+                title: '订阅',
+                subtitle: '管理 RSS 和 Atom 订阅源',
+                icon: CupertinoIcons.antenna_radiowaves_left_right,
+                onTap: () => pushNovelPage<void>(
+                  context,
+                  SubscriptionPage(
+                    reduceMotion: state.reduceMotion,
+                    repository: repository,
+                  ),
+                  reduceMotion: state.reduceMotion,
+                ),
+              ),
+              const SizedBox(height: 14),
+              FeatureEntry(
                 key: const ValueKey('my-import-book-list'),
                 title: '导入书籍列表',
                 subtitle: '支持 Legado / legado_md3 导出的书架 JSON',
                 icon: CupertinoIcons.list_bullet,
                 onTap: () => pushNovelPage<void>(
                   context,
-                  BookListImportPage(
-                    state: state,
-                    repository: repository,
-                  ),
+                  BookListImportPage(state: state, repository: repository),
                   reduceMotion: state.reduceMotion,
                 ),
               ),
