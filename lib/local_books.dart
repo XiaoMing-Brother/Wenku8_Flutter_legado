@@ -1894,6 +1894,7 @@ class LocalBookStore extends ChangeNotifier
       return null;
     }
   }
+
   final LocalDocumentAccess documentAccess;
   final Map<int, LocalTextIndex> _linkedIndices = {};
   final Map<int, Novel> _books = {};
@@ -2460,10 +2461,43 @@ class LocalBookStore extends ChangeNotifier
       }
     }
     // 章节正文已在导入时保存。关联原文件仅在读取插图等原书资源时打开。
-    final file = File(
-      '${directory.path}/$base/${{'layout-rich-v1', 'layout-rich-v2', 'layout-markup-v1'}.contains(_sources[base]?['layoutFolder']) ? '${_sources[base]!['layoutFolder']}/' : ''}c${source?.chapterId ?? chapter.id}.txt',
-    );
-    final body = await readLocalText(file);
+    final root = '${directory.path}/$base';
+    final layout = _sources[base]?['layoutFolder'];
+    final layoutPrefixes = <String>[
+      if (layout is String &&
+          {
+            'layout-rich-v1',
+            'layout-rich-v2',
+            'layout-markup-v1',
+          }.contains(layout))
+        '$layout/'
+      else
+        ...const [],
+      '',
+      if (layout is String) ...const [
+        'layout-markup-v1/',
+        'layout-rich-v2/',
+        'layout-rich-v1/',
+      ],
+    ];
+    Object? lastError;
+    String? body;
+    File? chapterFile;
+    for (final prefix in layoutPrefixes.toSet()) {
+      final candidate = File('$root/${prefix}c$chapterId.txt');
+      if (!await localTextExists(candidate)) continue;
+      try {
+        chapterFile = candidate;
+        body = await readLocalText(candidate);
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (body == null) {
+      if (lastError is FormatException) throw lastError;
+      throw FormatException('本地章节正文不存在（c$chapterId），请重新导入原书');
+    }
     if (_sources[base]?['imageSizing'] != 1 &&
         (_sources[base]?['name'] as String? ?? '').toLowerCase().endsWith(
           '.epub',
@@ -2471,7 +2505,7 @@ class LocalBookStore extends ChangeNotifier
         body.contains('<!--image-->')) {
       try {
         await _imageUpgrades.putIfAbsent(base, () => _upgradeImageSizing(base));
-        return await file.readAsString();
+        return await readLocalText(chapterFile!);
       } catch (_) {
         // A missing/damaged original must not make saved prose unreadable.
         // Its images still get natural-size rendering from their own headers.

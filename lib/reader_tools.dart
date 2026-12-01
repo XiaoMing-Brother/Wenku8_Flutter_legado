@@ -2196,9 +2196,11 @@ class _ReaderToolsState extends State<ReaderTools>
             (v) => _preferences(prefs.copyWith(tapPaging: v)),
           ),
           AppText(
-            prefs.tapPaging && prefs.tapBothSidesNext
-                ? '左右两侧前进，中间显示控件；滑动翻页不变。'
-                : '常规布局点按中间显示控件；竖排左右翻页方向相反。',
+            !prefs.tapPaging
+                ? '点按中间显示控件，左右两侧不翻页。'
+                : prefs.tapBothSidesNext
+                ? '左右两侧前进，中间显示控件。'
+                : '常规布局左侧上一页、中间显示控件、右侧下一页；竖排翻页方向相反。',
             style: const TextStyle(fontSize: 12, height: 1.6),
           ),
           AnimatedOptionSection(

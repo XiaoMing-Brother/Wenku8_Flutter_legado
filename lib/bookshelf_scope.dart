@@ -47,9 +47,12 @@ bool bookshelfMatchesCategory(
         ) ==
         author;
   }
+  if (selected == LocalLibraryPreferences.all) return true;
+  final assigned = state.organization.groupOf(id);
+  if (LocalLibraryPreferences.isReadingFilter(assigned)) {
+    return assigned == selected;
+  }
   switch (selected) {
-    case LocalLibraryPreferences.all:
-      return true;
     case LocalLibraryPreferences.unread:
       return !state.hasRead(id);
     case LocalLibraryPreferences.reading:
@@ -57,7 +60,7 @@ bool bookshelfMatchesCategory(
     case LocalLibraryPreferences.finished:
       return _finishedCategory(id, state, book);
   }
-  return state.organization.groupOf(id) == selected;
+  return assigned == selected;
 }
 
 bool _finishedCategory(int id, LibraryState state, Novel? book) {
@@ -84,7 +87,11 @@ Map<String, int> countShelfCategories(
       }
     }
     final group = state.organization.groupOf(id);
-    counts[group] = (counts[group] ?? 0) + 1;
+    if (group == LocalLibraryPreferences.unfiled) {
+      counts[group] = (counts[group] ?? 0) + 1;
+    } else if (!LocalLibraryPreferences.isBuiltin(group)) {
+      counts[group] = (counts[group] ?? 0) + 1;
+    }
   }
   return counts;
 }

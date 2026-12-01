@@ -13,21 +13,15 @@ const releaseRightsNotice =
     '小说、封面和插图归各自权利人所有。请仅使用有权访问的内容，遵守来源网站规则，不得绕过访问限制、破解 DRM，或未经许可传播、出售内容。';
 const releaseMaintenanceNotice =
     '后续版本通过当前仓库的 GitHub Release 发布，可在「关于文库阅读」中检查更新。';
-const _coverPicker =
-    '更换封面首屏直接展示推荐图，支持书名关键词、同作者优先与仅同作者筛选、按图片内容去重和长按预览；相册、恢复原封面、文字封面与地址导入收进更多菜单。';
-const _titlePage = '新增书籍扉页入口，并重做阅读开篇首屏的封面、书名、作者、类型、上架时间、字数与简介版式。';
-const _bookBrowsing =
-    '列表滚动时暂停实时玻璃背景，封面改用独立重绘边界并只响应自身封面变化；普通目录按需生成，阅读位置直接映射章节，减少长目录和切页卡顿。';
-const _identityAndSource =
-    '书源身份索引改为后台编码保存，详情打开不再等待整份索引落盘；书源脚本探测 qread 时的异常可由 Rhino 捕获并回退，Android 阅读页脚安全区不再因导航栏临时显示而跳动。';
-const _searchAndLibrary =
-    '官方书库搜索扩展到多个站点并支持按书名、作者和分类筛选；新增标签作品页、搜索独立页面和书架分组管理，调整本地书架分类与筛选偏好。';
+const _readerSession = '阅读器重新进入时默认从正文开始；控件展开后点击正文只收起控件，避免误触翻页或切换章节。';
+const _tapPaging = '点击翻页默认开启，左侧上一页、中间显示控件、右侧下一页，并同步更新阅读设置说明。';
+const _localBookRecovery = '本地书籍章节读取支持不同排版目录回退，缺失正文时显示明确提示，改善旧导入书籍的打开兼容性。';
+const _categorySelection = '分类筛选与管理状态保持一致，已隐藏分类仍可作为归档目标，并修正书架计数与内置阅读状态筛选。';
 const _changes = [
-  _searchAndLibrary,
-  _coverPicker,
-  _titlePage,
-  _bookBrowsing,
-  _identityAndSource,
+  _readerSession,
+  _tapPaging,
+  _localBookRecovery,
+  _categorySelection,
 ];
 const _androidInstall =
     '**Android**：本版为 arm64-v8a 正式构建，包名仍为 legado.wenku，可直接覆盖同包名的旧版；仍识别旧附件前缀的旧版需手动安装一次。';
@@ -50,11 +44,10 @@ $releaseRightsNotice
 
 ### 本次更新
 
-- $_searchAndLibrary
-- $_coverPicker
-- $_titlePage
-- $_bookBrowsing
-- $_identityAndSource
+- $_readerSession
+- $_tapPaging
+- $_localBookRecovery
+- $_categorySelection
 
 ### 后续维护
 

@@ -1900,7 +1900,6 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
         );
       }
       final preferences = _readerPreferences;
-      final chromeVisible = widget.state.readerChromeVisible;
       return ReaderAppearance(
         state: widget.state,
         bookId: widget.novel.id,
@@ -1909,7 +1908,7 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
           body: Atmosphere(
             archiveBackdrop: false,
             child: GlassHeaderLayout(
-              showHeader: chromeVisible || snapshot.hasError,
+              showHeader: snapshot.hasError,
               header: ArchiveHeaderBar(
                 leading: GlassIconButton(
                   icon: CupertinoIcons.back,
@@ -1937,10 +1936,7 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
                       child: Padding(
                         padding: EdgeInsets.fromLTRB(
                           preferences.leftMargin,
-                          preferences.marginTop +
-                              (chromeVisible
-                                  ? FrostedHeader.toolbarHeight + 16
-                                  : 16),
+                          preferences.marginTop + 16,
                           preferences.rightMargin,
                           preferences.marginBottom + 24,
                         ),
@@ -2875,25 +2871,12 @@ class _ShelfPageState extends State<ShelfPage>
     ],
   );
 
-  Future<void> _lowerShelfCategories() {
-    final ids = bookshelfIds(
-      state,
-      _offline,
-      filterSource: false,
-      filterCategory: false,
-    );
-    final known = [for (final id in ids) ?_known(id)];
-    return showBookCategories(
-      context,
-      state.organization,
-      shelf: true,
-      books: known,
-      bookIds: ids,
-      unknownAuthorCount: ids.length - known.length,
-      reduceMotion: state.reduceMotion,
-      categoryCounts: () => countShelfCategories(ids, state, bookOf: _known),
-    );
-  }
+  Future<void> _lowerShelfCategories() => showBookCategories(
+    context,
+    state.organization,
+    shelf: true,
+    reduceMotion: state.reduceMotion,
+  );
 
   Future<void> _upperShelfCategories() async {
     final chosen = await chooseBookCollectionRegionCategory(
@@ -8554,14 +8537,19 @@ class _ReaderPageState extends State<ReaderPage>
 
   ReaderTapAction _contentTapAction(TapUpDetails details) {
     final prefs = _readerPreferences;
-    if (!prefs.tapPaging) return ReaderTapAction.controls;
+    // 控件已展开时，正文只响应收起控件，避免误触翻页。
+    if (_chromeTarget) return ReaderTapAction.controls;
     final x = details.localPosition.dx / MediaQuery.sizeOf(context).width;
+    final isSide = x < .28 || x > .72;
+    if (!prefs.tapPaging) {
+      return isSide ? ReaderTapAction.none : ReaderTapAction.controls;
+    }
     final y = details.localPosition.dy / MediaQuery.sizeOf(context).height;
     if (!prefs.tapBothSidesNext && prefs.tapLayout == ReaderTapLayout.custom) {
       return prefs.tapGrid[ReaderTapAction.cell(x, y)];
     }
     final direction = prefs.tapBothSidesNext
-        ? (x < .28 || x > .72 ? 1 : 0)
+        ? (isSide ? 1 : 0)
         : switch (prefs.tapLayout) {
             ReaderTapLayout.standard =>
               x < .28
@@ -8614,12 +8602,13 @@ class _ReaderPageState extends State<ReaderPage>
       _selection.clear();
       return;
     }
+    final action = _contentTapAction(details);
     if (_autoRunning) {
       AppHaptics.play(context, HapticCue.action);
-      _stopAutoScroll(showControls: true);
+      _stopAutoScroll(showControls: action == ReaderTapAction.controls);
       return;
     }
-    switch (_contentTapAction(details)) {
+    switch (action) {
       case ReaderTapAction.previous:
         _pageBy(-1);
       case ReaderTapAction.next:
@@ -8693,8 +8682,9 @@ class _ReaderPageState extends State<ReaderPage>
     _showStatusInfo = _readerPreferences.showStatusInfo;
     _readerMode = _readerPreferences.mode;
     _chapterEntrance = _readerPreferences.chapterEntrance;
-    _chromeTarget = widget.state.readerChromeVisible;
-    LocalPlatform.setChromeVisible(_chromeTarget);
+    // 控件可见性是当前阅读会话的临时状态，重新进入始终从正文阅读开始。
+    _chromeTarget = false;
+    LocalPlatform.setChromeVisible(false);
     widget.state.readerSettingsChanges.addListener(_paperChanged);
     widget.state.illustrationChanges.addListener(_illustrationLayoutChanged);
     _replaceRules.addListener(_replaceRulesChanged);
@@ -8830,7 +8820,18 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _activityRouteCurrent = ModalRoute.isCurrentOf(context) != false;
+    final routeCurrent = ModalRoute.isCurrentOf(context) != false;
+    _activityRouteCurrent = routeCurrent;
+    // 阅读页被详情、设置等页面盖住时收起控件；返回正文时保持直接阅读。
+    if (!routeCurrent && _chromeTarget) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            ModalRoute.isCurrentOf(context) == false &&
+            _chromeTarget) {
+          _showChrome(false);
+        }
+      });
+    }
     _syncReadingActivity();
     _releaseFeedbackHeader ??= bindNovelFeedbackHeader(context, _chrome);
     final handoff = ReaderHandoffScope.maybeOf(context);
@@ -9306,7 +9307,10 @@ class _ReaderPageState extends State<ReaderPage>
     } catch (error) {
       if (!mounted || ticket != _chapterSwitchTicket) return;
       _showChrome(true);
-      showNovelFeedback(context, '章节未能载入，当前正文已保留，请重试');
+      final hint = error is FormatException && error.message.isNotEmpty
+          ? error.message
+          : '章节未能载入，当前正文已保留，请重试';
+      showNovelFeedback(context, hint);
     } finally {
       hint.cancel();
       if (ticket == _chapterSwitchTicket) _pendingChapter = null;
@@ -9773,15 +9777,9 @@ class _ReaderPageState extends State<ReaderPage>
       _dismissChromeHint?.call();
       _dismissChromeHint = null;
     }
-    final changed = _chromeTarget != visible;
-    if (changed) {
+    if (_chromeTarget != visible) {
       _contentMedia(context);
       _contentInsetsLocked = true;
-      unawaited(
-        widget.state.setReaderChromeVisible(visible).catchError((Object _) {
-          if (mounted) showNovelFeedback(context, '控件显示偏好未保存，请重试');
-        }),
-      );
     }
     _chromeTarget = visible;
     LocalPlatform.setChromeVisible(visible);
@@ -9816,7 +9814,15 @@ class _ReaderPageState extends State<ReaderPage>
         if (!mounted || !_ready || _chromeTarget || route?.isCurrent == false) {
           return;
         }
-        _dismissChromeHint = showNovelFeedback(context, '点击屏幕显示控件');
+        final prefs = _readerPreferences;
+        final standardTapArea =
+            !prefs.tapPaging ||
+            prefs.tapBothSidesNext ||
+            prefs.tapLayout == ReaderTapLayout.standard;
+        _dismissChromeHint = showNovelFeedback(
+          context,
+          standardTapArea ? '点按正文中间显示控件' : '点按设定的控件区域显示控件',
+        );
         unawaited(
           widget.state.markReaderChromeHintSeen().catchError((Object _) {}),
         );
@@ -9866,6 +9872,7 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void _pageBy(int direction) {
+    if (_chromeTarget) return;
     if (_pendingChapter != null && _pendingChapter != _chapter + direction) {
       _chapterSwitchTicket++;
       _pendingChapter = null;
@@ -13143,6 +13150,14 @@ class _ReaderPageState extends State<ReaderPage>
               ),
             ),
           ),
+          if (_chromeTarget)
+            Positioned.fill(
+              child: GestureDetector(
+                key: const ValueKey('reader-chrome-dismiss'),
+                behavior: HitTestBehavior.opaque,
+                onTap: _toggleChrome,
+              ),
+            ),
           Positioned.fill(
             child: ReaderChromeLayer(
               key: const ValueKey('reader-chrome-edge-blur'),

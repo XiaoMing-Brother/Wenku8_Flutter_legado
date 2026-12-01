@@ -55,11 +55,10 @@ class LocalLibraryPreferences extends ChangeNotifier {
       if (isCategoryEnabled(id)) id: nameOf(id),
   };
 
+  /// 本地书库的分类筛选同样只列出已启用的内置阅读状态。
   Map<String, String> get localCategoryOptions => {
-    all: builtinCategories[all]!,
-    unread: builtinCategories[unread]!,
-    reading: builtinCategories[reading]!,
-    finished: builtinCategories[finished]!,
+    for (final id in const [all, unread, reading, finished])
+      if (isBuiltinEnabled(id)) id: builtinCategories[id]!,
   };
 
   Map<String, String> get mergedShelfCategories => {
@@ -105,11 +104,13 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (categoryAuthor(category) case final author?) {
       return authorName(book.author) == author;
     }
+    if (category == all) return true;
+    if (category == local) {
+      return isLocal?.call(book.id) ?? isLocalBook(book.id);
+    }
+    final assigned = groupOf(book.id);
+    if (isReadingFilter(assigned)) return assigned == category;
     switch (category) {
-      case all:
-        return true;
-      case local:
-        return isLocal?.call(book.id) ?? isLocalBook(book.id);
       case unread:
         return !(hasRead?.call(book.id) ?? false);
       case reading:
@@ -118,7 +119,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
       case finished:
         return finishedReading?.call(book) ?? false;
     }
-    return groupOf(book.id) == category;
+    return assigned == category;
   }
 
   final SharedPreferences preferences;
@@ -172,6 +173,15 @@ class LocalLibraryPreferences extends ChangeNotifier {
     for (final id in orderedGroups) id: _groups[id]!['name'] as String,
   };
 
+  /// 书籍分类选择器列出全部可归档的分类，包括已停用和已隐藏的自定义分类。
+  /// 「全部书籍」是整体视图，不作为归类目标，因此不在这里列出。
+  Map<String, String> get allBookCategories => {
+    for (final id in orderedCategories)
+      if (id != all && (isBuiltin(id) || _hasGroup(id))) id: nameOf(id),
+  };
+
+  bool hasBookCategory(String id) => isBuiltin(id) || _hasGroup(id);
+
   bool isGroupVisible(String id) =>
       _hasGroup(id) && _groups[id]!['show'] != false;
 
@@ -182,7 +192,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   String groupOf(int id) {
     final value = _assignments[id]?['group'];
-    return value is String && _hasGroup(value) ? value : unfiled;
+    return value is String && hasBookCategory(value) ? value : unfiled;
   }
 
   /// An in-memory guard for delayed edits, not a value to persist or synchronize.
@@ -198,7 +208,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
       entry.key: (
         group: entry.value['group'] as String,
         at: entry.value['at'] as int,
-        available: _hasGroup(entry.value['group'] as String),
+        available: hasBookCategory(entry.value['group'] as String),
       ),
   };
 
@@ -863,6 +873,10 @@ class LocalLibraryPreferences extends ChangeNotifier {
       _disabledBuiltins.add(id);
       if (selected == id) selected = all;
       if (shelfSelected == id) shelfSelected = all;
+      if (_localSelected == id) {
+        _localSelected = all;
+        readingFilter = 'all';
+      }
       if (shelfContent.category == id) {
         shelfContent = shelfContent.copyWith(category: all);
       }
@@ -893,14 +907,14 @@ class LocalLibraryPreferences extends ChangeNotifier {
         : Map<int, int>.of(expectedRevisions);
     final work = _writes.catchError((Object _) {}).then((_) async {
       if (ids.any((id) => id <= 0 || id > 0x7fffffff) ||
-          (expected == null && group != unfiled && !_hasGroup(group))) {
+          (expected == null && !hasBookCategory(group))) {
         throw const FormatException('请选择有效分类');
       }
       final targets = expected == null
           ? ids
           : ids.where((id) => expected[id] == assignmentRevision(id)).toSet();
       if (targets.isEmpty) return;
-      if (group != unfiled && !_hasGroup(group)) {
+      if (!hasBookCategory(group)) {
         throw const FormatException('请选择有效分类');
       }
       final at = _stamp();

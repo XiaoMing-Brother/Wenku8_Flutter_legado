@@ -886,11 +886,7 @@ class LibraryState extends ChangeNotifier {
     });
   }
 
-  bool get readerChromeVisible => _prefs.get('readerChromeVisible') == true;
   bool get readerChromeHintSeen => _prefs.get('readerChromeHintSeen') == true;
-  Future<void> setReaderChromeVisible(bool visible) => _queuePositionWrite(
-    () => writeLibraryPreference(_prefs, 'readerChromeVisible', visible),
-  );
 
   /// 通知阅读器窗口行为（如控件显隐）变化，用于系统栏跟随更新。
   void notifyReaderBehaviorChanged() {

@@ -293,7 +293,7 @@ class ReaderPreferences {
     this.avoidWidowsOrphans = false,
     this.fallbackFont = 'system',
     this.italic = false,
-    this.tapPaging = false,
+    this.tapPaging = true,
     this.tapBothSidesNext = false,
     this.volumePaging = false,
     this.brightness,
@@ -871,7 +871,7 @@ class ReaderPreferences {
       avoidWidowsOrphans: json['avoidWidowsOrphans'] as bool? ?? false,
       fallbackFont: json['fallbackFont'] as String? ?? 'system',
       italic: json['italic'] == true,
-      tapPaging: json['tapPaging'] == true,
+      tapPaging: json['tapPaging'] as bool? ?? defaults.tapPaging,
       tapBothSidesNext: json['tapBothSidesNext'] == true,
       volumePaging: json['volumePaging'] == true,
       brightness: json['brightness'] == null

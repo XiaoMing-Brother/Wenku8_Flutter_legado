@@ -590,13 +590,7 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
               name: 'local-book-category',
               label: '移至分类',
               value: currentCategory,
-              options: {
-                LocalLibraryPreferences.unfiled: '未分类',
-                ...organization.groups,
-                if (currentCategory != LocalLibraryPreferences.unfiled &&
-                    !organization.groups.containsKey(currentCategory))
-                  currentCategory: organization.nameOf(currentCategory),
-              },
+              options: organization.allBookCategories,
               leading: (value) => ArchiveIcon(
                 value == currentCategory
                     ? CupertinoIcons.check_mark
