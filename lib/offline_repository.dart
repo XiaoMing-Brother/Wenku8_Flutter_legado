@@ -15,6 +15,7 @@ import 'network_status.dart';
 import 'legacy_transport.dart';
 import 'reader_content.dart'
     show ReaderContent, readerHasMissingIllustrations, readerIllustrationUrl;
+import 'reader_rich_content.dart' show ReaderRichBody;
 import 'ui_notifiers.dart';
 import 'tag_catalogue.dart';
 
@@ -751,6 +752,34 @@ class OfflineNovelRepository extends FrameChangeNotifier
       job.phase = DownloadPhase.failed;
       _changed(job.novel.id);
     }
+  }
+
+  /// 用人工编辑的段落替换已缓存章节的正文。
+  ///
+  /// 只在章节已经缓存时生效：联网书的正文以缓存为准，未缓存的章节没有本地
+  /// 副本可改。富文本标记（注音、强调、脚注）不随纯文本编辑保留——段落结构
+  /// 变了，原来的字符区间全部失效。
+  Future<bool> saveEditedChapter(
+    int novelId,
+    int chapterId,
+    List<String> paragraphs,
+  ) async {
+    if (isLocalBook(novelId)) return false;
+    final clean = [
+      for (final paragraph in paragraphs)
+        if (paragraph.trim().isNotEmpty) paragraph.trim(),
+    ];
+    if (clean.isEmpty) return false;
+    final epoch = cache.epochFor(novelId);
+    final body = ReaderRichBody(clean).encode();
+    final saved = await cache.saveChapter(
+      novelId,
+      chapterId,
+      body,
+      epoch: epoch,
+    );
+    if (saved) _changed(novelId);
+    return saved;
   }
 
   Future<void> removeCachedBook(int id) async {

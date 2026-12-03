@@ -13,15 +13,19 @@ const releaseRightsNotice =
     '小说、封面和插图归各自权利人所有。请仅使用有权访问的内容，遵守来源网站规则，不得绕过访问限制、破解 DRM，或未经许可传播、出售内容。';
 const releaseMaintenanceNotice =
     '后续版本通过当前仓库的 GitHub Release 发布，可在「关于文库阅读」中检查更新。';
-const _readerSession = '阅读器重新进入时默认从正文开始；控件展开后点击正文只收起控件，避免误触翻页或切换章节。';
-const _tapPaging = '点击翻页默认开启，左侧上一页、中间显示控件、右侧下一页，并同步更新阅读设置说明。';
-const _localBookRecovery = '本地书籍章节读取支持不同排版目录回退，缺失正文时显示明确提示，改善旧导入书籍的打开兼容性。';
-const _categorySelection = '分类筛选与管理状态保持一致，已隐藏分类仍可作为归档目标，并修正书架计数与内置阅读状态筛选。';
+const _shelfSelection = '书架新增「整理书目」多选模式，长按任意书籍即可批量移动分类、换源、改标签备注、缓存全部章节或移出书架，移出后可撤销。';
+const _bookOverrides = '书籍详情可直接修改书名、作者、简介、备注、自定义标签与正文地址，并可置顶与标记已读，书架支持按标签筛选与阅读记录。';
+const _readerConversion = '阅读设置新增简繁显示与标点挤压，正文、章名和目录同步生效，书签与朗读位置保持原文不变。';
+const _readerEffects = '正文可加阴影与下划线，标题字号支持跟随正文或固定磅值，夜间可对插图降亮度或反色并限制最大高度。';
+const _headerFooter = '页眉页脚六个槽位全部可自定义并带纸面预览，替换净化改按 Legado 正则语义执行。';
+const _listening = '听书支持对白单独指定音色，阅读页出现迷你控制条，并新增自动预下载与电子墨水模式。';
 const _changes = [
-  _readerSession,
-  _tapPaging,
-  _localBookRecovery,
-  _categorySelection,
+  _shelfSelection,
+  _bookOverrides,
+  _readerConversion,
+  _readerEffects,
+  _headerFooter,
+  _listening,
 ];
 const _androidInstall =
     '**Android**：本版为 arm64-v8a 正式构建，包名仍为 legado.wenku，可直接覆盖同包名的旧版；仍识别旧附件前缀的旧版需手动安装一次。';
@@ -44,10 +48,12 @@ $releaseRightsNotice
 
 ### 本次更新
 
-- $_readerSession
-- $_tapPaging
-- $_localBookRecovery
-- $_categorySelection
+- $_shelfSelection
+- $_bookOverrides
+- $_readerConversion
+- $_readerEffects
+- $_headerFooter
+- $_listening
 
 ### 后续维护
 

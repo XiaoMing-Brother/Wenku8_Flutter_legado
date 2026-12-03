@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
@@ -19,6 +20,8 @@ import 'reader_underline.dart';
 import 'reader_annotation_editor.dart';
 import 'reader_annotation_source.dart';
 import 'reader_bookmark_excerpt.dart';
+import 'local_platform.dart';
+import 'reading_export.dart';
 import 'setting_menu.dart';
 
 /// A merged volume keeps its original recovery records. Show the equivalent
@@ -371,11 +374,107 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage>
     }
   }
 
+  /// 书签页操作：导出全部批注（Markdown），先预览再复制或分享。
+  Future<void> _openExportMenu(BuildContext anchor) async {
+    final action = await showGlassMenu<String>(
+      context: anchor,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (menu) => GlassMenuItem(
+        label: '导出全部批注（Markdown）',
+        icon: CupertinoIcons.doc_text,
+        onPressed: () => Navigator.pop(menu, 'export'),
+      ),
+    );
+    if (!mounted || action != 'export') return;
+    await _exportAll();
+  }
+
+  Future<void> _exportAll() async {
+    final local = widget.repository is OfflineNovelRepository
+        ? (widget.repository as OfflineNovelRepository).local
+        : null;
+    final groups = <int, List<ReaderBookmark>>{};
+    for (final entry in libraryBookmarks(widget.state, books: local)) {
+      groups.putIfAbsent(entry.novelId, () => []).add(entry.bookmark);
+    }
+    final books = [
+      for (final group in groups.entries)
+        BookMarkExport(
+          title: _known(group.key)?.title ?? '书籍 ${group.key}',
+          author: _known(group.key)?.author ?? '',
+          marks: group.value,
+        ),
+    ];
+    final text = exportBookmarksMarkdown(books);
+    if (!mounted) return;
+    final result = await showJellySheet<String>(
+      context: context,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      heightFactor: .82,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(title: '导出批注', code: 'PERSONAL / EXPORT'),
+            const SizedBox(height: 8),
+            Expanded(
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  text,
+                  style: const TextStyle(fontSize: 12, height: 1.6),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: GlassTextButton(
+                    key: const ValueKey('bookmark-export-copy'),
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (sheet.mounted) Navigator.pop(sheet, 'copy');
+                    },
+                    child: const AppText('复制'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GlassTextButton(
+                    key: const ValueKey('bookmark-export-share'),
+                    onPressed: () async {
+                      await LocalPlatform.shareText(text);
+                      if (sheet.mounted) Navigator.pop(sheet, 'share');
+                    },
+                    child: const AppText('分享'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    showNovelFeedback(context, result == 'copy' ? '批注已复制' : '已打开分享');
+  }
+
   @override
   Widget build(BuildContext context) => ArchiveFeaturePage(
     title: '书签',
     code: 'PERSONAL / BOOKMARKS',
     actions: [
+      GlassMenuAnchor(
+        child: Builder(
+          builder: (anchor) => GlassIconButton(
+            key: const ValueKey('bookmark-export-menu'),
+            icon: CupertinoIcons.ellipsis,
+            label: '书签操作',
+            onPressed: () => _openExportMenu(anchor),
+          ),
+        ),
+      ),
       GlassIconButton(
         key: const ValueKey('bookmark-search-toggle'),
         icon: _searchOpen ? CupertinoIcons.xmark : CupertinoIcons.search,

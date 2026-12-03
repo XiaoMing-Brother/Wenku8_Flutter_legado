@@ -100,9 +100,14 @@ class SpeechSegment {
     this.end,
     this.text, {
     this.language = '',
+    this.dialogue = false,
   });
   final int paragraph, start, end;
   final String text, language;
+
+  /// 这一段是否是对话（被成对引号包住）。用于给对话选用另一个音色。
+  final bool dialogue;
+
   String key(SpeechVoice voice) => sha256
       .convert(
         utf8.encode(
@@ -111,6 +116,29 @@ class SpeechSegment {
         ),
       )
       .toString();
+}
+
+/// 成对引号：开引号到对应闭引号。
+const _speechQuotes = {
+  '「': '」',
+  '『': '』',
+  '“': '”',
+  '‘': '’',
+  '"': '"',
+  "'": "'",
+};
+
+/// 判断一段文字是否属于对话。
+///
+/// 规则简单且可预测：去掉首尾空白后，以成对引号的开头起始、以对应闭引号结尾
+/// 就算对话。旁白里的引号引用（「他说『好』」这种嵌套）仍按对话处理——听感上
+/// 换一个音色比保持同一音色更容易分辨谁在说话。
+bool speechIsDialogue(String text) {
+  final trimmed = text.trim();
+  if (trimmed.length < 2) return false;
+  final close = _speechQuotes[trimmed[0]];
+  if (close == null) return false;
+  return trimmed[trimmed.length - 1] == close;
 }
 
 final _speechLetters = RegExp(r'[\p{L}\p{N}]', unicode: true);
@@ -159,6 +187,7 @@ List<SpeechSegment> speechRecoverySegments(SpeechSegment segment) {
         segment.start + part.end,
         part.text,
         language: segment.language,
+        dialogue: segment.dialogue,
       ),
   ];
 }
@@ -183,6 +212,9 @@ List<SpeechSegment> speechSegments(
       continue;
     }
     var offset = 0;
+    // 按整个段落判定：长对话会被拆成多个片段，只有段落级判定才能让拆开
+    // 的部分（首段带开引号、末段带闭引号）都保持一致。
+    final dialogue = speechIsDialogue(text);
     while (offset < text.length) {
       while (offset < text.length && text[offset].trim().isEmpty) {
         offset++;
@@ -224,7 +256,15 @@ List<SpeechSegment> speechSegments(
       }
       final fragment = speechText(text.substring(offset, end));
       if (_speechLetters.hasMatch(fragment)) {
-        result.add(SpeechSegment(index, offset, end, fragment));
+        result.add(
+          SpeechSegment(
+            index,
+            offset,
+            end,
+            fragment,
+            dialogue: dialogue,
+          ),
+        );
       }
       offset = end;
     }

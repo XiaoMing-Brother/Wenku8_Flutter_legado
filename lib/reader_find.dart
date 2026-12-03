@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'app_ui.dart';
 import 'app_search_field.dart';
 import 'reader_content.dart';
+import 'reader_illustrations.dart';
 import 'reader_rich_content.dart';
 import 'reader_annotations.dart';
 import 'reader_underline.dart';
@@ -298,6 +299,10 @@ class ReaderHighlightText extends StatelessWidget {
   final List<ReaderTextMark> Function()? annotations;
   final Widget? trailing;
 
+  /// 行内图的渲染：尺寸由排版的 placeholder 约束，这里只负责加载与绘制。
+  Widget _inlineImage(ReaderInlineImage image, double fontSize) =>
+      ReaderIllustration(url: image.url, fontSize: fontSize);
+
   /// A paginated slice ends before its source paragraph's real final line.
   final bool continuesParagraph;
   Widget _annotate(BuildContext context, Widget text) => format == null
@@ -379,10 +384,20 @@ class ReaderHighlightText extends StatelessWidget {
           selected.paragraph == index &&
           selected.end > sourceStart &&
           selected.start < sourceStart + text.length;
+      // 行内图尺寸必须与分页测量用同一个字号：分页那边取的是经 textScaler
+      // 缩放后的值，这里也要缩放，否则占位与图片会错位。
+      final imageFont = MediaQuery.textScalerOf(
+        context,
+      ).scale(style.fontSize ?? 19);
       if (!matching && marked.isEmpty) {
         return _paragraph(
           context,
-          format?.spans(text) ?? [TextSpan(text: text)],
+          format?.spans(
+                text,
+                fontSize: imageFont,
+                image: (image) => _inlineImage(image, imageFont),
+              ) ??
+              [TextSpan(text: text)],
         );
       }
       final matchStart = matching
@@ -420,7 +435,13 @@ class ReaderHighlightText extends StatelessWidget {
         spans.add(
           TextSpan(
             children:
-                format?.slice(start, end).spans(text.substring(start, end)) ??
+                format
+                    ?.slice(start, end)
+                    .spans(
+                      text.substring(start, end),
+                      fontSize: imageFont,
+                      image: (image) => _inlineImage(image, imageFont),
+                    ) ??
                 [TextSpan(text: text.substring(start, end))],
             style: TextStyle(
               backgroundColor: highlighted

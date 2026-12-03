@@ -406,6 +406,7 @@ class ReaderIllustrationFrame extends StatelessWidget {
     this.localLayout = const LocalImageLayout(),
     this.fontSize = 19,
     this.alignment = Alignment.topCenter,
+    this.maxHeightRatio = 1,
   });
 
   final Widget child;
@@ -416,18 +417,26 @@ class ReaderIllustrationFrame extends StatelessWidget {
   final double fontSize;
   final Alignment alignment;
 
+  /// 插图最多占可用高度的比例；1 表示不额外限制。
+  final double maxHeightRatio;
+
   @override
   Widget build(BuildContext context) {
     if (preserveSize) {
       return LayoutBuilder(
         builder: (context, constraints) {
+          // 长图策略：按比例收窄可用高度，超屏插图不再撑满整页；
+          // 滚动模式下没有有界高度，用屏幕高度作为基准。
+          final height =
+              (constraints.hasBoundedHeight
+                  ? constraints.maxHeight
+                  : MediaQuery.sizeOf(context).height) *
+              maxHeightRatio;
           final available = Size(
             constraints.hasBoundedWidth
                 ? constraints.maxWidth
                 : MediaQuery.sizeOf(context).width,
-            constraints.hasBoundedHeight
-                ? constraints.maxHeight
-                : double.infinity,
+            height,
           );
           final target = localLayout.resolve(
             natural: imageSize ?? const Size(32, 32),
@@ -456,9 +465,16 @@ class ReaderIllustrationFrame extends StatelessWidget {
     if (fitPage) return SizedBox.expand(child: child);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.hasBoundedWidth
+        final ratio = imageSize?.aspectRatio ?? .75;
+        final fullWidth = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
+        final naturalHeight = fullWidth / ratio;
+        // 长图策略：超过允许高度时按比例缩小并居中，不裁切、不拉伸。
+        final limit = MediaQuery.sizeOf(context).height * maxHeightRatio;
+        final overTall = maxHeightRatio < 1 && naturalHeight > limit;
+        final height = overTall ? limit : naturalHeight;
+        final width = overTall ? limit * ratio : fullWidth;
         return AnimatedSize(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
@@ -467,7 +483,7 @@ class ReaderIllustrationFrame extends StatelessWidget {
           alignment: Alignment.topCenter,
           child: SizedBox(
             width: width,
-            height: width / (imageSize?.aspectRatio ?? .75),
+            height: height,
             child: ClipRRect(
               borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
               child: child,
@@ -492,6 +508,7 @@ class ReaderIllustration extends StatefulWidget {
     this.fontSize = 19,
     this.sizedFrame = false,
     this.alignment = Alignment.topCenter,
+    this.maxHeightRatio = 1,
   });
   final String url;
   final VoidCallback? onOpen;
@@ -505,6 +522,9 @@ class ReaderIllustration extends StatefulWidget {
   /// Pagination has already resolved percentages against the whole leaf.
   final bool sizedFrame;
   final Alignment alignment;
+
+  /// 长图最大高度占屏幕的比例；1 表示不限。
+  final double maxHeightRatio;
   @override
   State<ReaderIllustration> createState() => _ReaderIllustrationState();
 }
@@ -577,6 +597,7 @@ class _ReaderIllustrationState extends State<ReaderIllustration> {
                   localLayout: widget.localLayout,
                   fontSize: widget.fontSize,
                   alignment: widget.alignment,
+                  maxHeightRatio: widget.maxHeightRatio,
                   child: child,
                 );
           Widget localRetry() => Semantics(

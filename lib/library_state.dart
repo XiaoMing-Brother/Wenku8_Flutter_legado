@@ -13,6 +13,7 @@ import 'reader_preferences.dart';
 import 'reader_book_style.dart';
 import 'library_backup.dart';
 import 'performance_preferences.dart';
+import 'eink_preferences.dart';
 import 'haptic_preferences.dart';
 import 'app_typography.dart';
 import 'font_catalog.dart';
@@ -37,6 +38,7 @@ import 'reader_annotation_range.dart';
 import 'reading_activity.dart';
 import 'reading_moments.dart';
 import 'pending_book.dart';
+import 'book_overrides.dart';
 export 'reading_entry.dart';
 
 class ReadingPosition {
@@ -509,6 +511,9 @@ class LibraryState extends ChangeNotifier {
       ])
         key: _prefs.get(key),
     });
+    _eink = EinkPreferences.fromRecords({
+      EinkPreferences.preferenceKey: _prefs.get(EinkPreferences.preferenceKey),
+    });
     _glassBlur = preference('glassBlur', 8, 0, 24);
     _glassOpacity = preference('glassOpacity', .87, 0, 1);
     _keepScreenOn = _prefs.get('readerKeepScreenOn') == true;
@@ -595,6 +600,17 @@ class LibraryState extends ChangeNotifier {
   }
 
   final SharedPreferences _prefs;
+
+  /// 用户对书名、作者、简介、备注与标签的显示覆盖。
+  late final BookOverrides bookOverrides = BookOverrides(_prefs);
+
+  /// 写入一本书的显示覆盖，并通知书架与详情页刷新。
+  Future<void> setBookOverride(int id, BookOverride value) async {
+    await bookOverrides.set(id, value);
+    if (_disposed) return;
+    notifyListeners();
+    _settings.notifyListeners();
+  }
 
   // Native codecs preserve the elements, not Dart's generic list type.
   // In particular iOS restores string arrays as List<Object?>.
@@ -822,6 +838,7 @@ class LibraryState extends ChangeNotifier {
   String? _appCustomFont;
   String _readerTypeface = followAppFont;
   PerformancePreferences _performance = const PerformancePreferences();
+  EinkPreferences _eink = const EinkPreferences();
   double _glassBlur = 8;
   double _glassOpacity = .87;
   bool _disposed = false;
@@ -866,7 +883,8 @@ class LibraryState extends ChangeNotifier {
 
   /// 已知书籍（含已缓存信息的联网书与本地书），供批量换源等场景读取。
   /// 调用方按需过滤「有书源、非本地」。
-  List<Novel> get knownNovels => List<Novel>.unmodifiable(_known.values);
+  List<Novel> get knownNovels =>
+      List<Novel>.unmodifiable(_known.values.map(bookOverrides.apply));
   Listenable get appearanceChanges => _appearance;
   Listenable get applicationChanges => _application;
   AppLanguage get language => AppLanguage.fromRecord(_prefs.get('appLanguage'));
@@ -1073,13 +1091,22 @@ class LibraryState extends ChangeNotifier {
       ? fonts.label(choice)
       : '字体未在本机导入';
   PerformancePreferences get performance => _performance;
-  bool get effectiveReduceMotion => _reduceMotion || !_performance.motion;
+
+  /// 电子墨水 / 低刷新屏优化；开启后强制关闭动画与玻璃效果。
+  EinkPreferences get eink => _eink;
+
+  bool get effectiveReduceMotion =>
+      _reduceMotion || !_performance.motion || _eink.enabled;
   double get glassBlur => _glassBlur;
   double get glassOpacity => _glassOpacity;
 
   bool contains(int id) => _shelf.contains(id);
   int chapterFor(int id) => _chapters[id] ?? _positions[id]?.chapter ?? 0;
-  Novel? cachedNovel(int id) => _known[id];
+  Novel? cachedNovel(int id) {
+    final book = _known[id];
+    return book == null ? null : bookOverrides.apply(book);
+  }
+
   PendingBook? pendingBook(int id) => _pendingBooks[id];
   ReadingPosition? positionFor(int id) => _positions[id];
   List<ReaderBookmark> bookmarksFor(int id) =>
@@ -1196,13 +1223,27 @@ class LibraryState extends ChangeNotifier {
         : null;
   }
 
-  bool hasRead(int id) =>
-      _chapters.containsKey(id) || _positions.containsKey(id);
+  bool hasRead(int id) {
+    switch (bookOverrides.overrideFor(id).readState) {
+      case 'read':
+        return true;
+      case 'unread':
+        return false;
+    }
+    return _chapters.containsKey(id) || _positions.containsKey(id);
+  }
+
   int addedAt(int id) => _added[id] ?? 0;
   int shelfRevision(int id) => _shelfRevisions[id] ?? 0;
   int lastReadAt(int id) => _positions[id]?.updatedAt ?? 0;
 
   bool finishedReading(Novel novel) {
+    switch (bookOverrides.overrideFor(novel.id).readState) {
+      case 'read':
+        return true;
+      case 'unread':
+        return false;
+    }
     final position = positionFor(novel.id);
     final count = novel.chapters.isEmpty
         ? novel.chapterCount
@@ -2712,6 +2753,55 @@ class LibraryState extends ChangeNotifier {
     });
   }
 
+  /// 批量移出收藏书架：一次落盘、一次通知。
+  ///
+  /// 只处理收藏书架里的联网书；本地导入书的移除走 `LocalBookRemoval`，
+  /// 不在这里删除任何文件。待匹配书会连同其待匹配记录一起清掉。
+  Future<void> removeShelfIds(Iterable<int> ids) async {
+    if (_restoreBarrier case final barrier?) {
+      await barrier.future;
+      return removeShelfIds(ids);
+    }
+    final targets = {
+      for (final id in ids)
+        if (id > 0 && _shelf.contains(id) && !isLocalBook(id)) id,
+    };
+    if (targets.isEmpty) return;
+    await _queuePositionWrite(() async {
+      final shelf = {..._shelf}..removeAll(targets);
+      final droppedPending = {
+        for (final id in targets)
+          if (_pendingBooks.containsKey(id)) id,
+      };
+      final pendingRecord = droppedPending.isEmpty
+          ? null
+          : encodePendingBooks(
+              _pendingBooks.values.where(
+                (book) => !droppedPending.contains(book.id),
+              ),
+            );
+      await _commitLibraryRecords({
+        'shelf': shelf.map((id) => '$id').toList(),
+        for (final id in droppedPending) 'shelf_added_$id': null,
+        pendingBooksPreferenceKey: ?pendingRecord,
+        for (final id in droppedPending) 'novel_meta_$id': null,
+      });
+      _shelf
+        ..clear()
+        ..addAll(shelf);
+      for (final id in targets) {
+        _shelfRevisions[id] = shelfRevision(id) + 1;
+      }
+      for (final id in droppedPending) {
+        _pendingBooks.remove(id);
+        _known.remove(id);
+        _persistedNovels.remove(id);
+        _added.remove(id);
+      }
+      if (!_disposed) notifyListeners();
+    });
+  }
+
   /// Copy records through explicit chapter identities without deleting the
   /// source records. Receipts make repeated reconciliation safe after a restart
   /// and prevent removed series bookmarks from being copied back again.
@@ -3425,6 +3515,24 @@ class LibraryState extends ChangeNotifier {
     });
   }
 
+  /// 切换电子墨水模式；与低性能预设互不影响，可同时开启。
+  Future<void> setEink(bool enabled) async {
+    if (_restoreBarrier case final barrier?) {
+      return barrier.future.then((_) => setEink(enabled));
+    }
+    await _queuePositionWrite(() async {
+      if (_eink.enabled == enabled) return;
+      final next = _eink.copyWith(enabled: enabled);
+      await _commitLibraryRecords(next.toRecords());
+      _eink = next;
+      if (!_disposed) {
+        _application.notifyListeners();
+        _appearance.notifyListeners();
+        _settings.notifyListeners();
+      }
+    });
+  }
+
   Future<void> setReduceMotion(bool value) async {
     if (_restoreBarrier case final barrier?) {
       return barrier.future.then((_) => setReduceMotion(value));
@@ -3502,6 +3610,7 @@ class LibraryState extends ChangeNotifier {
     'local_shelf_hidden': _hiddenLocalBooks.map((id) => '$id').toList(),
     'recentSearches': _recentSearches,
     BlockedTags.preferenceKey: _blockedTags.toRecord(),
+    BookOverrides.preferenceKey: bookOverrides.toRecord(),
     'theme': _theme.name,
     'readerFontSize': _fontSize,
     'appLanguage': language.name,
@@ -3512,6 +3621,7 @@ class LibraryState extends ChangeNotifier {
     'appCustomFont': _appCustomFont ?? '',
     'readerTypeface': _readerTypeface,
     ..._performance.toRecords(),
+    ..._eink.toRecords(),
     'glassBlur': _glassBlur,
     'glassOpacity': _glassOpacity,
     'readerKeepScreenOn': _keepScreenOn,
@@ -3616,6 +3726,11 @@ class LibraryState extends ChangeNotifier {
                   .cast<String>(),
             )
           : null;
+      // 书籍信息覆盖：本机已有的记录优先，备份只补空缺。
+      if (backup.records[BookOverrides.preferenceKey]
+          case final Object record) {
+        await bookOverrides.restoreRecord(record, keepLocal: true);
+      }
       await _queuePositionWrite(() async {
         final records = backup.records;
         final shelf = {
@@ -3991,6 +4106,9 @@ class LibraryState extends ChangeNotifier {
             for (final key in _performance.toRecords().keys)
               if (records.containsKey(key)) key: records[key],
           });
+          if (records[EinkPreferences.preferenceKey] case final bool value) {
+            _eink = _eink.copyWith(enabled: value);
+          }
           if (records['readerKeepScreenOn'] case final bool value) {
             _keepScreenOn = value;
           }

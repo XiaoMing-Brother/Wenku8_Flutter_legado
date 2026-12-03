@@ -212,6 +212,68 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     }
   }
 
+  /// 编辑订阅源名称与分组；分组写在 Legado 订阅源的 `sourceGroup` 上。
+  Future<void> _edit(Uri uri, String title) async {
+    if (_busy) return;
+    final config = _definitions[uri];
+    final nameController = TextEditingController(text: title);
+    final groupController = TextEditingController(
+      text: config == null ? '' : _groupOf(config),
+    );
+    final result = await showJellySheet<(String, String)>(
+      context: context,
+      reduceMotion: widget.reduceMotion,
+      heightFactor: .52,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(title: '编辑订阅源', code: 'SUBSCRIPTIONS / EDIT'),
+            const SizedBox(height: 8),
+            CupertinoTextField(
+              key: const ValueKey('subscription-edit-title'),
+              controller: nameController,
+              placeholder: '名称',
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            CupertinoTextField(
+              key: const ValueKey('subscription-edit-group'),
+              controller: groupController,
+              placeholder: '分组（可留空）',
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            ),
+            const SizedBox(height: 10),
+            _RowDetail(text: uri.toString()),
+            const Spacer(),
+            GlassTextButton(
+              key: const ValueKey('subscription-edit-save'),
+              onPressed: () => Navigator.pop(
+                sheet,
+                (nameController.text.trim(), groupController.text.trim()),
+              ),
+              child: const AppText('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    groupController.dispose();
+    if (result == null || !mounted) return;
+    final (name, group) = result;
+    final sources = _sources;
+    if (sources == null) return;
+    await _save(
+      {...sources, uri: name.isEmpty ? title : name},
+      imported: {
+        if (config != null) uri: {...config, 'sourceGroup': group},
+      },
+    );
+  }
+
   Future<void> _remove(Uri uri, String title) async {
     if (_busy) return;
     final confirmed = await confirmNovelAction(
@@ -816,15 +878,41 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                                     builder: (anchor) => CompactRowMenuButton(
                                       label: '订阅源操作',
                                       onPressed: () async {
-                                        if (await _menu(
-                                          anchor,
-                                          '删除订阅源',
-                                          CupertinoIcons.delete,
-                                          widget.reduceMotion,
-                                        )) {
-                                          if (mounted) {
-                                            await _remove(uri, title);
-                                          }
+                                        final action = await showGlassMenu<
+                                          String
+                                        >(
+                                          context: anchor,
+                                          reduceMotion: widget.reduceMotion,
+                                          builder: (menu) => Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              GlassMenuItem(
+                                                label: '编辑名称与分组',
+                                                icon: CupertinoIcons.pencil,
+                                                onPressed: () => Navigator.pop(
+                                                  menu,
+                                                  'edit',
+                                                ),
+                                              ),
+                                              GlassMenuItem(
+                                                order: 1,
+                                                label: '删除订阅源',
+                                                icon: CupertinoIcons.delete,
+                                                onPressed: () => Navigator.pop(
+                                                  menu,
+                                                  'remove',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                        if (!mounted) return;
+                                        if (action == 'edit') {
+                                          await _edit(uri, title);
+                                        } else if (action == 'remove') {
+                                          await _remove(uri, title);
                                         }
                                       },
                                     ),

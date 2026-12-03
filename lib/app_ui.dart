@@ -687,8 +687,10 @@ class _LiquidGlassState extends State<LiquidGlass> {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final media = MediaQuery.of(context);
-    final opaque = media.highContrast && !widget.transparent;
+    // Read only the aspects this material uses: a full MediaQuery.of would
+    // rebuild every control on screen for each frame of a keyboard animation.
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final opaque = MediaQuery.highContrastOf(context) && !widget.transparent;
     final surface = Theme.of(context).colorScheme.surface;
     final appearance = GlassAppearance.of(context);
     final tintOpacity = widget.tintOpacity ?? appearance.opacity;
@@ -696,8 +698,8 @@ class _LiquidGlassState extends State<LiquidGlass> {
         widget.tintColor ??
         GlassAppearance.tintOf(context, opacity: tintOpacity);
     return AnimatedScale(
-      scale: _pressed && !media.disableAnimations ? .97 : 1,
-      duration: media.disableAnimations || _cancelledPress
+      scale: _pressed && !reduceMotion ? .97 : 1,
+      duration: reduceMotion || _cancelledPress
           ? Duration.zero
           : _pressed
           ? NovelMotion.contact
@@ -2149,11 +2151,18 @@ class GlassOverlaySurface extends StatefulWidget {
     this.preserveOptics = false,
     this.morph,
     this.transparent = false,
+    this.frozen = false,
   });
   final Widget child;
   final bool preserveOptics;
   final NativeGlassMorph? morph;
   final bool transparent;
+
+  /// Drops the backdrop pass while window insets animate. The tint plane keeps
+  /// the same silhouette, so the panel only loses its refraction for the
+  /// keyboard's few hundred milliseconds instead of re-running the shader on
+  /// every one of those frames.
+  final bool frozen;
 
   @override
   State<GlassOverlaySurface> createState() => _GlassOverlaySurfaceState();
@@ -2169,17 +2178,84 @@ class _GlassOverlaySurfaceState extends State<GlassOverlaySurface> {
     return LiquidGlass(
       transparent: widget.transparent,
       radius: 28,
-      thickness: 20,
+      // A frozen surface renders the tint plane alone: no backdrop sampling,
+      // no refraction shader, same outline and the same foreground.
+      thickness: widget.frozen ? 0 : 20,
       elevated: false,
       preserveOptics: widget.preserveOptics,
       morph: widget.morph,
       // Panels contain several labels: soften the underlying text/controls so
       // they do not read as a second, stationary set of foreground glyphs.
       // The shared tint/opacity stays untouched; navigation keeps its clear core.
-      blur: math.min(12, GlassAppearance.of(context).blur),
+      blur: widget.frozen
+          ? 0
+          : math.min(12, GlassAppearance.of(context).blur),
       child: content,
     );
   }
+}
+
+/// The keyboard's window-inset animation re-lays out the sheet on every frame.
+/// Hold full optics back for the duration of that movement and restore them
+/// once the insets settle, so one animation costs one material instead of one
+/// material per frame.
+class KeyboardOpticsFreeze extends StatefulWidget {
+  const KeyboardOpticsFreeze({
+    super.key,
+    required this.builder,
+    this.child,
+    this.settle = const Duration(milliseconds: 140),
+  });
+
+  final Widget Function(BuildContext context, bool frozen, Widget? child)
+  builder;
+  final Widget? child;
+
+  /// Inset updates stop arriving before the IME finishes drawing its own
+  /// transition; wait a beat so the optics do not flap between values.
+  final Duration settle;
+
+  @override
+  State<KeyboardOpticsFreeze> createState() => _KeyboardOpticsFreezeState();
+}
+
+class _KeyboardOpticsFreezeState extends State<KeyboardOpticsFreeze> {
+  /// A candidate bar or toolbar nudging the inset by a few points is not worth
+  /// dropping the material for; only a real keyboard movement is.
+  static const _significant = 40.0;
+
+  double? _inset;
+  bool _frozen = false;
+  Timer? _restore;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final previous = _inset;
+    if (previous == inset) return;
+    _inset = inset;
+    // The first sighting is the sheet's resting state, not a transition.
+    if (previous == null) return;
+    if ((inset - previous).abs() < _significant && !_frozen) return;
+    // This element rebuilds right after didChangeDependencies, so the flag
+    // needs no extra setState; only the restore is asynchronous.
+    _frozen = true;
+    _restore?.cancel();
+    _restore = Timer(widget.settle, () {
+      if (mounted) setState(() => _frozen = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _restore?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _frozen, widget.child);
 }
 
 class GlassMenuSource {
@@ -2444,10 +2520,11 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
           type: MaterialType.transparency,
           child: LayoutBuilder(
             builder: (context, constraints) {
+              final media = MediaQuery.of(context);
               final safe = _popupSafeRect(
                 overlay,
                 constraints.biggest,
-                MediaQuery.of(context),
+                media,
               );
               if (kind == GlassOverlayKind.menu) {
                 return CustomSingleChildLayout(
@@ -2460,9 +2537,33 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
                 dockSheet ? origin.bottom : origin?.top ?? safe.bottom,
                 safe.bottom,
               );
-              final height = math.min(
+              // The keyboard drives a window-inset animation that re-runs this
+              // build every frame. Size the panel from the calm rect and only
+              // move it: an expanded text field then keeps its box, so its text
+              // is never re-laid out mid-flight, and the glass surface never
+              // re-rasterises at a new size on the way up.
+              final calm = media.viewInsets == EdgeInsets.zero
+                  ? safe
+                  : _popupSafeRect(
+                      overlay,
+                      constraints.biggest,
+                      media.copyWith(viewInsets: EdgeInsets.zero),
+                    );
+              final calmBottom = math.min(
+                dockSheet ? origin.bottom : origin?.top ?? calm.bottom,
+                calm.bottom,
+              );
+              final available = math.min(
                 maxHeight ?? double.infinity,
-                math.max(0.0, sheetBottom - safe.top - 22),
+                math.max(0.0, calmBottom - calm.top - 22),
+              );
+              // Same panel, displaced instead of reshaped: the keyboard only
+              // takes room away when the panel would run past the top edge.
+              final panelHeight = math.min(
+                heightFactor == null
+                    ? available
+                    : math.min(760.0, available * heightFactor!),
+                math.max(0.0, sheetBottom - calm.top),
               );
               return Stack(
                 children: [
@@ -2477,13 +2578,10 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
                             : 8),
                     width: width,
                     child: ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: height),
+                      constraints: BoxConstraints(maxHeight: panelHeight),
                       child: heightFactor == null
                           ? surface
-                          : SizedBox(
-                              height: math.min(760, height * heightFactor!),
-                              child: surface,
-                            ),
+                          : SizedBox(height: panelHeight, child: surface),
                     ),
                   ),
                 ],
@@ -2647,29 +2745,33 @@ class _GlassSheetState extends State<_GlassSheet>
       child: AnimatedBuilder(
         animation: _drag,
         child: RepaintBoundary(
-          child: ValueListenableBuilder<bool>(
-            valueListenable:
-                widget.previewing ?? const AlwaysStoppedAnimation(false),
-            builder: (context, previewing, child) {
-              return GlassOverlaySurface(
-                key: _surfaceKey,
-                transparent: previewing,
-                preserveOptics: widget.source != null,
-                morph:
-                    widget.source == null ||
-                        widget.reduceMotion ||
-                        MediaQuery.disableAnimationsOf(context)
-                    ? null
-                    : NativeGlassMorph(
-                        animation: widget.animation!,
-                        radius: widget.source!.radius,
-                        thickness: widget.source!.thickness,
-                        blur: widget.source!.blur,
-                      ),
-                child: child!,
-              );
-            },
+          child: KeyboardOpticsFreeze(
             child: _contents(context),
+            builder: (context, frozen, child) => ValueListenableBuilder<bool>(
+              valueListenable:
+                  widget.previewing ?? const AlwaysStoppedAnimation(false),
+              builder: (context, previewing, child) {
+                return GlassOverlaySurface(
+                  key: _surfaceKey,
+                  transparent: previewing,
+                  frozen: frozen,
+                  preserveOptics: widget.source != null,
+                  morph:
+                      widget.source == null ||
+                          widget.reduceMotion ||
+                          MediaQuery.disableAnimationsOf(context)
+                      ? null
+                      : NativeGlassMorph(
+                          animation: widget.animation!,
+                          radius: widget.source!.radius,
+                          thickness: widget.source!.thickness,
+                          blur: widget.source!.blur,
+                        ),
+                  child: child!,
+                );
+              },
+              child: child,
+            ),
           ),
         ),
         builder: (context, child) => Transform.translate(

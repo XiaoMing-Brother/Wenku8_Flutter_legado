@@ -14,6 +14,7 @@ import 'reader_annotation_editor.dart';
 import 'reader_bookmark_excerpt.dart';
 import 'local_platform.dart';
 import 'reader_preferences.dart';
+import 'chinese_conversion.dart';
 import 'reader_appearance.dart';
 import 'reader_theme_picker.dart';
 import 'reader_theme_shelf.dart';
@@ -24,6 +25,7 @@ import 'glass_choices.dart';
 import 'setting_menu.dart';
 import 'local_books.dart' show isLocalBook;
 import 'reader_languages.dart';
+import 'reader_tip.dart';
 import 'bookmark_categories.dart';
 import 'replace_rules/replace_rule_store.dart';
 import 'replace_rules/replace_rules_page.dart';
@@ -1185,7 +1187,7 @@ class _ReaderToolsState extends State<ReaderTools>
                     ),
                     const SizedBox(height: 2),
                     AppText(
-                      '页眉/页脚信息位固定，仅调整三区内边距',
+                      _headerFooterSummary(_readerPreferences),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1563,6 +1565,20 @@ class _ReaderToolsState extends State<ReaderTools>
             ),
           ),
           _adjustment(
+            ReaderChoicePicker<ReaderChineseConversion>(
+              name: 'reader-chinese-conversion',
+              label: '简繁显示',
+              value: _readerPreferences.chineseConversion,
+              options: {
+                for (final mode in ReaderChineseConversion.values)
+                  mode: mode.shortLabel,
+              },
+              onChanged: (mode) => _preferences(
+                _readerPreferences.copyWith(chineseConversion: mode),
+              ),
+            ),
+          ),
+          _adjustment(
             ReaderValueSlider(
               sliderKey: const ValueKey('reader-letter-spacing'),
               label: '字间距',
@@ -1584,6 +1600,88 @@ class _ReaderToolsState extends State<ReaderTools>
             const ValueKey('reader-letter-spacing'),
           ),
         ],
+      ),
+    if (category == 'body')
+      const ArchiveSection(title: '文字效果', code: 'READER / TEXT EFFECTS'),
+    if (category == 'body')
+      _adjustment(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _switch(
+              context,
+              '正文阴影',
+              _readerPreferences.textShadow,
+              (v) => _preferences(_readerPreferences.copyWith(textShadow: v)),
+            ),
+            _switch(
+              context,
+              '标点挤压',
+              _readerPreferences.compressPunctuation,
+              (v) => _preferences(
+                _readerPreferences.copyWith(compressPunctuation: v),
+              ),
+            ),
+            if (_readerPreferences.textShadow) ...[
+              ReaderValueSlider(
+                sliderKey: const ValueKey('reader-shadow-radius'),
+                label: '阴影半径',
+                stepper: true,
+                value: _readerPreferences.shadowRadius,
+                min: 0,
+                max: 12,
+                divisions: 12,
+                format: (v) => '${v.round()} px',
+                onCommitted: (v) =>
+                    _preferences(_readerPreferences.copyWith(shadowRadius: v)),
+              ),
+              ReaderValueSlider(
+                sliderKey: const ValueKey('reader-shadow-opacity'),
+                label: '阴影浓度',
+                stepper: true,
+                value: _readerPreferences.shadowOpacity,
+                min: 0,
+                max: 1,
+                divisions: 10,
+                format: (v) => '${(v * 100).round()}%',
+                onCommitted: (v) =>
+                    _preferences(_readerPreferences.copyWith(shadowOpacity: v)),
+              ),
+            ],
+          ],
+        ),
+        const ValueKey('reader-shadow-radius'),
+      ),
+    if (category == 'body')
+      _adjustment(
+        ReaderChoicePicker<ReaderTextUnderline>(
+          name: 'reader-text-underline',
+          label: '下划线',
+          value: _readerPreferences.underline,
+          options: {
+            for (final style in ReaderTextUnderline.values) style: style.label,
+          },
+          onChanged: (style) =>
+              _preferences(_readerPreferences.copyWith(underline: style)),
+        ),
+      ),
+    if (category == 'body' &&
+        _readerPreferences.underline != ReaderTextUnderline.none)
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-underline-thickness'),
+          label: '下划线粗细',
+          stepper: true,
+          value: _readerPreferences.underlineThickness,
+          min: .5,
+          max: 3,
+          divisions: 10,
+          format: (v) => '${v.toStringAsFixed(1)} px',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(underlineThickness: v)),
+        ),
+        const ValueKey('reader-underline-thickness'),
       ),
     if (category == 'body')
       _adjustment(
@@ -1643,6 +1741,90 @@ class _ReaderToolsState extends State<ReaderTools>
           ],
         ),
       ),
+    if (category == 'page')
+      const ArchiveSection(title: '预下载', code: 'READER / PREDOWNLOAD'),
+    if (category == 'page')
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-predownload-ahead'),
+          label: '向后预下载',
+          stepper: true,
+          value: _readerPreferences.preDownloadAhead.toDouble(),
+          min: 0,
+          max: 20,
+          divisions: 20,
+          format: (v) => v == 0 ? '关闭' : '${v.round()} 章',
+          onCommitted: (v) => _preferences(
+            _readerPreferences.copyWith(preDownloadAhead: v.round()),
+          ),
+        ),
+        const ValueKey('reader-predownload-ahead'),
+      ),
+    if (category == 'page')
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-predownload-behind'),
+          label: '向前预下载',
+          stepper: true,
+          value: _readerPreferences.preDownloadBehind.toDouble(),
+          min: 0,
+          max: 10,
+          divisions: 10,
+          format: (v) => v == 0 ? '关闭' : '${v.round()} 章',
+          onCommitted: (v) => _preferences(
+            _readerPreferences.copyWith(preDownloadBehind: v.round()),
+          ),
+        ),
+        const ValueKey('reader-predownload-behind'),
+      ),
+    if (category == 'body')
+      const ArchiveSection(title: '插图', code: 'READER / IMAGES'),
+    if (category == 'body')
+      _adjustment(
+        ReaderChoicePicker<ReaderImageNightMode>(
+          name: 'reader-image-night-mode',
+          label: '夜间插图',
+          value: _readerPreferences.imageNightMode,
+          options: {
+            for (final mode in ReaderImageNightMode.values) mode: mode.label,
+          },
+          onChanged: (mode) =>
+              _preferences(_readerPreferences.copyWith(imageNightMode: mode)),
+        ),
+      ),
+    if (category == 'body' &&
+        _readerPreferences.imageNightMode == ReaderImageNightMode.dim)
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-image-night-dim'),
+          label: '压暗程度',
+          stepper: true,
+          value: _readerPreferences.imageNightDim,
+          min: 0,
+          max: 1,
+          divisions: 10,
+          format: (v) => '${(v * 100).round()}%',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(imageNightDim: v)),
+        ),
+        const ValueKey('reader-image-night-dim'),
+      ),
+    if (category == 'body')
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-image-max-height'),
+          label: '插图最大高度',
+          stepper: true,
+          value: _readerPreferences.imageMaxHeightRatio,
+          min: .3,
+          max: 1,
+          divisions: 14,
+          format: (v) => v >= .999 ? '不限' : '${(v * 100).round()}% 屏高',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(imageMaxHeightRatio: v)),
+        ),
+        const ValueKey('reader-image-max-height'),
+      ),
     if (category == 'title')
       const ArchiveSection(title: '章节标题', code: 'READER / TITLE'),
     if (category == 'title')
@@ -1661,6 +1843,45 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'title')
+      _adjustment(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _switch(
+              context,
+              '字号跟随正文',
+              _readerPreferences.titleSizeRelative,
+              (v) => _preferences(
+                _readerPreferences.copyWith(titleSizeRelative: v),
+              ),
+            ),
+            _switch(
+              context,
+              '标题分隔线',
+              _readerPreferences.titleDivider,
+              (v) => _preferences(_readerPreferences.copyWith(titleDivider: v)),
+            ),
+          ],
+        ),
+      ),
+    if (category == 'title' && !_readerPreferences.titleSizeRelative)
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-title-size'),
+          label: '固定标题字号',
+          stepper: true,
+          value: _readerPreferences.titleSize,
+          min: 10,
+          max: 40,
+          divisions: 30,
+          format: (v) => '${v.round()} pt',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(titleSize: v)),
+        ),
+        const ValueKey('reader-title-size'),
+      ),
+    if (category == 'title' && _readerPreferences.titleSizeRelative)
       _adjustment(
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-title-scale'),
@@ -2795,4 +3016,18 @@ class _ReaderValueSliderState extends State<ReaderValueSlider> {
       ],
     );
   }
+}
+
+/// 页眉页脚入口的副标题：显示六槽当前配置摘要，未配置时提示可自定义。
+String _headerFooterSummary(ReaderPreferences preferences) {
+  String join(List<ReaderTip> tips) => tips
+      .map((tip) => tip.value == ReaderTipValue.none ? '—' : tip.value.label)
+      .join(' · ');
+  if (!preferences.hasCustomHeaderFooter) {
+    return '默认布局，可自定义页眉页脚六槽';
+  }
+  return [
+    if (preferences.hasCustomHeaderTips) '页眉 ${join(preferences.headerTips)}',
+    if (preferences.hasCustomFooterTips) '页脚 ${join(preferences.footerTips)}',
+  ].join('   ');
 }

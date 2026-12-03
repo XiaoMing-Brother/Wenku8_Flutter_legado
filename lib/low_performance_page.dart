@@ -5,6 +5,7 @@ import 'app_ui.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
 import 'performance_preferences.dart';
+import 'eink_preferences.dart';
 
 class LowPerformancePage extends StatefulWidget {
   const LowPerformancePage({super.key, required this.state});
@@ -51,6 +52,41 @@ class _LowPerformancePageState extends State<LowPerformancePage> {
                 onChanged: _saving
                     ? null
                     : (value) => _save(preferences.withEnabled(value)),
+              ),
+            ),
+            const SizedBox(height: 24),
+            const ArchiveSection(title: '显示与刷新', code: 'SYSTEM / DISPLAY'),
+            const SizedBox(height: 8),
+            AppText(
+              '电子墨水屏只有灰阶、刷新较慢；开启后界面按灰度并提高对比度，动画统一关闭。阅读正文、书签与缓存数据不受影响。',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ContentPanel(
+              child: _option(
+                title: '电子墨水模式',
+                description: widget.state.eink.enabled
+                    ? '界面按灰度渲染、动画已关闭。'
+                    : '适合电子墨水屏或需要高对比显示的场景。',
+                value: widget.state.eink.enabled,
+                switchKey: EinkPreferences.preferenceKey,
+                onChanged: _saving
+                    ? null
+                    : (value) async {
+                        setState(() => _saving = true);
+                        try {
+                          await widget.state.setEink(value);
+                        } catch (_) {
+                          if (context.mounted) {
+                            showNovelFeedback(context, '显示设置保存失败，请重试');
+                          }
+                        } finally {
+                          if (mounted) setState(() => _saving = false);
+                        }
+                      },
               ),
             ),
             const SizedBox(height: 24),

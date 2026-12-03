@@ -9,6 +9,7 @@ import 'book_identity.dart';
 import 'book_text_encoding.dart';
 import 'local_import_options.dart';
 import 'performance_preferences.dart';
+import 'eink_preferences.dart';
 import 'haptic_preferences.dart';
 import 'local_book_media.dart';
 import 'reader_preferences.dart';
@@ -18,6 +19,7 @@ import 'illustration_placement.dart';
 import 'app_palette.dart';
 import 'reading_entry.dart';
 import 'blocked_tags.dart';
+import 'book_overrides.dart';
 import 'book_grid_density.dart';
 import 'book_collection_mode.dart';
 import 'book_shelf_preferences.dart';
@@ -74,6 +76,7 @@ final backupPreferenceKeys = <String>{
   LocalImportOptions.preferenceKey,
   PerformancePreferences.modeKey,
   ...PerformanceEffect.values.map((effect) => effect.preferenceKey),
+  EinkPreferences.preferenceKey,
 };
 const _listKeys = {
   'shelf',
@@ -91,6 +94,7 @@ bool isLibraryRecordKey(String key) =>
     key == ReadingActivityStore.preferenceKey ||
     key == ReadingMomentsStore.preferenceKey ||
     key == pendingBooksPreferenceKey ||
+    key == BookOverrides.preferenceKey ||
     backupPreferenceKeys.contains(key) ||
     _listKeys.contains(key) ||
     (_recordKey.hasMatch(key) &&
@@ -180,7 +184,22 @@ Map<String, Object> _validateRecords(Map<String, dynamic> input) {
     final key = entry.key;
     final value = entry.value;
     if (!isLibraryRecordKey(key)) throw const FormatException('备份包含未识别的记录');
-    if (key == BlockedTags.preferenceKey) {
+    if (key == BookOverrides.preferenceKey) {
+      if (value is! Map || value.length > BookOverrides.maxBooks) {
+        throw const FormatException('书籍信息格式有误');
+      }
+      final record = <String, Object>{};
+      for (final item in value.entries) {
+        final id = int.tryParse('${item.key}');
+        if (id == null || id <= 0 || id > 0x7fffffff) {
+          throw const FormatException('书籍信息格式有误');
+        }
+        final override = BookOverride.fromJson(item.value);
+        if (override.isEmpty) continue;
+        record['$id'] = override.toJson();
+      }
+      output[key] = record;
+    } else if (key == BlockedTags.preferenceKey) {
       if (value is! List ||
           value.length > 10000 ||
           value.any((item) => item is! String)) {
@@ -305,6 +324,7 @@ Map<String, Object> _validateRecords(Map<String, dynamic> input) {
         'glassOpacity' => _number(value, 0, 1),
         _ =>
           (key == PerformancePreferences.modeKey ||
+                  key == EinkPreferences.preferenceKey ||
                   PerformanceEffect.values.any(
                     (e) => e.preferenceKey == key,
                   )) &&

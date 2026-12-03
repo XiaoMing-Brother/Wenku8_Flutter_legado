@@ -1089,7 +1089,6 @@ ImportedBook _epub(
         return;
       }
       if (tag == 'img' || tag == 'image') {
-        flush();
         rememberAnchor();
         final src =
             node.attributes['src'] ??
@@ -1103,6 +1102,18 @@ ImportedBook _epub(
             final path = resolve(file.path, src);
             final url = addImage(path);
             if (url != null) {
+              // 段落中间出现的图片按行内图处理：写入 U+FFFC 占位并记录位置，
+              // 不打断当前段落。只有独占一段的图片才拆成独立段落。
+              if (preserveRichText && richLayoutLevel >= 2 && rich.isNotEmpty) {
+                final layout = imageLayouts[node];
+                rich.inlineImage(
+                  url,
+                  width: _inlineImagePixels(layout?.width),
+                  height: _inlineImagePixels(layout?.height),
+                );
+                return;
+              }
+              flush();
               if (preserveRichText) {
                 final alignment = rich.inherited(node, 'text-align');
                 if (alignment.isNotEmpty) {
@@ -3138,4 +3149,18 @@ class LocalBookStore extends ChangeNotifier
     }
     super.dispose();
   }
+}
+
+/// 从 CSS 长度里取出行内图的像素宽度。
+///
+/// 只有绝对像素才在这里换算；百分比与 em 依赖排版宽度或字号，交给测量层按
+/// 页面宽度与字号折算，避免导入时就把布局写死。
+double? _inlineImagePixels(String? value) {
+  if (value == null) return null;
+  final match = RegExp(r'^(\d+(?:\.\d+)?)px$').firstMatch(value.trim());
+  if (match == null) return null;
+  final pixels = double.tryParse(match.group(1)!);
+  return pixels != null && pixels.isFinite && pixels > 0 && pixels <= 4096
+      ? pixels
+      : null;
 }

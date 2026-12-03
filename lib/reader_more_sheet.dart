@@ -8,11 +8,16 @@ class ReaderMoreEntry {
     required this.id,
     required this.label,
     required this.icon,
+    this.pinnable = true,
   });
 
   final String id;
   final String label;
   final IconData icon;
+
+  /// 是否允许固定到底部栏。一次性动作（缓存本章、编辑正文、编码等）为
+  /// false：它们只在这一页执行，放进底栏没有意义。
+  final bool pinnable;
 }
 
 /// 阅读器右上角「⋯ 更多」弹窗：列出所有入口，点按执行；开关固定到底部栏；
@@ -39,7 +44,10 @@ class ReaderMoreSheet extends StatefulWidget {
 
 class _ReaderMoreSheetState extends State<ReaderMoreSheet> {
   late final List<String> _order = _initialOrder();
-  late final Set<String> _enabled = widget.dockActions.toSet();
+  late final Set<String> _enabled = {
+    for (final id in widget.dockActions)
+      if (widget.entries.any((e) => e.id == id && e.pinnable)) id,
+  };
 
   List<String> _initialOrder() {
     final known = widget.entries.map((e) => e.id).toSet();
@@ -59,7 +67,7 @@ class _ReaderMoreSheetState extends State<ReaderMoreSheet> {
   /// 固定项按拖动的可见顺序即为底部栏顺序。
   List<String> get _dock => [
     for (final id in _order)
-      if (_enabled.contains(id)) id,
+      if (_enabled.contains(id) && _meta(id).pinnable) id,
   ];
 
   void _commit() => widget.onChanged(_dock);
@@ -115,10 +123,13 @@ class _ReaderMoreSheetState extends State<ReaderMoreSheet> {
             onTap: () => Navigator.pop(context, id),
             child: Row(
               children: [
-                ArchiveReorderHandle(
-                  index: index,
-                  label: '拖动调整${entry.label}的顺序',
-                ),
+                if (entry.pinnable)
+                  ArchiveReorderHandle(
+                    index: index,
+                    label: '拖动调整${entry.label}的顺序',
+                  )
+                else
+                  const SizedBox(width: 24),
                 const SizedBox(width: 4),
                 ArchiveIcon(entry.icon, size: 20),
                 const SizedBox(width: 12),
@@ -131,11 +142,12 @@ class _ReaderMoreSheetState extends State<ReaderMoreSheet> {
                     ),
                   ),
                 ),
-                AppControls.toggle(
-                  context,
-                  value: _enabled.contains(id),
-                  onChanged: (value) => _toggle(id, value),
-                ),
+                if (entry.pinnable)
+                  AppControls.toggle(
+                    context,
+                    value: _enabled.contains(id),
+                    onChanged: (value) => _toggle(id, value),
+                  ),
               ],
             ),
           ),

@@ -12,6 +12,7 @@ import 'book_grid_density.dart';
 import 'book_collection_mode.dart';
 import 'book_shelf_preferences.dart';
 import 'book_shelf_content_preferences.dart';
+import 'personal_covers.dart';
 
 enum LocalLibraryView { shelf, list, grid, shelfGrid }
 
@@ -68,6 +69,22 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   bool isLocalCategory(String id) => localCategoryOptions.containsKey(id);
 
+  /// 分类选择器用的分类表：偏好开启时跳过 0 本的分类，当前选中项始终保留。
+  Map<String, String> pickerCategories({Map<String, int>? counts}) => {
+    for (final entry in enabledCategories.entries)
+      if (!hideEmptyCategories ||
+          entry.key == shelfSelected ||
+          entry.key == _localSelected ||
+          (counts?[entry.key] ?? 0) > 0)
+        entry.key: entry.value,
+  };
+
+  Future<void> setHideEmptyCategories(bool value) {
+    if (hideEmptyCategories == value) return Future.value();
+    hideEmptyCategories = value;
+    return _save();
+  }
+
   static String? _legacyLocalReadingFilter(String category) =>
       switch (category) {
         unread => 'unread',
@@ -88,6 +105,22 @@ class LocalLibraryPreferences extends ChangeNotifier {
       final name = Uri.decodeComponent(
         category.substring(_authorPrefix.length),
       );
+      return name.isNotEmpty ? name : null;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  /// 动态「标签」分类：`_tag:<urlencoded 标签>`，只用于筛选，不写进分组记录。
+  static const _tagPrefix = '_tag:';
+
+  static String tagCategory(String tag) =>
+      '$_tagPrefix${Uri.encodeComponent(tag.trim())}';
+
+  static String? categoryTag(String category) {
+    if (!category.startsWith(_tagPrefix)) return null;
+    try {
+      final name = Uri.decodeComponent(category.substring(_tagPrefix.length));
       return name.isNotEmpty ? name : null;
     } on FormatException {
       return null;
@@ -139,6 +172,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
   int _groupOrderAt = 0;
   final Set<String> _disabledBuiltins = <String>{};
   final Map<int, Map<String, dynamic>> _assignments = {};
+
+  /// 分类选择器是否跳过 0 本的分类（管理页始终全量显示）。
+  bool hideEmptyCategories = false;
   final _assignmentRevisions = <int, int>{};
   int _nextAssignmentRevision = 0;
   int _clock = 0;
@@ -185,6 +221,30 @@ class LocalLibraryPreferences extends ChangeNotifier {
   bool isGroupVisible(String id) =>
       _hasGroup(id) && _groups[id]!['show'] != false;
 
+  /// 自定义分类的封面（图片地址，可留空）。
+  String? categoryCover(String id) {
+    final value = _groups[id]?['cover'];
+    return value is String && value.trim().isNotEmpty ? value.trim() : null;
+  }
+
+  /// 自定义分类的封面，可为本机图片（`wenku-cover:`）或图片地址。
+  static bool _looksLikeCover(String value) {
+    if (PersonalCovers.keyOf(value) case final key?) {
+      return RegExp(r'^[a-f0-9]{64}$').hasMatch(key);
+    }
+    return value.startsWith('http://') || value.startsWith('https://');
+  }
+
+  /// 自定义分类的默认排序；为空表示跟随书架当前排序。
+  BookShelfContentSort? categorySort(String id) {
+    final value = _groups[id]?['sort'];
+    if (value is! String) return null;
+    for (final sort in BookShelfContentSort.values) {
+      if (sort.name == value) return sort;
+    }
+    return null;
+  }
+
   bool _hasGroup(String id) {
     final group = _groups[id];
     return group != null && group['deleted'] != true;
@@ -216,6 +276,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
       builtinCategories[id] ??
       (categoryAuthor(id) != null
           ? '作者 · ${categoryAuthor(id)}'
+          : categoryTag(id) != null
+          ? '标签 · ${categoryTag(id)}'
           : _hasGroup(id)
           ? _groups[id]!['name'] as String
           : '全部书籍');
@@ -285,6 +347,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
       orElse: () => LocalLibraryView.shelf,
     );
     gridDensity = BookGridDensity.parseOrAuto(raw['gridDensity']);
+    hideEmptyCategories = raw['hideEmptyCategories'] == true;
     shelfPreferences = BookShelfPreferences.parseOrDefault(
       raw['shelfPreferences'],
     );
@@ -453,7 +516,15 @@ class LocalLibraryPreferences extends ChangeNotifier {
           v['at'] is! int ||
           v['at'] < 0 ||
           (v['deleted'] != null && v['deleted'] is! bool) ||
-          (v['show'] != null && v['show'] is! bool)) {
+          (v['show'] != null && v['show'] is! bool) ||
+          (v['cover'] != null &&
+              (v['cover'] is! String ||
+                  (v['cover'] as String).length > 2048)) ||
+          (v['sort'] != null &&
+              (v['sort'] is! String ||
+                  !BookShelfContentSort.values.any(
+                    (sort) => sort.name == v['sort'],
+                  )))) {
         throw const FormatException('同步分类数据格式有误');
       }
       result['groups'][e.key] = {
@@ -461,6 +532,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
         'at': v['at'],
         'deleted': v['deleted'] == true,
         'show': v['show'] != false,
+        if (v['cover'] is String && (v['cover'] as String).trim().isNotEmpty)
+          'cover': (v['cover'] as String).trim(),
+        if (v['sort'] is String) 'sort': v['sort'],
       };
     }
     final rawOrder = input['groupOrder'];
@@ -633,6 +707,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
     'selected': all,
     'shelfSelected': all,
     'disabledBuiltins': [..._disabledBuiltins],
+    'hideEmptyCategories': hideEmptyCategories,
     'organization': assignments == null
         ? exportOrganization()
         : {
@@ -722,11 +797,18 @@ class LocalLibraryPreferences extends ChangeNotifier {
   }
 
   Future<void> select(String value, {bool shelf = false}) {
-    if (!isCategoryEnabled(value) && categoryAuthor(value) == null) {
+    final dynamicCategory =
+        categoryAuthor(value) != null || categoryTag(value) != null;
+    if (!isCategoryEnabled(value) && !dynamicCategory) {
       throw const FormatException('分类不存在');
     }
     if (shelf) {
       shelfSelected = value;
+      // 书架切到某个分类时套用它的默认排序；未设置的分类保持当前排序。
+      final sort = categorySort(value);
+      if (sort != null && shelfContent.sort != sort) {
+        shelfContent = shelfContent.copyWith(sort: sort);
+      }
       return _save();
     } else {
       selected = value;
@@ -859,6 +941,39 @@ class LocalLibraryPreferences extends ChangeNotifier {
     };
     await _replaceOrganization(next);
   });
+
+  /// 设置自定义分类的封面；空值表示清除。接受 http(s) 地址与本机图片地址。
+  Future<void> setCategoryCover(String id, String? cover) =>
+      _organize(() async {
+        if (!_hasGroup(id)) throw const FormatException('分类不存在');
+        final value = cover?.trim() ?? '';
+        if (value.length > 2048) throw const FormatException('封面地址过长');
+        if (value.isNotEmpty && !_looksLikeCover(value)) {
+          throw const FormatException('封面需要 http(s) 图片地址或本机图片');
+        }
+        if (value == (categoryCover(id) ?? '')) return;
+        final next = validateOrganization(exportOrganization());
+        next['groups'][id] = {
+          ...(next['groups'][id] as Map<String, dynamic>),
+          'at': _stamp(),
+          'cover': value.isEmpty ? null : value,
+        };
+        await _replaceOrganization(next);
+      });
+
+  /// 设置自定义分类的默认排序；传 null 表示跟随书架当前排序。
+  Future<void> setCategorySort(String id, BookShelfContentSort? sort) =>
+      _organize(() async {
+        if (!_hasGroup(id)) throw const FormatException('分类不存在');
+        if (categorySort(id) == sort) return;
+        final next = validateOrganization(exportOrganization());
+        next['groups'][id] = {
+          ...(next['groups'][id] as Map<String, dynamic>),
+          'at': _stamp(),
+          'sort': sort?.name,
+        };
+        await _replaceOrganization(next);
+      });
 
   /// 内置分类可在管理页禁用；「全部书籍」始终保留，防止没有任何可选分类。
   Future<void> setBuiltinEnabled(String id, bool enabled) {

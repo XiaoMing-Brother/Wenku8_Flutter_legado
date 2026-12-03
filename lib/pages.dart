@@ -40,13 +40,16 @@ import 'book_collection_region_toolbar.dart';
 import 'book_collection_grid.dart';
 import 'book_grid_density.dart';
 import 'book_categories.dart';
+import 'book_tags_sheet.dart';
 import 'book_group_manager_page.dart';
 import 'book_list_import_page.dart';
 import 'bookshelf_scope.dart';
 import 'book_source_badge.dart';
 import 'book_search.dart';
 import 'book_sources/book_source.dart';
+import 'book_sources/book_source_transport.dart';
 import 'book_sources/book_source_library.dart';
+import 'book_sources/batch_change_source_page.dart';
 import 'book_sources/book_source_search_scope.dart';
 import 'book_sources/book_source_scope_sheet.dart';
 import 'book_sources/fanqie_review_service.dart';
@@ -61,7 +64,9 @@ import 'glass_dock.dart';
 import 'home_navigation.dart';
 import 'library_state.dart';
 import 'library_source_access.dart';
+import 'shelf_selection.dart';
 import 'pending_book.dart';
+import 'book_read_record_sheet.dart';
 import 'reading_activity.dart';
 import 'reading_moment_cover.dart';
 import 'reading_moments.dart';
@@ -75,6 +80,7 @@ import 'library_reflow.dart';
 import 'library_search_repository.dart';
 import 'listening/controller.dart';
 import 'listening/models.dart' show hasSpeechText, ListeningPhase;
+import 'listening/floating_bar.dart';
 import 'listening/widgets.dart';
 import 'listening/custom_tts_page.dart';
 import 'listening/reader_target.dart';
@@ -100,12 +106,14 @@ import 'frame_rate_settings.dart';
 import 'reader_catalogue.dart';
 import 'reader_chrome.dart';
 import 'reader_tap_surface.dart';
+import 'reader_semantics.dart';
 import 'reader_touch_surface.dart';
 import 'reader_article_boundary.dart';
 import 'reader_appearance.dart';
 import 'reader_handoff_navigation.dart';
 import 'reader_background.dart';
 import 'reader_content.dart';
+import 'reader_content_editor.dart';
 import 'reader_chapter_heading.dart';
 import 'reader_chapter_title.dart';
 import 'reader_rich_content.dart';
@@ -148,6 +156,10 @@ import 'reader_status.dart';
 import 'reader_scroll_location.dart';
 import 'reader_source_progress.dart';
 import 'reader_preferences.dart';
+import 'chinese_conversion.dart';
+import 'book_overrides.dart';
+import 'reader_pre_download.dart';
+import 'reader_punctuation.dart';
 import 'reader_text.dart';
 import 'reading_history.dart';
 import 'recent_searches.dart';
@@ -356,6 +368,7 @@ class HomeShellState extends State<HomeShell>
       (context) => shelf.buildHeader(
         context,
         onLayoutSettings: () => _shelfKey.currentState?._openShelfSettings(),
+        onSelect: () => _shelfKey.currentState?.beginSelection(),
       ),
       localPage?.buildHeader ??
           (_) => const ArchiveMasthead(title: '本地', code: 'LOCAL / LIBRARY'),
@@ -2119,6 +2132,7 @@ class ShelfPage extends StatefulWidget {
   Widget buildHeader(
     BuildContext context, {
     VoidCallback? search,
+    VoidCallback? onSelect,
     required VoidCallback onLayoutSettings,
   }) {
     final local = state.combinedShelf && repository is OfflineNovelRepository
@@ -2226,6 +2240,13 @@ class ShelfPage extends StatefulWidget {
                             order: 1,
                             onPressed: () => Navigator.pop(menu, 'categories'),
                           ),
+                          if (onSelect != null)
+                            GlassMenuItem(
+                              label: '整理书目（多选）',
+                              icon: CupertinoIcons.checkmark_circle,
+                              order: 2,
+                              onPressed: () => Navigator.pop(menu, 'select'),
+                            ),
                         ],
                       ),
                     );
@@ -2234,6 +2255,8 @@ class ShelfPage extends StatefulWidget {
                       onLayoutSettings();
                     } else if (action == 'categories') {
                       openCategories();
+                    } else if (action == 'select') {
+                      onSelect?.call();
                     }
                   },
                 ),
@@ -2299,6 +2322,13 @@ class _ShelfPageState extends State<ShelfPage>
   Future<List<Novel>>? _previewRequest;
   final _query = TextEditingController();
   bool _standaloneSearch = false;
+
+  /// 书架整理（多选）态；选择只在当前分类可见书目里成立。
+  late final ShelfSelection _selection = ShelfSelection();
+  late String _selectionCategory = widget.state.organization.shelfSelected;
+
+  /// 正在批量缓存的书籍；非空时操作条显示进度并可停止。
+  Set<int> _batchCache = const {};
   _ShelfSort get _sort =>
       _ShelfSort.values.firstWhere((sort) => sort.name == state.shelfSort);
   LibraryState get state => widget.state;
@@ -2306,6 +2336,7 @@ class _ShelfPageState extends State<ShelfPage>
     state,
     state.historyChanges,
     state.shelfViewChanges,
+    _selection,
     if (widget.navigation != null) widget.navigation!,
     _cacheAvailability,
     state.organization,
@@ -2327,6 +2358,7 @@ class _ShelfPageState extends State<ShelfPage>
     _offline?.addListener(_offlineCacheChanged);
     widget.navigation?.addListener(_modeChanged);
     state.navigationChanges.addListener(_modeChanged);
+    state.organization.addListener(_selectionScopeChanged);
     if (state.combinedShelf && _offline != null) {
       unawaited(_offline!.loadCache().catchError((Object _) {}));
     }
@@ -2402,8 +2434,11 @@ class _ShelfPageState extends State<ShelfPage>
     _changes.removeListener(_invalidateProjection);
     widget.navigation?.removeListener(_modeChanged);
     state.navigationChanges.removeListener(_modeChanged);
+    state.organization.removeListener(_selectionScopeChanged);
+    _selection.dispose();
     _modeTransition.dispose();
     _offline?.removeListener(_offlineCacheChanged);
+    _offline?.removeListener(_batchCacheTick);
     _cacheAvailability.dispose();
     _gridViewport.dispose();
     _query.dispose();
@@ -2576,6 +2611,12 @@ class _ShelfPageState extends State<ShelfPage>
         ? {for (final id in saved) id: _known(id)?.title ?? '$id'}
         : const <int, String>{};
     saved.sort((a, b) {
+      // 置顶的书籍永远排在前面，其余按当前排序。
+      final pinned = BookOverride.pinOrder(
+        state.bookOverrides.isPinned(a),
+        state.bookOverrides.isPinned(b),
+      );
+      if (pinned != 0) return pinned;
       final result = switch (sort) {
         _ShelfSort.recentRead => read[b]!.compareTo(read[a]!),
         _ShelfSort.recentAdded => addedAt(b).compareTo(addedAt(a)),
@@ -2675,179 +2716,719 @@ class _ShelfPageState extends State<ShelfPage>
           ? (saved.isEmpty ? 1 : saved.length)
           : 0;
       final leadingCount = hasShelf ? 2 + (showCollection ? 1 : 0) : 1;
-      return GlassHeaderLayout(
-        showHeader: widget.showHeader,
-        header: widget.buildHeader(
-          context,
-          search: () => setState(() => _standaloneSearch = !_standaloneSearch),
-          onLayoutSettings: _openShelfSettings,
-        ),
-        body: CompactMainPageControls(
-          enabled: widget.compactMainPageControls,
-          child: cacheLoading
-              ? LibrarySkeleton(
-                  featured: hasShelf,
-                  collection: showCollection,
-                  grid: grid,
-                  gridDensity: state.shelfGridDensity,
-                )
-              : _cacheOnly &&
-                    _offline?.cache.loaded == false &&
-                    _offline?.cacheError != null
-              ? ContentNotice(
-                  icon: CupertinoIcons.exclamationmark_triangle,
-                  title: '离线书库暂未载入',
-                  message: '缓存目录读取失败，请重试',
-                  onRetry: () =>
-                      _offline!.loadCache().catchError((Object _) {}),
-                )
-              : BookCollectionView.builder(
-                  key: const PageStorageKey('shelf'),
-                  shareRowGlass: !grid,
-                  grid: grid,
-                  gridDensity: state.shelfGridDensity,
-                  onGridViewport: (v) => _gridViewport.value = v,
-                  leadingCount: leadingCount,
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    MediaQuery.paddingOf(context).top +
-                        FrostedHeader.toolbarHeight +
-                        20,
-                    24,
-                    DockLayout.scrollPaddingOf(context),
-                  ),
-                  itemCount: leadingCount + collectionItems,
-                  itemBuilder: (context, index) {
-                    if (index == 0) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 22),
-                        child: hasShelf
-                            ? BookCollectionRegionToolbar(
-                                title: '立体书架',
-                                category: state.shelfContent.followCollection
-                                    ? state.organization.nameOf(
-                                        state.organization.shelfSelected,
-                                      )
-                                    : _shelfContentCategories[_shelfContentCategory] ??
-                                          '全部书籍',
-                                count: featured.length,
-                                categoryKey: const ValueKey(
-                                  'shelf-upper-category',
-                                ),
-                                onCategory: _upperShelfCategories,
-                              )
-                            : _lowerShelfToolbar(saved.length),
-                      );
-                    }
-                    if (hasShelf && index == 1) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 24),
-                        child: featured.isNotEmpty
-                            ? _preview(featured)
-                            : AppText(
-                                state.shelf.isEmpty
-                                    ? '书架还空着，点右上角搜索图书加入'
-                                    : '立体书架暂无符合条件的书籍',
-                                style: const TextStyle(fontSize: 13),
-                              ),
-                      );
-                    }
-                    if (showCollection &&
-                        hasShelf &&
-                        index == leadingCount - 1) {
-                      return Padding(
-                        padding: EdgeInsets.only(bottom: 16),
-                        child: _lowerShelfToolbar(saved.length),
-                      );
-                    }
-                    if (showCollection &&
-                        saved.isEmpty &&
-                        index == leadingCount) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 40),
-                        child: SizedBox(
-                          height: 220,
-                          child: ContentNotice(
-                            icon: CupertinoIcons.book,
-                            title:
-                                all.isNotEmpty ||
-                                    state.combinedShelf &&
-                                        state.shelfSourceFilter != 'all'
-                                ? '没有符合条件的书'
-                                : _cacheOnly
-                                ? '没有可离线阅读的书'
-                                : state.shelf.isEmpty
-                                ? '书架还空着'
-                                : '没有符合条件的书',
-                            message: _cacheOnly
-                                ? state.combinedShelf
-                                      ? '已缓存的收藏和本地导入书籍会显示在这里'
-                                      : '已缓存正文的收藏会显示在这里，本地导入请到「本地」阅读'
-                                : state.combinedShelf && all.isEmpty
-                                ? '收藏喜欢的书，或点击右上角更多按钮导入书籍'
-                                : state.shelf.isEmpty
-                                ? '在发现页收藏喜欢的书'
-                                : '试试其他关键词或切回全部',
-                            secondaryAction:
-                                state.shelf.isNotEmpty &&
-                                    (state.shelfFilter != 'all' ||
-                                        state.shelfSourceFilter != 'all')
-                                ? GlassTextButton(
-                                    onPressed: () => unawaited(
-                                      state.setShelfView(
-                                        filter: 'all',
-                                        source: 'all',
-                                      ),
+      final picked = _selection.intersect(saved);
+      return Stack(
+        children: [
+          GlassHeaderLayout(
+            showHeader: widget.showHeader,
+            header: widget.buildHeader(
+              context,
+              search: () =>
+                  setState(() => _standaloneSearch = !_standaloneSearch),
+              onSelect: _selection.enter,
+              onLayoutSettings: _openShelfSettings,
+            ),
+            body: CompactMainPageControls(
+              enabled: widget.compactMainPageControls,
+              child: cacheLoading
+                  ? LibrarySkeleton(
+                      featured: hasShelf,
+                      collection: showCollection,
+                      grid: grid,
+                      gridDensity: state.shelfGridDensity,
+                    )
+                  : _cacheOnly &&
+                        _offline?.cache.loaded == false &&
+                        _offline?.cacheError != null
+                  ? ContentNotice(
+                      icon: CupertinoIcons.exclamationmark_triangle,
+                      title: '离线书库暂未载入',
+                      message: '缓存目录读取失败，请重试',
+                      onRetry: () =>
+                          _offline!.loadCache().catchError((Object _) {}),
+                    )
+                  : BookCollectionView.builder(
+                      key: const PageStorageKey('shelf'),
+                      shareRowGlass: !grid,
+                      grid: grid,
+                      gridDensity: state.shelfGridDensity,
+                      onGridViewport: (v) => _gridViewport.value = v,
+                      leadingCount: leadingCount,
+                      padding: EdgeInsets.fromLTRB(
+                        24,
+                        MediaQuery.paddingOf(context).top +
+                            FrostedHeader.toolbarHeight +
+                            20,
+                        24,
+                        DockLayout.scrollPaddingOf(context) +
+                            (_selection.active ? 76 : 0),
+                      ),
+                      itemCount: leadingCount + collectionItems,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 22),
+                            child: hasShelf
+                                ? BookCollectionRegionToolbar(
+                                    title: '立体书架',
+                                    category:
+                                        state.shelfContent.followCollection
+                                        ? state.organization.nameOf(
+                                            state.organization.shelfSelected,
+                                          )
+                                        : _shelfContentCategories[_shelfContentCategory] ??
+                                              '全部书籍',
+                                    count: featured.length,
+                                    categoryKey: const ValueKey(
+                                      'shelf-upper-category',
                                     ),
-                                    child: const AppText('清除筛选'),
+                                    onCategory: _upperShelfCategories,
                                   )
-                                : null,
-                          ),
-                        ),
-                      );
-                    }
-                    final rowIndex = index - leadingCount;
-                    final id = saved[rowIndex];
-                    final book = _known(id);
-                    return FutureBuilder<Novel?>(
-                      key: ValueKey('shelf-resolve-$id'),
-                      initialData: book,
-                      future: book == null
-                          ? _requests.putIfAbsent(id, () => _resolve(id))
-                          : _requests[id],
-                      builder: (context, snapshot) {
-                        final resolved = book ?? snapshot.data;
-                        final pending =
-                            snapshot.connectionState != ConnectionState.done;
-                        return _modeMotion(
-                          rowIndex,
-                          LoadedContentSequence(
-                            generation: resolved?.id,
-                            child: resolved != null
-                                ? LoadedContentItem(
-                                    index: rowIndex,
-                                    placeholder: grid
-                                        ? const BookGridSkeleton()
-                                        : const BookRowSkeleton(),
-                                    child: grid
-                                        ? _gridRow(context, resolved)
-                                        : _row(context, resolved),
-                                  )
-                                : _unresolvedRow(
-                                    id,
-                                    pending: pending,
-                                    grid: grid,
+                                : _lowerShelfToolbar(saved.length),
+                          );
+                        }
+                        if (hasShelf && index == 1) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 24),
+                            child: featured.isNotEmpty
+                                ? _preview(featured)
+                                : AppText(
+                                    state.shelf.isEmpty
+                                        ? '书架还空着，点右上角搜索图书加入'
+                                        : '立体书架暂无符合条件的书籍',
+                                    style: const TextStyle(fontSize: 13),
                                   ),
-                          ),
+                          );
+                        }
+                        if (showCollection &&
+                            hasShelf &&
+                            index == leadingCount - 1) {
+                          return Padding(
+                            padding: EdgeInsets.only(bottom: 16),
+                            child: _lowerShelfToolbar(saved.length),
+                          );
+                        }
+                        if (showCollection &&
+                            saved.isEmpty &&
+                            index == leadingCount) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 40),
+                            child: SizedBox(
+                              height: 220,
+                              child: ContentNotice(
+                                icon: CupertinoIcons.book,
+                                title:
+                                    all.isNotEmpty ||
+                                        state.combinedShelf &&
+                                            state.shelfSourceFilter != 'all'
+                                    ? '没有符合条件的书'
+                                    : _cacheOnly
+                                    ? '没有可离线阅读的书'
+                                    : state.shelf.isEmpty
+                                    ? '书架还空着'
+                                    : '没有符合条件的书',
+                                message: _cacheOnly
+                                    ? state.combinedShelf
+                                          ? '已缓存的收藏和本地导入书籍会显示在这里'
+                                          : '已缓存正文的收藏会显示在这里，本地导入请到「本地」阅读'
+                                    : state.combinedShelf && all.isEmpty
+                                    ? '收藏喜欢的书，或点击右上角更多按钮导入书籍'
+                                    : state.shelf.isEmpty
+                                    ? '在发现页收藏喜欢的书'
+                                    : '试试其他关键词或切回全部',
+                                secondaryAction:
+                                    state.shelf.isNotEmpty &&
+                                        (state.shelfFilter != 'all' ||
+                                            state.shelfSourceFilter != 'all')
+                                    ? GlassTextButton(
+                                        onPressed: () => unawaited(
+                                          state.setShelfView(
+                                            filter: 'all',
+                                            source: 'all',
+                                          ),
+                                        ),
+                                        child: const AppText('清除筛选'),
+                                      )
+                                    : null,
+                              ),
+                            ),
+                          );
+                        }
+                        final rowIndex = index - leadingCount;
+                        final id = saved[rowIndex];
+                        final book = _known(id);
+                        return FutureBuilder<Novel?>(
+                          key: ValueKey('shelf-resolve-$id'),
+                          initialData: book,
+                          future: book == null
+                              ? _requests.putIfAbsent(id, () => _resolve(id))
+                              : _requests[id],
+                          builder: (context, snapshot) {
+                            final resolved = book ?? snapshot.data;
+                            final pending =
+                                snapshot.connectionState !=
+                                ConnectionState.done;
+                            return _modeMotion(
+                              rowIndex,
+                              LoadedContentSequence(
+                                generation: resolved?.id,
+                                child: resolved != null
+                                    ? LoadedContentItem(
+                                        index: rowIndex,
+                                        placeholder: grid
+                                            ? const BookGridSkeleton()
+                                            : const BookRowSkeleton(),
+                                        child: _selectable(
+                                          resolved.id,
+                                          grid
+                                              ? _gridRow(context, resolved)
+                                              : _row(context, resolved),
+                                        ),
+                                      )
+                                    : _unresolvedRow(
+                                        id,
+                                        pending: pending,
+                                        grid: grid,
+                                      ),
+                              ),
+                            );
+                          },
                         );
                       },
-                    );
-                  },
-                ),
-        ),
+                    ),
+            ),
+          ),
+          if (_selection.active)
+            Positioned(
+              left: 20,
+              right: 20,
+              bottom: _selectionBarBottom(context),
+              child: _selectionBar(context, saved, picked),
+            ),
+        ],
       );
     },
   );
+
+  /// 供首页顶栏「整理书目」入口使用：进入整理态但不预选。
+  void beginSelection() => _selection.enter();
+
+  /// 切分类即清空选择，对齐 legado 的 `changeGroup → clearSelection`。
+  /// 组织偏好在写入后通过 notifyListeners 触发，这里延迟到帧末再改选择态。
+  void _selectionScopeChanged() {
+    final next = state.organization.shelfSelected;
+    if (next == _selectionCategory) return;
+    _selectionCategory = next;
+    if (!_selection.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _selection.exit();
+    });
+  }
+
+  double _selectionBarBottom(BuildContext context) =>
+      DockLayout.bottomPaddingOf(context) + DockLayout.heightOf(context) + 10;
+
+  /// 整理态的操作条：已选数、全选/反选、动作菜单与退出。
+  Widget _selectionBar(
+    BuildContext context,
+    List<int> visible,
+    Set<int> picked,
+  ) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final small = const TextStyle(fontSize: 12);
+    return ContentPanel(
+      key: const ValueKey('shelf-selection-bar'),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                AppText(
+                  '已选 ${picked.length} 本',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                AppText(
+                  _batchCacheLabel ?? '共 ${visible.length} 本 · 仅下方列表',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, height: 1.3, color: muted),
+                ),
+              ],
+            ),
+          ),
+          GlassTextButton(
+            key: const ValueKey('shelf-select-all'),
+            compact: true,
+            onPressed: visible.isEmpty
+                ? null
+                : () => _selection.selectAll(visible),
+            child: AppText('全选', style: small),
+          ),
+          GlassTextButton(
+            key: const ValueKey('shelf-select-invert'),
+            compact: true,
+            onPressed: visible.isEmpty
+                ? null
+                : () => _selection.invert(visible),
+            child: AppText('反选', style: small),
+          ),
+          GlassMenuAnchor(
+            child: Builder(
+              builder: (anchor) => GlassTextButton(
+                key: const ValueKey('shelf-selection-actions'),
+                compact: true,
+                onPressed: picked.isEmpty
+                    ? null
+                    : () => _openSelectionActions(anchor, picked),
+                child: AppText('整理', style: small),
+              ),
+            ),
+          ),
+          GlassIconButton(
+            key: const ValueKey('shelf-selection-exit'),
+            icon: CupertinoIcons.xmark,
+            label: '退出整理',
+            onPressed: _selection.exit,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 长按进入整理并选中该本；整理态内点按即切换选中，其余交互被吸收。
+  Widget _selectable(int id, Widget child) {
+    if (_selection.active) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => _selection.toggle(id),
+        child: AbsorbPointer(
+          child: _selectionChrome(
+            picked: _selection.contains(id),
+            child: child,
+          ),
+        ),
+      );
+    }
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onLongPress: () => _selection.start(id),
+      child: child,
+    );
+  }
+
+  Widget _selectionChrome({required bool picked, required Widget child}) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final onAccent = Theme.of(context).colorScheme.onPrimary;
+    return Stack(
+      children: [
+        child,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
+                border: Border.all(
+                  color: picked ? accent : Colors.transparent,
+                  width: 1.6,
+                ),
+                color: picked ? accent.withValues(alpha: .06) : null,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: IgnorePointer(
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: picked ? accent : null,
+                border: Border.all(
+                  color: picked ? accent : accent.withValues(alpha: .45),
+                  width: 1.4,
+                ),
+              ),
+              child: picked
+                  ? ArchiveIcon(
+                      CupertinoIcons.checkmark,
+                      size: 13,
+                      color: onAccent,
+                    )
+                  : null,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openSelectionActions(
+    BuildContext anchor,
+    Set<int> picked,
+  ) async {
+    final canSwitchSource = bookSourceLibraryOf(widget.repository) != null;
+    final canCache = _offline != null;
+    final action = await showGlassMenu<String>(
+      context: anchor,
+      reduceMotion: state.reduceMotion,
+      builder: (menu) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GlassMenuItem(
+            label: '移动到分类',
+            icon: CupertinoIcons.folder,
+            onPressed: () => Navigator.pop(menu, 'category'),
+          ),
+          if (canSwitchSource)
+            GlassMenuItem(
+              order: 1,
+              label: '批量换源',
+              icon: CupertinoIcons.arrow_swap,
+              onPressed: () => Navigator.pop(menu, 'source'),
+            ),
+          GlassMenuItem(
+            order: 2,
+            label: '标签与备注',
+            icon: CupertinoIcons.tag,
+            onPressed: () => Navigator.pop(menu, 'tags'),
+          ),
+          if (canCache)
+            GlassMenuItem(
+              order: 3,
+              label: '缓存全部章节',
+              icon: CupertinoIcons.cloud_download,
+              onPressed: () => Navigator.pop(menu, 'download'),
+            ),
+          GlassMenuItem(
+            order: 4,
+            label: '只清除缓存',
+            icon: CupertinoIcons.arrow_counterclockwise,
+            onPressed: () => Navigator.pop(menu, 'cache'),
+          ),
+          if (_batchCache.isNotEmpty)
+            GlassMenuItem(
+              order: 5,
+              label: '停止缓存（${_batchCache.length} 本）',
+              icon: CupertinoIcons.stop_circle,
+              onPressed: () => Navigator.pop(menu, 'stop-cache'),
+            ),
+          GlassMenuItem(
+            order: 6,
+            label: '移出书架',
+            icon: CupertinoIcons.trash,
+            onPressed: () => Navigator.pop(menu, 'remove'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'category':
+        await _movePickedToCategory(picked);
+      case 'source':
+        await _changeSourceForPicked(picked);
+      case 'tags':
+        await _editPickedTags(picked);
+      case 'download':
+        await _cachePicked(picked);
+      case 'cache':
+        await _clearPickedCache(picked);
+      case 'stop-cache':
+        _stopBatchCache();
+      case 'remove':
+        await _removePicked(picked);
+    }
+  }
+
+  Future<void> _editPickedTags(Set<int> picked) async {
+    if (picked.isEmpty) return;
+    final result = await showBookTagsSheet(
+      context,
+      library: state,
+      ids: picked,
+      reduceMotion: state.reduceMotion,
+    );
+    if (result == null || !mounted) return;
+    _selection.clear();
+    showNovelFeedback(
+      context,
+      result.failed == 0
+          ? '已更新 ${result.updated} 本书的标签与备注'
+          : '已更新 ${result.updated} 本，${result.failed} 本未保存',
+    );
+  }
+
+  /// 逐本排队缓存全部章节；进度写在整理条上，可随时停止。
+  Future<void> _cachePicked(Set<int> picked) async {
+    final repository = _offline;
+    if (repository == null) {
+      showNovelFeedback(context, '当前书库不支持缓存');
+      return;
+    }
+    final targets = {
+      for (final id in picked)
+        if (!isLocalBook(id) && repository.jobFor(id)?.active != true) id,
+    };
+    if (targets.isEmpty) {
+      showNovelFeedback(context, '所选书籍已在缓存中或无法缓存');
+      return;
+    }
+    final confirmed = await confirmNovelAction(
+      context,
+      title: '缓存 ${targets.length} 本书？',
+      message: '将逐本缓存全部章节，进度显示在下方操作条，可随时停止；已缓存章节会保留。',
+      confirmLabel: '开始缓存',
+      reduceMotion: state.reduceMotion,
+    );
+    if (!confirmed || !mounted) return;
+    _batchCache = targets;
+    repository.addListener(_batchCacheTick);
+    for (final id in targets) {
+      final book = _known(id);
+      if (book == null) continue;
+      repository.download(book);
+    }
+    if (!targets.any((id) => repository.jobFor(id) != null)) {
+      _finishBatchCache('缓存任务未能启动，请稍后重试');
+      return;
+    }
+    setState(() {});
+  }
+
+  void _batchCacheTick() {
+    if (_batchCache.isEmpty) return;
+    final repository = _offline;
+    if (repository == null) {
+      _finishBatchCache(null);
+      return;
+    }
+    final running = _batchCache.where(
+      (id) => repository.jobFor(id)?.active == true,
+    );
+    if (running.isEmpty) {
+      final failed = _batchCache
+          .where((id) => repository.jobFor(id)?.phase == DownloadPhase.failed)
+          .length;
+      _finishBatchCache(
+        failed == 0 ? '缓存完成：${_batchCache.length} 本' : '缓存结束，$failed 本失败可重试',
+      );
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _stopBatchCache() {
+    final repository = _offline;
+    if (repository != null) {
+      for (final id in _batchCache) {
+        if (repository.jobFor(id)?.active == true) repository.cancel(id);
+      }
+    }
+    _finishBatchCache('已停止缓存，保留已缓存章节');
+  }
+
+  void _finishBatchCache(String? message) {
+    _offline?.removeListener(_batchCacheTick);
+    _batchCache = const {};
+    if (!mounted) return;
+    setState(() {});
+    if (message != null) showNovelFeedback(context, message);
+  }
+
+  /// 批量缓存进度；为空表示当前没有批量任务。
+  String? get _batchCacheLabel {
+    if (_batchCache.isEmpty) return null;
+    final repository = _offline;
+    if (repository == null) return null;
+    final done = _batchCache.where((id) {
+      final job = repository.jobFor(id);
+      return job != null && !job.active;
+    }).length;
+    final running = _batchCache
+        .map(repository.jobFor)
+        .where((job) => job?.active == true)
+        .toList();
+    final current = running.isEmpty ? null : running.first;
+    return current == null
+        ? '缓存 $done/${_batchCache.length} 本'
+        : '缓存 $done/${_batchCache.length} 本 · ${current.label}';
+  }
+
+  /// 当前书架的每类本数，供分类选择器显示。
+  Map<String, int> _shelfCategoryCounts() {
+    final ids = bookshelfIds(
+      state,
+      _offline,
+      readableOnly: _cacheOnly,
+      filterSource: false,
+      filterCategory: false,
+    );
+    return countShelfCategories(ids, state, bookOf: _known);
+  }
+
+  Future<void> _movePickedToCategory(Set<int> picked) async {
+    if (picked.isEmpty) return;
+    final group = await chooseBookCategory(
+      context,
+      state.organization,
+      bookIds: picked,
+      counts: _shelfCategoryCounts(),
+      reduceMotion: state.reduceMotion,
+    );
+    if (group == null || !mounted) return;
+    try {
+      await state.organization.assignMany(picked, group);
+    } catch (_) {
+      if (mounted) showNovelFeedback(context, '分类保存失败，请重试');
+      return;
+    }
+    if (!mounted) return;
+    final name = state.organization.nameOf(group);
+    _selection.clear();
+    showNovelFeedback(context, '已将 ${picked.length} 本书移至「$name」');
+  }
+
+  Future<void> _changeSourceForPicked(Set<int> picked) async {
+    final library = bookSourceLibraryOf(widget.repository);
+    if (library == null) {
+      showNovelFeedback(context, '当前书库不支持书源换源');
+      return;
+    }
+    final books = [for (final id in picked) ?_known(id)];
+    if (books.isEmpty) return;
+    _selection.exit();
+    await pushNovelPage<void>(
+      context,
+      BatchChangeSourcePage(
+        books: books,
+        library: library,
+        repository: widget.repository,
+      ),
+      reduceMotion: state.reduceMotion,
+    );
+  }
+
+  Future<void> _clearPickedCache(Set<int> picked) async {
+    final cache = _offline?.cache;
+    if (cache == null) {
+      showNovelFeedback(context, '当前没有可用的缓存目录');
+      return;
+    }
+    final cached = {
+      for (final id in picked)
+        if (cache.book(id) != null) id,
+    };
+    if (cached.isEmpty) {
+      showNovelFeedback(context, '所选书籍没有缓存');
+      return;
+    }
+    final confirmed = await confirmNovelAction(
+      context,
+      title: '清除 ${cached.length} 本书的缓存？',
+      message: '只移除本机缓存的正文与插图，书籍仍留在书架，阅读进度保留。',
+      confirmLabel: '清除缓存',
+      reduceMotion: state.reduceMotion,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await cache.removeBooks(cached);
+    } catch (_) {
+      if (mounted) showNovelFeedback(context, '清除缓存失败，请重试');
+      return;
+    }
+    if (!mounted) return;
+    showNovelFeedback(context, '已清除 ${cached.length} 本书的缓存');
+  }
+
+  /// 批量移出：本地导入书不在这里删文件，交给本地书库流程。
+  Future<void> _removePicked(Set<int> picked) async {
+    final removable = {
+      for (final id in picked)
+        if (state.contains(id) && !isLocalBook(id)) id,
+    };
+    final skippedLocal = picked.length - removable.length;
+    if (removable.isEmpty) {
+      showNovelFeedback(context, '本地导入书请到本地书库整理');
+      return;
+    }
+    final cache = _offline?.cache;
+    final hasCache =
+        cache != null && removable.any((id) => cache.book(id) != null);
+    var clearCache = false;
+    if (hasCache) {
+      final choice = await showGlassMenu<String>(
+        context: context,
+        reduceMotion: state.reduceMotion,
+        builder: (menu) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GlassMenuItem(
+              label: '移出书架（保留缓存）',
+              icon: CupertinoIcons.book,
+              onPressed: () => Navigator.pop(menu, 'keep'),
+            ),
+            GlassMenuItem(
+              order: 1,
+              label: '移出并清除缓存',
+              icon: CupertinoIcons.trash,
+              onPressed: () => Navigator.pop(menu, 'clear'),
+            ),
+            GlassMenuItem(
+              order: 2,
+              label: '只清除缓存（留在书架）',
+              icon: CupertinoIcons.arrow_counterclockwise,
+              onPressed: () => Navigator.pop(menu, 'cache-only'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return;
+      if (choice == 'cache-only') {
+        await _clearPickedCache(removable);
+        return;
+      }
+      clearCache = choice == 'clear';
+    } else {
+      final confirmed = await confirmNovelAction(
+        context,
+        title: '移出 ${removable.length} 本书？',
+        message: '书籍会从书架移除，缓存与阅读进度保留，之后可以重新加入书架。',
+        confirmLabel: '移出书架',
+        reduceMotion: state.reduceMotion,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    try {
+      await state.removeShelfIds(removable);
+      if (clearCache) await cache?.removeBooks(removable);
+    } catch (_) {
+      if (mounted) showNovelFeedback(context, '书架操作保存失败，请重试');
+      return;
+    }
+    if (!mounted) return;
+    _selection.clear();
+    final suffix = skippedLocal > 0 ? '；$skippedLocal 本本地书未处理' : '';
+    showNovelFeedback(
+      context,
+      clearCache
+          ? '已移出 ${removable.length} 本并清除缓存$suffix'
+          : '已移出 ${removable.length} 本，缓存和阅读进度保留$suffix',
+    );
+  }
 
   Widget _lowerShelfToolbar(int count) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2871,12 +3452,22 @@ class _ShelfPageState extends State<ShelfPage>
     ],
   );
 
-  Future<void> _lowerShelfCategories() => showBookCategories(
-    context,
-    state.organization,
-    shelf: true,
-    reduceMotion: state.reduceMotion,
-  );
+  Future<void> _lowerShelfCategories() {
+    final ids = bookshelfIds(
+      state,
+      _offline,
+      readableOnly: _cacheOnly,
+      filterSource: false,
+      filterCategory: false,
+    );
+    return showBookCategories(
+      context,
+      state.organization,
+      shelf: true,
+      counts: countShelfCategories(ids, state, bookOf: _known),
+      reduceMotion: state.reduceMotion,
+    );
+  }
 
   Future<void> _upperShelfCategories() async {
     final chosen = await chooseBookCollectionRegionCategory(
@@ -2891,6 +3482,68 @@ class _ShelfPageState extends State<ShelfPage>
       await _saveShelfContent(
         state.shelfContent.copyWith(followCollection: false, category: chosen),
       );
+    }
+  }
+
+  /// 按自定义标签筛选书架；标签来自「编辑书籍信息」里填写的标签。
+  Future<void> _pickTagFilter() async {
+    final counts = <String, int>{};
+    for (final id in state.shelf) {
+      for (final tag in state.bookOverrides.tagsOf(id)) {
+        counts[tag] = (counts[tag] ?? 0) + 1;
+      }
+    }
+    if (!mounted) return;
+    if (counts.isEmpty) {
+      showNovelFeedback(context, '还没有自定义标签：在书籍详情里编辑标签后再筛选');
+      return;
+    }
+    final current = LocalLibraryPreferences.categoryTag(
+      state.organization.shelfSelected,
+    );
+    final names = counts.keys.toList()..sort();
+    final chosen = await showJellySheet<String>(
+      context: context,
+      reduceMotion: state.reduceMotion,
+      maxHeight: MediaQuery.sizeOf(context).height * .7,
+      builder: (sheet) => SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ArchiveSection(title: '按标签筛选', code: 'LIBRARY / TAGS'),
+            const SizedBox(height: 12),
+            GlassTextButton(
+              key: const ValueKey('shelf-tag-clear'),
+              selected: current == null,
+              onPressed: () => Navigator.pop(sheet, ''),
+              child: const AppText('全部标签'),
+            ),
+            for (final name in names)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: GlassTextButton(
+                  selected: current == name,
+                  onPressed: () => Navigator.pop(
+                    sheet,
+                    LocalLibraryPreferences.tagCategory(name),
+                  ),
+                  child: AppText('$name · ${counts[name]} 本'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == null || !mounted) return;
+    try {
+      await state.organization.select(
+        chosen.isEmpty ? LocalLibraryPreferences.all : chosen,
+        shelf: true,
+      );
+    } on FormatException catch (error) {
+      if (mounted) showNovelFeedback(context, error.message);
     }
   }
 
@@ -2931,6 +3584,71 @@ class _ShelfPageState extends State<ShelfPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              GlassTextButton(
+                key: const ValueKey('shelf-tag-filter'),
+                onPressed: _pickTagFilter,
+                child: AppText(switch (LocalLibraryPreferences.categoryTag(
+                  state.organization.shelfSelected,
+                )) {
+                  final tag? => '标签筛选 · $tag',
+                  null => '按标签筛选',
+                }),
+              ),
+              const SizedBox(height: 16),
+              GlassTextButton(
+                key: const ValueKey('shelf-select-mode'),
+                onPressed: () {
+                  Navigator.pop(context);
+                  _selection.enter();
+                },
+                child: const AppText('整理书目（多选）'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const AppText(
+                          '隐藏空分类',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        AppText(
+                          '分类选择器不再列出没有书籍的分类，管理页仍可查看',
+                          style: TextStyle(
+                            fontSize: 11,
+                            height: 1.3,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AppControls.toggle(
+                    context,
+                    key: const ValueKey('shelf-hide-empty-categories'),
+                    value: state.organization.hideEmptyCategories,
+                    onChanged: (value) => unawaited(
+                      state.organization
+                          .setHideEmptyCategories(value)
+                          .catchError((Object _) {
+                            if (mounted) {
+                              showNovelFeedback(this.context, '分类偏好保存失败，请重试');
+                            }
+                          }),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
               BookCollectionViewOptions(
                 target: BookCollectionViewTarget.all,
                 allowShelfOnly: true,
@@ -3221,10 +3939,32 @@ class _ShelfPageState extends State<ShelfPage>
               state.contains(id) ? 'remove' : 'add',
             ),
           ),
+          if (state.contains(id))
+            GlassMenuItem(
+              order: 2,
+              label: state.bookOverrides.isPinned(id) ? '取消置顶' : '置顶到书架顶部',
+              icon: CupertinoIcons.pin,
+              onPressed: () => Navigator.pop(menuContext, 'pin'),
+            ),
         ],
       ),
     );
     if (!mounted) return;
+    if (action == 'pin') {
+      final current = state.bookOverrides.overrideFor(id);
+      try {
+        await state.setBookOverride(
+          id,
+          current.copyWith(pinned: !current.pinned),
+        );
+        if (context.mounted) {
+          showNovelFeedback(context, current.pinned ? '已取消置顶' : '已置顶');
+        }
+      } catch (_) {
+        if (context.mounted) showNovelFeedback(context, '置顶保存失败，请重试');
+      }
+      return;
+    }
     if (action == 'match') {
       final target = book ?? state.cachedNovel(id);
       if (target != null) {
@@ -3251,6 +3991,7 @@ class _ShelfPageState extends State<ShelfPage>
         this.context,
         state.organization,
         bookId: id,
+        counts: _shelfCategoryCounts(),
         reduceMotion: state.reduceMotion,
       );
       if (group != null) {
@@ -3263,18 +4004,71 @@ class _ShelfPageState extends State<ShelfPage>
       return;
     }
     if (action != 'remove' || !state.contains(id)) return;
+    await _removeFromShelf(id, book);
+  }
+
+  /// 移出书架时给出删除选项：保留缓存 / 一并清缓存 / 只清缓存。
+  ///
+  /// 本地书的删除走 `LocalBookRemoval`，这里只处理联网书；没有缓存时保持
+  /// 原来的「直接移出 + 撤销」流程。
+  Future<void> _removeFromShelf(int id, Novel? book) async {
+    final state = widget.state;
+    final cache = _offline?.cache;
+    final hasCache = cache?.book(id) != null;
+    var clearCache = false;
+    if (hasCache) {
+      final choice = await showGlassMenu<String>(
+        context: context,
+        reduceMotion: state.reduceMotion,
+        builder: (menu) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GlassMenuItem(
+              label: '移出书架（保留缓存）',
+              icon: CupertinoIcons.book,
+              onPressed: () => Navigator.pop(menu, 'keep'),
+            ),
+            GlassMenuItem(
+              order: 1,
+              label: '移出并清除缓存',
+              icon: CupertinoIcons.trash,
+              onPressed: () => Navigator.pop(menu, 'clear'),
+            ),
+            GlassMenuItem(
+              order: 2,
+              label: '只清除缓存（留在书架）',
+              icon: CupertinoIcons.arrow_counterclockwise,
+              onPressed: () => Navigator.pop(menu, 'cache-only'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return;
+      if (choice == 'cache-only') {
+        try {
+          await cache!.removeBook(id);
+          if (mounted) showNovelFeedback(context, '已清除缓存，书架和进度保留');
+        } catch (_) {
+          if (mounted) showNovelFeedback(context, '清除缓存失败，请重试');
+        }
+        return;
+      }
+      clearCache = choice == 'clear';
+    }
     final addedAt = state.addedAt(id);
     try {
       await state.setShelfMembership(id, false);
+      if (clearCache) await cache?.removeBook(id);
     } catch (_) {
-      if (context.mounted) showNovelFeedback(context, '书架操作保存失败，请重试');
+      if (mounted) showNovelFeedback(context, '书架操作保存失败，请重试');
       return;
     }
     final revision = state.shelfRevision(id);
     if (!mounted) return;
     showNovelFeedback(
-      this.context,
-      _offline?.availableOffline(id) == true ? '已移出书架，缓存和阅读进度保留' : '已移出书架',
+      context,
+      clearCache ? '已移出书架并清除缓存' : '已移出书架，缓存和阅读进度保留',
       actionLabel: '撤销',
       action: () async {
         if (!state.contains(id) && state.shelfRevision(id) == revision) {
@@ -4860,6 +5654,12 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   late Novel _coverNovel;
   bool _sourceSwitching = false;
   bool _sourcePickerOpen = false;
+  final _detailScroll = ScrollController();
+  Timer? _shelfHintTimer;
+  bool _shelfHintRemove = false;
+  bool _shelfHintGroup = false;
+  int _shelfCopySignature = -1;
+  List<int> _shelfCopyCache = const [];
 
   List<({NovelVolume? volume, int? chapter})> _directory() {
     // Provisional cached chapters can predate volume metadata. Wait for the
@@ -5111,6 +5911,8 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   void dispose() {
     state.readerSettingsChanges.removeListener(_catalogueSettingsChanged);
     _routeAnimation?.removeStatusListener(_routeChanged);
+    _shelfHintTimer?.cancel();
+    _detailScroll.dispose();
     _intro.dispose();
     _contentIntro.dispose();
     _directoryReflow.dispose();
@@ -5135,6 +5937,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     return PopScope(
       canPop: !_sourceSwitching,
       child: Scaffold(
+        // This page has no inline field: every editor is a glass overlay route
+        // that tracks the keyboard itself. Resizing the page would relayout the
+        // whole sliver tree on each frame of the IME's inset animation.
+        resizeToAvoidBottomInset: false,
         body: Atmosphere(
           child: GlassHeaderLayout(
             header: _header(context),
@@ -5146,6 +5952,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                     child: _directoryMotion(
                       CustomScrollView(
                         key: PageStorageKey('detail-scroll-${novel.id}'),
+                        controller: _detailScroll,
                         clipBehavior: _directoryReflow.active
                             ? Clip.none
                             : Clip.hardEdge,
@@ -5198,6 +6005,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                                       Padding(
                                         padding: const EdgeInsets.only(top: 24),
                                         child: _bookFacts(context),
+                                      ),
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 14),
+                                        child: _quickActions(context),
                                       ),
                                       Padding(
                                         padding: const EdgeInsets.only(top: 24),
@@ -5681,6 +6492,320 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     );
   }
 
+  Widget _quickActions(BuildContext context) {
+    final online = !isLocalBook(novel.id) && novel.source != null;
+    final cacheable =
+        repository is OfflineNovelRepository &&
+        online &&
+        novel.chapters.isNotEmpty;
+    final actions = <Widget>[
+      if (online)
+        _quickAction(
+          context,
+          key: const ValueKey('detail-quick-source'),
+          icon: CupertinoIcons.arrow_swap,
+          label: '换源',
+          onTap: _openSourceSwitch,
+        ),
+      _quickAction(
+        context,
+        key: const ValueKey('detail-quick-read-record'),
+        icon: CupertinoIcons.time,
+        label: '阅读记录',
+        onTap: _openReadRecord,
+      ),
+      if (cacheable)
+        _quickAction(
+          context,
+          key: const ValueKey('detail-quick-cache'),
+          icon: CupertinoIcons.cloud_download,
+          label: '缓存',
+          onTap: _openCache,
+        ),
+    ];
+    if (actions.length == 1) return actions.first;
+    return Row(
+      children: [
+        for (var index = 0; index < actions.length; index++) ...[
+          if (index > 0) const SizedBox(width: 10),
+          Expanded(child: actions[index]),
+        ],
+      ],
+    );
+  }
+
+  Widget _quickAction(
+    BuildContext context, {
+    required Key key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+  }) => Semantics(
+    button: true,
+    label: label,
+    onTap: onTap,
+    excludeSemantics: true,
+    child: ContentPanel(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ArchiveIcon(
+            icon,
+            size: 19,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
+          const SizedBox(height: 6),
+          AppText(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _openReadRecord() async {
+    await showJellySheet<void>(
+      context: context,
+      reduceMotion: _reduceMotion,
+      heightFactor: .82,
+      maxWidth: 620,
+      builder: (_) => BookReadRecordSheet(
+        state: state,
+        bookId: novel.id,
+        title: _displayTitle.trim(),
+      ),
+    );
+  }
+
+  Future<void> _shareBook() async {
+    final author = _displayAuthor.trim();
+    final source = novel.source;
+    final url = source?.bookUrl.trim() ?? '';
+    final text = [
+      _displayTitle.trim(),
+      if (author.isNotEmpty) '作者：$author',
+      if (_sourceName.trim().isNotEmpty) '书源：$_sourceName',
+      if (url.isNotEmpty) url,
+    ].join('\n');
+    try {
+      await LocalPlatform.shareText(text);
+    } on Object {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        showNovelFeedback(context, '分享未完成，书籍信息已复制', haptic: HapticCue.error);
+      }
+    }
+  }
+
+  Future<void> _copyChapterLink() async {
+    final bookUrl = novel.source?.bookUrl.trim() ?? '';
+    final chapter = _resumeChapter;
+    if (bookUrl.isEmpty || chapter == null) {
+      showNovelFeedback(context, '还没有可复制的章节', haptic: HapticCue.error);
+      return;
+    }
+    final chapterId = novel.chapters[chapter].id;
+    await Clipboard.setData(ClipboardData(text: '$bookUrl#$chapterId'));
+    if (mounted) {
+      showNovelFeedback(context, '本章链接已复制', haptic: HapticCue.success);
+    }
+  }
+
+  Future<void> _copyTocLink(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) {
+      showNovelFeedback(context, '目录链接已复制', haptic: HapticCue.success);
+    }
+  }
+
+  void _scrollToTop() {
+    if (!_detailScroll.hasClients) return;
+    if (_reduceMotion) {
+      _detailScroll.jumpTo(0);
+      return;
+    }
+    _detailScroll.animateTo(
+      0,
+      duration: NovelMotion.enter,
+      curve: NovelMotion.ease,
+    );
+  }
+
+  /// 书架里同名同作者的其它副本：只在未入架时用于冲突提示。
+  List<int> get _shelfCopies {
+    final signature = Object.hash(
+      state.shelf.length,
+      state.shelfRevision(novel.id),
+      novel.title,
+      novel.author,
+    );
+    if (signature != _shelfCopySignature) {
+      _shelfCopySignature = signature;
+      _shelfCopyCache = _collectShelfCopies();
+    }
+    return _shelfCopyCache;
+  }
+
+  List<int> _collectShelfCopies() {
+    final title = novel.title.trim();
+    final author = novel.author.trim();
+    if (title.isEmpty || state.contains(novel.id)) return const [];
+    final copies = <int>[];
+    for (final id in state.shelf) {
+      if (id == novel.id || isLocalBook(id)) continue;
+      final other = state.cachedNovel(id);
+      if (other == null) continue;
+      if (other.title.trim() == title && other.author.trim() == author) {
+        copies.add(id);
+      }
+    }
+    return List.unmodifiable(copies);
+  }
+
+  /// 加入书架后依次提示「点击移出」→「长按分类」，两条各停一拍。
+  void _runShelfHints() {
+    _shelfHintTimer?.cancel();
+    setState(() {
+      _shelfHintRemove = true;
+      _shelfHintGroup = false;
+    });
+    _shelfHintTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) return;
+      setState(() {
+        _shelfHintRemove = false;
+        _shelfHintGroup = true;
+      });
+      _shelfHintTimer = Timer(const Duration(milliseconds: 1400), () {
+        if (!mounted) return;
+        setState(() => _shelfHintGroup = false);
+      });
+    });
+  }
+
+  Future<void> _chooseShelfCategory() async {
+    if (isLocalBook(novel.id)) return;
+    final group = await chooseBookCategory(
+      context,
+      state.organization,
+      bookId: novel.id,
+      reduceMotion: _reduceMotion,
+    );
+    if (group == null || !mounted) return;
+    try {
+      await state.organization.assign(novel.id, group);
+      if (mounted) {
+        showNovelFeedback(
+          context,
+          '已归入「${state.organization.nameOf(group)}」',
+          haptic: HapticCue.success,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        showNovelFeedback(context, '分类保存失败，请重试', haptic: HapticCue.error);
+      }
+    }
+  }
+
+  /// 已入架的移出流程：先确认，缓存存在时再让用户选择是否一并清除。
+  Future<void> _removeBookFromShelf() async {
+    final offline = repository is OfflineNovelRepository
+        ? repository as OfflineNovelRepository
+        : null;
+    final saved = offline?.cache.book(novel.id);
+    final copies = _shelfCopies;
+    var clearCache = false;
+    if (saved != null && saved.bytes > 0) {
+      final choice = await showGlassMenu<String>(
+        context: context,
+        reduceMotion: _reduceMotion,
+        builder: (menu) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GlassMenuItem(
+              label: '移出书架（保留缓存 ${formatCacheBytes(saved.bytes)}）',
+              icon: CupertinoIcons.book,
+              onPressed: () => Navigator.pop(menu, 'keep'),
+            ),
+            GlassMenuItem(
+              order: 1,
+              label: '移出并清除缓存',
+              icon: CupertinoIcons.trash,
+              onPressed: () => Navigator.pop(menu, 'clear'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return;
+      clearCache = choice == 'clear';
+    }
+    final cacheLine = clearCache
+        ? '离线正文与插图缓存会一并清除。'
+        : saved != null && saved.bytes > 0
+        ? '离线缓存会保留。'
+        : '';
+    final copyLine = copies.isEmpty
+        ? ''
+        : '书架里还有 ${copies.length} 个同名同作者的副本，只移出当前这本。';
+    final confirmed = await confirmNovelAction(
+      context,
+      title: '移出书架？',
+      message: '「${novel.title}」会从书架移除，阅读进度、书签与笔记保留。$cacheLine$copyLine',
+      confirmLabel: '移出书架',
+      reduceMotion: _reduceMotion,
+    );
+    if (!confirmed || !mounted) return;
+    final addedAt = state.addedAt(novel.id);
+    try {
+      await state.setShelfMembership(novel.id, false);
+      if (clearCache) {
+        offline?.cancel(novel.id);
+        await offline?.cache.removeBook(novel.id);
+      }
+    } catch (_) {
+      if (mounted) {
+        showNovelFeedback(context, '书架操作保存失败，请重试', haptic: HapticCue.error);
+      }
+      return;
+    }
+    _shelfHintTimer?.cancel();
+    if (mounted) {
+      setState(() {
+        _shelfHintRemove = false;
+        _shelfHintGroup = false;
+      });
+    }
+    final revision = state.shelfRevision(novel.id);
+    if (!mounted) return;
+    showNovelFeedback(
+      context,
+      clearCache ? '已移出书架并清除缓存' : '已移出书架，缓存和阅读进度保留',
+      actionLabel: '撤销',
+      action: () async {
+        if (!state.contains(novel.id) &&
+            state.shelfRevision(novel.id) == revision) {
+          await state.setShelfMembership(
+            novel.id,
+            true,
+            novel: novel,
+            restoredAddedAt: addedAt,
+          );
+        }
+      },
+    );
+  }
+
   String _formatWordCount(int value) {
     if (value >= 10000) {
       final text = (value / 10000)
@@ -5737,6 +6862,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       child: Semantics(
         button: true,
         enabled: ready,
+        expanded: _catalogueExpanded,
         label: _catalogueExpanded ? '收起目录' : '查看目录',
         child: JellyTapSurface(
           key: const ValueKey('detail-catalogue-toggle'),
@@ -5916,17 +7042,25 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   }
 
   String get _synopsisText {
+    final override = state.bookOverrides.overrideFor(novel.id);
+    final extras = [
+      if (override.tags.isNotEmpty) '标签：${override.tags.join(' · ')}',
+    ];
     final direct = novel.summary.trim();
-    if (direct.isNotEmpty) return direct;
+    if (direct.isNotEmpty) {
+      return extras.isEmpty ? direct : '$direct\n\n${extras.join('\n')}';
+    }
     final original = transitionNovel;
     if (original != null &&
         original.id == novel.id &&
         original.source?.sourceKey == novel.source?.sourceKey &&
         original.source?.bookUrl == novel.source?.bookUrl) {
       final fallback = original.summary.trim();
-      if (fallback.isNotEmpty) return fallback;
+      if (fallback.isNotEmpty) {
+        return extras.isEmpty ? fallback : '$fallback\n\n${extras.join('\n')}';
+      }
     }
-    return '暂无简介';
+    return extras.isEmpty ? '暂无简介' : extras.join('\n');
   }
 
   Widget _synopsis(BuildContext context) => LayoutBuilder(
@@ -5949,6 +7083,8 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const ArchiveSection(title: '简介', code: 'LIBRARY / SYNOPSIS'),
+          const SizedBox(height: 12),
+          _remarkCard(context),
           const SizedBox(height: 14),
           AnimatedSize(
             duration: _reduceMotion ? Duration.zero : NovelMotion.enter,
@@ -6006,6 +7142,122 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     },
   );
 
+  /// 备注是可点的独立卡片，不再拼进简介正文。
+  Widget _remarkCard(BuildContext context) {
+    final remark =
+        state.bookOverrides.overrideFor(novel.id).remark?.trim() ?? '';
+    final colors = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      label: remark.isEmpty ? '添加备注' : '编辑备注：$remark',
+      excludeSemantics: true,
+      child: ContentPanel(
+        key: const ValueKey('detail-remark'),
+        onTap: _editRemark,
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ArchiveIcon(
+              CupertinoIcons.quote_bubble,
+              size: 16,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AppText(
+                    '备注',
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.3,
+                      letterSpacing: .3,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  AppText(
+                    remark.isEmpty ? '写下这本书的阅读提醒' : remark,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      fontWeight: remark.isEmpty
+                          ? FontWeight.w500
+                          : FontWeight.w600,
+                      color: remark.isEmpty ? colors.onSurfaceVariant : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            ArchiveIcon(
+              CupertinoIcons.pencil,
+              size: 13,
+              color: colors.onSurfaceVariant,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editRemark() async {
+    final current = state.bookOverrides.overrideFor(novel.id);
+    final controller = TextEditingController(text: current.remark ?? '');
+    final result = await showJellySheet<String>(
+      context: context,
+      reduceMotion: _reduceMotion,
+      heightFactor: .5,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(title: '备注', code: 'LIBRARY / REMARK'),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                children: [
+                  _infoField('备注', controller, maxLines: 4, hint: '只在本机显示'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassTextButton(
+              key: const ValueKey('detail-remark-save'),
+              onPressed: () => Navigator.pop(sheet, controller.text),
+              child: const AppText('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    final trimmed = result.trim();
+    try {
+      await state.setBookOverride(
+        novel.id,
+        current.copyWith(remark: trimmed.isEmpty ? null : trimmed),
+      );
+      if (mounted) {
+        showNovelFeedback(
+          context,
+          trimmed.isEmpty ? '已清除备注' : '备注已保存',
+          haptic: HapticCue.success,
+        );
+      }
+    } on FormatException catch (error) {
+      if (mounted)
+        showNovelFeedback(context, error.message, haptic: HapticCue.error);
+    }
+  }
+
   Widget _detailFailure(BuildContext context) => Column(
     children: [
       const Center(child: AppText('书籍详情加载失败')),
@@ -6031,17 +7283,28 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   String get _primaryLabel => isLoading
       ? '正在加载目录'
       : loadError != null
-      ? '重试加载目录'
+      ? '重试加载详情'
       : novel.chapters.isEmpty
       ? '暂无可读章节'
       : _resumeChapter != null
       ? '继续阅读'
       : '开始阅读';
 
+  bool get _shelfConflict =>
+      !isLocalBook(novel.id) &&
+      !state.contains(novel.id) &&
+      _shelfCopies.isNotEmpty;
+
   String get _secondaryLabel => isLocalBook(novel.id)
       ? '配置书籍'
+      : _shelfHintRemove
+      ? '点击移出'
+      : _shelfHintGroup
+      ? '长按分类'
       : state.contains(novel.id)
       ? '移出书架'
+      : _shelfConflict
+      ? '加入书架（已有副本）'
       : '加入书架';
 
   ({bool stacked, double height, double extent}) _footerGeometry(
@@ -6079,6 +7342,8 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
           ? CupertinoIcons.gear_alt
           : state.contains(novel.id)
           ? CupertinoIcons.bookmark_fill
+          : _shelfConflict
+          ? CupertinoIcons.shuffle
           : CupertinoIcons.bookmark,
       label: _secondaryLabel,
       onTap: isLocalBook(novel.id)
@@ -6088,7 +7353,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                 : null
           : _shelfChanging
           ? null
+          : state.contains(novel.id)
+          ? _removeBookFromShelf
           : _toggleShelf,
+      onLongPress: isLocalBook(novel.id) ? null : _chooseShelfCategory,
     );
     final geometry = _footerGeometry(context);
     return Theme(
@@ -6124,10 +7392,11 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     required IconData icon,
     required String label,
     required VoidCallback? onTap,
+    VoidCallback? onLongPress,
     String? semanticLabel,
     bool loading = false,
   }) {
-    return Semantics(
+    final button = Semantics(
       button: true,
       label: semanticLabel ?? label,
       enabled: onTap != null,
@@ -6144,15 +7413,25 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         fontSize: DockLayout.labelFontSize,
       ),
     );
+    if (onLongPress == null) return button;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: onLongPress,
+      child: button,
+    );
   }
 
   Future<void> _toggleShelf() async {
     if (_shelfChanging) return;
+    final wasInShelf = state.contains(novel.id);
     setState(() => _shelfChanging = true);
     try {
       await state.toggleShelf(novel.id, novel: novel);
+      if (!wasInShelf && state.contains(novel.id)) _runShelfHints();
     } catch (_) {
-      if (mounted) showNovelFeedback(context, '书架操作保存失败，请重试');
+      if (mounted) {
+        showNovelFeedback(context, '书架操作保存失败，请重试', haptic: HapticCue.error);
+      }
     } finally {
       if (mounted) setState(() => _shelfChanging = false);
     }
@@ -6180,7 +7459,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
 
   String get _readLabel {
     if (isLoading) return '正在加载目录';
-    if (loadError != null) return '重试加载目录';
+    if (loadError != null) return '重试加载详情';
     if (novel.chapters.isEmpty) return '暂无可读章节';
     final action = _resumeChapter != null ? '继续阅读' : '开始阅读';
     final chapter = _resumeChapter ?? 0;
@@ -6298,6 +7577,9 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
                     size: 17,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
+                ] else if (_canCacheVolume) ...[
+                  const SizedBox(width: 4),
+                  _volumeCacheButton(context, volume, ids),
                 ],
                 const SizedBox(width: 14),
                 AnimatedRotation(
@@ -6316,6 +7598,51 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         ),
       );
     });
+  }
+
+  bool get _canCacheVolume =>
+      repository is OfflineNovelRepository &&
+      !isLocalBook(novel.id) &&
+      novel.chapters.isNotEmpty;
+
+  Widget _volumeCacheButton(
+    BuildContext context,
+    NovelVolume volume,
+    Set<int> ids,
+  ) {
+    final offline = repository as OfflineNovelRepository;
+    final active = offline.jobFor(novel.id)?.active == true;
+    final label = active ? '停止缓存「${volume.title}」' : '缓存「${volume.title}」';
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: JellyTapSurface(
+        key: ValueKey('detail-volume-cache-${volume.key}'),
+        onTap: () {
+          if (active) {
+            offline.cancel(novel.id);
+            showNovelFeedback(context, '已停止缓存');
+            return;
+          }
+          offline.download(novel, chapterIds: ids);
+          showNovelFeedback(context, '开始缓存「${volume.title}」');
+        },
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: Center(
+            child: active
+                ? const CupertinoActivityIndicator(radius: 8)
+                : ArchiveIcon(
+                    CupertinoIcons.cloud_download,
+                    size: 18,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _chapterRow(BuildContext context, int index) {
@@ -6406,11 +7733,20 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       code: 'LIBRARY / BOOK DETAIL',
     ),
     actions: [
+      GlassIconButton(
+        key: const ValueKey('detail-share-button'),
+        icon: CupertinoIcons.share,
+        label: '分享书籍',
+        onPressed: _shareBook,
+      ),
       if (_sourceSwitching || _refreshing)
         GlassIconButton.custom(
           key: const ValueKey('detail-busy'),
-          label: _sourceSwitching ? '正在换源' : '正在刷新详情',
-          onPressed: null,
+          label: _sourceSwitching ? '正在换源，轻点查看进度' : '正在刷新详情，轻点查看进度',
+          onPressed: () => showNovelFeedback(
+            context,
+            _sourceSwitching ? '正在换源，请稍候' : '正在刷新详情，请稍候',
+          ),
           child: const SizedBox(
             width: 18,
             height: 18,
@@ -6436,9 +7772,12 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         ? repository as OfflineNovelRepository
         : null;
     final saved = offline?.cache.book(novel.id);
-    final bookUrl = novel.source?.bookUrl.trim() ?? '';
-    final onlineActions =
-        !isLocalBook(novel.id) && !isLoading && loadError == null;
+    final caching = offline?.jobFor(novel.id)?.active == true;
+    final source = novel.source;
+    final bookUrl = source?.bookUrl.trim() ?? '';
+    final tocUrl = source?.tocUrl?.trim() ?? '';
+    final online = !isLocalBook(novel.id);
+    final pinned = state.bookOverrides.isPinned(novel.id);
     final action = await showGlassMenu<String>(
       context: anchor,
       reduceMotion: _reduceMotion,
@@ -6446,14 +7785,15 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (onlineActions)
+          if (online && !isLoading && loadError == null)
             GlassMenuItem(
               key: const ValueKey('detail-refresh'),
+              order: 1,
               label: '刷新详情',
               icon: CupertinoIcons.refresh,
               onPressed: () => Navigator.pop(menu, 'refresh'),
             ),
-          if (onlineActions && novel.chapters.isNotEmpty)
+          if (online && novel.chapters.isNotEmpty)
             GlassMenuItem(
               key: const ValueKey('detail-cache'),
               order: 1,
@@ -6461,7 +7801,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
               icon: CupertinoIcons.cloud_download,
               onPressed: () => Navigator.pop(menu, 'cache'),
             ),
-          if (onlineActions && offline != null)
+          if (online && offline != null && (saved != null || caching))
             GlassMenuItem(
               key: const ValueKey('detail-clear-cache'),
               order: 2,
@@ -6471,7 +7811,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
               icon: CupertinoIcons.trash,
               onPressed: () => Navigator.pop(menu, 'clear'),
             ),
-          if (onlineActions && novel.source != null)
+          if (online && source != null)
             GlassMenuItem(
               key: const ValueKey('detail-switch-source'),
               order: 3,
@@ -6479,28 +7819,97 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
               icon: CupertinoIcons.arrow_swap,
               onPressed: () => Navigator.pop(menu, 'source'),
             ),
-          if (onlineActions && bookUrl.isNotEmpty)
+          if (source != null)
+            GlassMenuItem(
+              key: const ValueKey('detail-source-variable'),
+              order: 3,
+              label: '设置书源变量',
+              icon: CupertinoIcons.slider_horizontal_3,
+              onPressed: () => Navigator.pop(menu, 'sourceVariable'),
+            ),
+          if (source != null && bookUrl.isNotEmpty)
+            GlassMenuItem(
+              key: const ValueKey('detail-book-variable'),
+              order: 3,
+              label: '设置书籍变量',
+              icon: CupertinoIcons.square_list,
+              onPressed: () => Navigator.pop(menu, 'bookVariable'),
+            ),
+          if (bookUrl.isNotEmpty)
             GlassMenuItem(
               order: 4,
               label: '复制书籍链接',
               icon: CupertinoIcons.doc_on_doc,
               onPressed: () => Navigator.pop(menu, 'copy'),
             ),
+          if (bookUrl.isNotEmpty)
+            GlassMenuItem(
+              key: const ValueKey('detail-copy-chapter'),
+              order: 5,
+              label: '复制本章链接',
+              icon: CupertinoIcons.link,
+              onPressed: () => Navigator.pop(menu, 'copyChapter'),
+            ),
+          if (tocUrl.isNotEmpty && tocUrl != bookUrl)
+            GlassMenuItem(
+              order: 6,
+              label: '复制目录链接',
+              icon: CupertinoIcons.list_bullet,
+              onPressed: () => Navigator.pop(menu, 'copyToc'),
+            ),
+          GlassMenuItem(
+            key: const ValueKey('detail-read-record'),
+            order: 6,
+            label: '阅读记录',
+            icon: CupertinoIcons.time,
+            onPressed: () => Navigator.pop(menu, 'readRecord'),
+          ),
           if (state.contains(novel.id) || isLocalBook(novel.id))
             GlassMenuItem(
               key: const ValueKey('detail-category'),
-              order: 5,
+              order: 7,
               label:
                   '分类 · ${state.organization.nameOf(state.organization.groupOf(novel.id))}',
               icon: CupertinoIcons.folder,
               onPressed: () => Navigator.pop(menu, 'category'),
             ),
+          if (state.contains(novel.id) && !isLocalBook(novel.id))
+            GlassMenuItem(
+              key: const ValueKey('detail-pin'),
+              order: 8,
+              label: pinned ? '取消置顶' : '置顶到书架顶部',
+              icon: CupertinoIcons.pin,
+              selected: pinned,
+              onPressed: () => Navigator.pop(menu, 'pin'),
+            ),
           GlassMenuItem(
             key: const ValueKey('detail-change-cover'),
-            order: 6,
+            order: 9,
             label: '更换封面',
             icon: CupertinoIcons.photo,
             onPressed: () => Navigator.pop(menu, 'cover'),
+          ),
+          if (state.contains(novel.id) || isLocalBook(novel.id))
+            GlassMenuItem(
+              key: const ValueKey('detail-edit-info'),
+              order: 10,
+              label: '编辑书籍信息',
+              icon: CupertinoIcons.pencil,
+              onPressed: () => Navigator.pop(menu, 'info'),
+            ),
+          GlassMenuItem(
+            key: const ValueKey('detail-read-state'),
+            order: 11,
+            label: '标记阅读状态',
+            icon: CupertinoIcons.checkmark_seal,
+            onPressed: () => Navigator.pop(menu, 'readState'),
+          ),
+          GlassMenuItem(
+            key: const ValueKey('detail-to-top'),
+            order: 12,
+            label: '回到顶部',
+            icon: CupertinoIcons.arrow_up,
+            onPressed: () => Navigator.pop(menu, 'top'),
           ),
         ],
       ),
@@ -6515,14 +7924,372 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         await _clearCache();
       case 'source':
         await _openSourceSwitch();
+      case 'sourceVariable':
+        await _editSourceVariable();
+      case 'bookVariable':
+        await _editBookVariable();
       case 'copy':
         await _copyBookLink(bookUrl);
+      case 'copyToc':
+        await _copyTocLink(tocUrl);
+      case 'copyChapter':
+        await _copyChapterLink();
+      case 'readRecord':
+        await _openReadRecord();
       case 'category':
         await _chooseCategory();
+      case 'pin':
+        await _togglePinned();
       case 'cover':
         await _changeCover();
+      case 'info':
+        await _editBookInfo();
+      case 'readState':
+        await _markReadState();
+      case 'top':
+        _scrollToTop();
     }
   }
+
+  BookSource? _bookSourceFor(String key) {
+    for (final source in _bookSources?.sources ?? const <BookSource>[]) {
+      if (source.key == key) return source;
+    }
+    return null;
+  }
+
+  /// 变量读写需要原生书源引擎在位；引擎缺失时先给出提示，不去等通道超时。
+  Future<bool> _ensureSourceEngine() async {
+    final library = _bookSources;
+    if (library == null) return true;
+    try {
+      await library.prepare();
+    } on Object {
+      // 读取失败时引擎仍可能在位，交给下面的可用性判断。
+    }
+    if (!mounted) return false;
+    if (library.engineAvailable) return true;
+    showNovelFeedback(context, '书源引擎暂不可用，稍后再试', haptic: HapticCue.error);
+    return false;
+  }
+
+  /// 书源级变量：与规则里 `source.getVariable()/putVariable()` 共用存储。
+  Future<void> _editSourceVariable() async {
+    final reference = novel.source;
+    if (reference == null) return;
+    final key = reference.sourceKey;
+    if (!await _ensureSourceEngine()) return;
+    if (!mounted) return;
+    const transport = BookSourceTransport();
+    String current;
+    try {
+      current = await transport.sourceVariable(key);
+    } on BookSourceEngineUnavailable {
+      if (mounted) {
+        showNovelFeedback(context, '当前平台不支持书源变量', haptic: HapticCue.error);
+      }
+      return;
+    } on Object {
+      if (mounted) {
+        showNovelFeedback(context, '书源变量读取失败，请稍后重试', haptic: HapticCue.error);
+      }
+      return;
+    }
+    if (!mounted) return;
+    final comment = _bookSourceFor(key)?.variableComment ?? '';
+    final value = await _editVariableSheet(
+      title: '设置书源变量',
+      code: 'SOURCE / VARIABLE',
+      help: comment.isEmpty
+          ? '变量在规则 js 中通过 source.getVariable() 读取、source.putVariable() 写入。'
+          : comment,
+      value: current,
+    );
+    if (value == null || !mounted) return;
+    try {
+      await transport.setSourceVariable(key, value.trim());
+      if (mounted) {
+        showNovelFeedback(context, '书源变量已保存，下次请求生效', haptic: HapticCue.success);
+      }
+    } on Object {
+      if (mounted) {
+        showNovelFeedback(context, '书源变量保存失败，请稍后重试', haptic: HapticCue.error);
+      }
+    }
+  }
+
+  /// 书籍级变量：对应 Legado 的 `book.getVariable("custom")`。
+  Future<void> _editBookVariable() async {
+    final reference = novel.source;
+    if (reference == null) return;
+    final key = reference.sourceKey;
+    final bookUrl = reference.bookUrl.trim();
+    if (bookUrl.isEmpty) return;
+    if (!await _ensureSourceEngine()) return;
+    if (!mounted) return;
+    const transport = BookSourceTransport();
+    String current;
+    try {
+      current = await transport.bookVariable(sourceKey: key, bookUrl: bookUrl);
+    } on BookSourceEngineUnavailable {
+      if (mounted) {
+        showNovelFeedback(context, '当前平台不支持书籍变量', haptic: HapticCue.error);
+      }
+      return;
+    } on Object {
+      if (mounted) {
+        showNovelFeedback(context, '书籍变量读取失败，请稍后重试', haptic: HapticCue.error);
+      }
+      return;
+    }
+    if (!mounted) return;
+    final comment = _bookSourceFor(key)?.variableComment ?? '';
+    final value = await _editVariableSheet(
+      title: '设置书籍变量',
+      code: 'SOURCE / BOOK VARIABLE',
+      help: comment.isEmpty
+          ? '书籍变量在规则 js 中通过 book.getVariable("custom") 读取、book.putVariable() 写入。'
+          : comment,
+      value: current,
+    );
+    if (value == null || !mounted) return;
+    try {
+      await transport.setBookVariable(
+        sourceKey: key,
+        bookUrl: bookUrl,
+        value: value.trim(),
+      );
+      if (mounted) {
+        showNovelFeedback(context, '书籍变量已保存，下次请求生效', haptic: HapticCue.success);
+      }
+    } on Object {
+      if (mounted) {
+        showNovelFeedback(context, '书籍变量保存失败，请稍后重试', haptic: HapticCue.error);
+      }
+    }
+  }
+
+  Future<String?> _editVariableSheet({
+    required String title,
+    required String code,
+    required String help,
+    required String value,
+  }) async {
+    final controller = TextEditingController(text: value);
+    final result = await showJellySheet<String>(
+      context: context,
+      reduceMotion: _reduceMotion,
+      heightFactor: .66,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ArchiveSection(title: title, code: code),
+            const SizedBox(height: 8),
+            AppText(
+              help,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              // The caret blink and IME composing updates repaint only this
+              // field, not the panel's glass pass behind it.
+              child: RepaintBoundary(
+                child: TextField(
+                  key: const ValueKey('detail-variable-field'),
+                  controller: controller,
+                  maxLines: null,
+                  expands: true,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  textAlignVertical: TextAlignVertical.top,
+                  style: const TextStyle(fontSize: 14, height: 1.5),
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    hintText: '{"key": "value"}',
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassTextButton(
+              key: const ValueKey('detail-variable-save'),
+              onPressed: () => Navigator.pop(sheet, controller.text),
+              child: const AppText('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
+  Future<void> _togglePinned() async {
+    final current = state.bookOverrides.overrideFor(novel.id);
+    try {
+      await state.setBookOverride(
+        novel.id,
+        current.copyWith(pinned: !current.pinned),
+      );
+      if (mounted) {
+        showNovelFeedback(
+          context,
+          current.pinned ? '已取消置顶' : '已置顶到书架顶部',
+          haptic: HapticCue.success,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        showNovelFeedback(context, '置顶保存失败，请重试', haptic: HapticCue.error);
+      }
+    }
+  }
+
+  /// 手动标记已读 / 未读，或恢复按进度自动判断。
+  Future<void> _markReadState() async {
+    final current = widget.state.bookOverrides.overrideFor(widget.novel.id);
+    final action = await showGlassMenu<String>(
+      context: context,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (menu) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GlassMenuItem(
+            label: '按进度自动',
+            selected: current.readState == null,
+            icon: CupertinoIcons.arrow_uturn_left,
+            onPressed: () => Navigator.pop(menu, 'auto'),
+          ),
+          GlassMenuItem(
+            order: 1,
+            label: '标记为已读',
+            selected: current.readState == 'read',
+            icon: CupertinoIcons.checkmark_circle,
+            onPressed: () => Navigator.pop(menu, 'read'),
+          ),
+          GlassMenuItem(
+            order: 2,
+            label: '标记为未读',
+            selected: current.readState == 'unread',
+            icon: CupertinoIcons.circle,
+            onPressed: () => Navigator.pop(menu, 'unread'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    final next = current.copyWith(readState: action == 'auto' ? null : action);
+    try {
+      await widget.state.setBookOverride(widget.novel.id, next);
+      if (!mounted) return;
+      showNovelFeedback(context, switch (action) {
+        'auto' => '已恢复按进度判断',
+        'read' => '已标记为已读',
+        _ => '已标记为未读',
+      });
+    } on FormatException catch (error) {
+      if (mounted) showNovelFeedback(context, error.message);
+    }
+  }
+
+  /// 编辑书名、作者、简介、备注与自定义标签；只改显示，不动书源原始数据。
+  Future<void> _editBookInfo() async {
+    final override = widget.state.bookOverrides.overrideFor(widget.novel.id);
+    final title = TextEditingController(text: override.title ?? '');
+    final author = TextEditingController(text: override.author ?? '');
+    final summary = TextEditingController(text: override.summary ?? '');
+    final remark = TextEditingController(text: override.remark ?? '');
+    final tags = TextEditingController(text: override.tags.join('、'));
+    final bookUrl = TextEditingController(text: override.bookUrl ?? '');
+    final result = await showJellySheet<BookOverride>(
+      context: context,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      heightFactor: .84,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(title: '编辑书籍信息', code: 'LIBRARY / BOOK INFO'),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView(
+                children: [
+                  _infoField('书名', title, hint: widget.novel.title),
+                  _infoField('作者', author, hint: widget.novel.author),
+                  _infoField('简介', summary, maxLines: 4),
+                  _infoField('备注', remark, maxLines: 3),
+                  _infoField('标签', tags, hint: '用顿号或逗号分隔，最多 20 个'),
+                  _infoField('正文地址', bookUrl, hint: '留空沿用书源地址，仅影响之后重取目录'),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            GlassTextButton(
+              key: const ValueKey('detail-info-save'),
+              onPressed: () => Navigator.pop(
+                sheet,
+                BookOverride(
+                  title: title.text,
+                  author: author.text,
+                  summary: summary.text,
+                  remark: remark.text,
+                  tags: [
+                    for (final tag in tags.text.split(RegExp(r'[、,，;；]')))
+                      if (tag.trim().isNotEmpty) tag.trim(),
+                  ],
+                  readState: override.readState,
+                  bookUrl: bookUrl.text,
+                ),
+              ),
+              child: const AppText('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    for (final controller in [title, author, summary, remark, tags, bookUrl]) {
+      controller.dispose();
+    }
+    if (result == null || !mounted) return;
+    try {
+      await widget.state.setBookOverride(widget.novel.id, result);
+      if (mounted) {
+        showNovelFeedback(context, result.isEmpty ? '已恢复书源信息' : '书籍信息已更新');
+      }
+    } on FormatException catch (error) {
+      if (mounted) showNovelFeedback(context, error.message);
+    }
+  }
+
+  Widget _infoField(
+    String label,
+    TextEditingController controller, {
+    String? hint,
+    int maxLines = 1,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: TextField(
+      controller: controller,
+      maxLines: maxLines,
+      style: const TextStyle(fontSize: 14),
+      decoration: InputDecoration(
+        isDense: true,
+        labelText: label,
+        hintText: hint,
+        border: const OutlineInputBorder(),
+      ),
+    ),
+  );
 
   Future<void> _chooseCategory() async {
     final group = await chooseBookCategory(
@@ -6702,6 +8469,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
 
   Future<void> _openSourceSwitch() async {
     if (_sourceSwitching || _sourcePickerOpen) return;
+    if (isLoading) {
+      showNovelFeedback(context, '目录还在加载，稍后再换源');
+      return;
+    }
     final current = novel;
     final sources = _bookSources;
     if (sources == null) {
@@ -7853,8 +9624,10 @@ class _ReaderPageState extends State<ReaderPage>
 
   Novel get _displayBook {
     final base = _sourceBook;
-    if (!_replaceRulesActive) return base;
-    final signature = _replaceRuleSignature;
+    final conversion = _readerPreferences.chineseConversion;
+    final converted = conversion.explicit;
+    if (!_replaceRulesActive && !converted) return base;
+    final signature = '$_replaceRuleSignature:${conversion.name}';
     if (identical(_titleProjectionBase, base) &&
         _titleProjectionSignature == signature) {
       return _titleProjectionCache ?? base;
@@ -7862,24 +9635,39 @@ class _ReaderPageState extends State<ReaderPage>
     _titleProjectionBase = base;
     _titleProjectionSignature = signature;
     final origin = ReplaceRuleStore.originFor(base);
-    final rules = _replaceRules.rulesFor(
-      titles: true,
-      bookTitle: base.title,
-      origin: origin,
-      excludedIds: _pausedReplaceIds.value,
-    );
+    final rules = _replaceRulesActive
+        ? _replaceRules.rulesFor(
+            titles: true,
+            bookTitle: base.title,
+            origin: origin,
+            excludedIds: _pausedReplaceIds.value,
+          )
+        : const [];
     if (rules.isEmpty) {
-      _titleProjectionCache = base;
-      return base;
+      if (!converted) {
+        _titleProjectionCache = base;
+        return base;
+      }
+      String title(String value) => ChineseConversion.apply(value, conversion);
+      _titleProjectionCache = _projectTitles(base, title);
+      return _titleProjectionCache!;
     }
-    String title(String value) => _replaceRules.applyTitle(
-      value,
-      bookTitle: base.title,
-      origin: origin,
-      excludedIds: _pausedReplaceIds.value,
+    String title(String value) => ChineseConversion.apply(
+      _replaceRules.applyTitle(
+        value,
+        bookTitle: base.title,
+        origin: origin,
+        excludedIds: _pausedReplaceIds.value,
+      ),
+      conversion,
     );
+    _titleProjectionCache = _projectTitles(base, title);
+    return _titleProjectionCache!;
+  }
+
+  Novel _projectTitles(Novel base, String Function(String) title) {
     final navigation = base.navigation;
-    final projected = Novel(
+    return Novel(
       id: base.id,
       title: base.title,
       author: base.author,
@@ -7915,8 +9703,6 @@ class _ReaderPageState extends State<ReaderPage>
             ], targets: navigation.targets),
       source: base.source,
     );
-    _titleProjectionCache = projected;
-    return projected;
   }
 
   String _displayChapterTitle(String value) {
@@ -7928,7 +9714,11 @@ class _ReaderPageState extends State<ReaderPage>
             origin: ReplaceRuleStore.originFor(_sourceBook),
             excludedIds: _pausedReplaceIds.value,
           );
-    return readerChapterDisplayName(display, display);
+    final converted = ChineseConversion.apply(
+      display,
+      _readerPreferences.chineseConversion,
+    );
+    return readerChapterDisplayName(converted, converted);
   }
 
   Future<void> _prepareBookFont() async {
@@ -7973,6 +9763,12 @@ class _ReaderPageState extends State<ReaderPage>
       <(int, int, ReaderContent, ReaderParagraphRegistry, int), Widget>{};
   Object? _paragraphWidgetSpec;
   final _paged = ReaderPagedController();
+
+  /// 已经排过版的章页数，用于估算整书页码；只保留本次阅读见过的章。
+  final _chapterPageCounts = <int, int>{};
+
+  /// 正在预下载的章节 ID，避免重复请求。
+  final _preDownloadInFlight = <int>{};
   final _verticalGlyphs = ReaderGlyphCache();
   final _selection = ReaderSelectionController();
   final _contentTapSurface = ReaderTapSurfaceController();
@@ -8251,7 +10047,8 @@ class _ReaderPageState extends State<ReaderPage>
       <int, ({Object spec, Future<_PreparedReaderChapter> request})>{};
   int _illustrationGeneration = 0;
   Object get _displaySpec => (
-    _readerRegion ?? 'CN',
+    _readerTextRegion,
+    _readerPreferences.chineseConversion.name,
     (widget.state.hiddenReaderLanguagesFor(widget.novel.id).toList()..sort())
         .join(','),
     widget.state.onlyReaderLanguageFor(widget.novel.id),
@@ -8337,6 +10134,12 @@ class _ReaderPageState extends State<ReaderPage>
   bool _chromeTarget = false;
   bool _chromeHintQueued = false;
   String? _readerRegion;
+
+  /// 显式简繁设置生效时，阅读页只走一层转换：界面区域按简体处理，
+  /// 正文与目录的简繁交给文本管线，避免与界面语言二次转换叠加。
+  String get _readerTextRegion => _readerPreferences.chineseConversion.explicit
+      ? 'CN'
+      : (_readerRegion ?? 'CN');
   late final Ticker _autoScroll;
   Timer? _autoPageTimer;
   Duration? _autoLast;
@@ -8366,7 +10169,7 @@ class _ReaderPageState extends State<ReaderPage>
     final replaceSignature = _replaceRuleSignature;
     if (replaceSignature != _replaceSignature) {
       _replaceSignature = replaceSignature;
-      _rebuildForReplaceRules();
+      _rebuildForTextPipeline();
     }
     if (!_readerPreferences.chapterEntrance) {
       _chapterRevealPending = false;
@@ -8413,7 +10216,7 @@ class _ReaderPageState extends State<ReaderPage>
     final signature = _replaceRuleSignature;
     if (signature == _replaceSignature) return;
     _replaceSignature = signature;
-    _rebuildForReplaceRules();
+    _rebuildForTextPipeline();
   }
 
   void _replaceRulesChanged() {
@@ -8421,10 +10224,14 @@ class _ReaderPageState extends State<ReaderPage>
     final signature = _replaceRuleSignature;
     if (signature == _replaceSignature) return;
     _replaceSignature = signature;
-    _rebuildForReplaceRules();
+    _rebuildForTextPipeline();
   }
 
-  void _rebuildForReplaceRules() {
+  /// 文本管线（净化替换、简繁转换）变化后重建解析缓存。
+  ///
+  /// 两者都只改显示文本，不改目录与坐标，因此复用同一套缓存失效逻辑；
+  /// 阅读位置按源字符锚点恢复。
+  void _rebuildForTextPipeline() {
     _preparedContent.clear();
     _automaticContent.clear();
     _contentLoads.clear();
@@ -9331,7 +11138,7 @@ class _ReaderPageState extends State<ReaderPage>
         return request;
       }
     }
-    final region = _readerRegion ?? 'CN';
+    final region = _readerTextRegion;
     final hidden = widget.state.hiddenReaderLanguagesFor(widget.novel.id);
     final only = widget.state.onlyReaderLanguageFor(widget.novel.id);
     late final Future<_PreparedReaderChapter> request;
@@ -9390,20 +11197,23 @@ class _ReaderPageState extends State<ReaderPage>
             : _readerDockKey.currentContext,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
-        builder: (context) => ReaderCatalogue(
-          novel: _displayBook,
-          reduceMotion: widget.state.reduceMotion,
-          currentChapter: _chapter,
-          position: _currentPosition(),
-          initialReversed: widget.state.readerPreferences.catalogueReversed,
-          onOrderChanged: (reversed) => widget.state.setReaderPreferences(
-            widget.state.readerPreferences.copyWith(
-              catalogueReversed: reversed,
+        builder: (context) => ReaderTextRegion(
+          region: _readerTextRegion,
+          child: ReaderCatalogue(
+            novel: _displayBook,
+            reduceMotion: widget.state.reduceMotion,
+            currentChapter: _chapter,
+            position: _currentPosition(),
+            initialReversed: widget.state.readerPreferences.catalogueReversed,
+            onOrderChanged: (reversed) => widget.state.setReaderPreferences(
+              widget.state.readerPreferences.copyWith(
+                catalogueReversed: reversed,
+              ),
             ),
+            cache: widget.repository is OfflineNovelRepository
+                ? (widget.repository as OfflineNovelRepository).cache
+                : null,
           ),
-          cache: widget.repository is OfflineNovelRepository
-              ? (widget.repository as OfflineNovelRepository).cache
-              : null,
         ),
       );
       if (!mounted) return;
@@ -9431,6 +11241,24 @@ class _ReaderPageState extends State<ReaderPage>
         ? source.chapters[index].id
         : null;
     final generation = ++_contentGeneration;
+    // 简繁表按需加载，加载失败时按原文渲染。
+    final conversion = _readerPreferences.chineseConversion;
+    final conversionReady = ChineseConversion.isReady(conversion);
+    await ChineseConversion.ensure(conversion);
+    if (!mounted || generation != _contentGeneration) {
+      return (content: null, error: null);
+    }
+    if (!conversionReady && ChineseConversion.isReady(conversion)) {
+      // 启动时首帧可能先按原文渲染过标题和正文，表就绪后丢弃这批缓存。
+      _preparedContent.clear();
+      _automaticContent.clear();
+      _contentLoads.clear();
+      _preparedDisplay.clear();
+      _displayLoads.clear();
+      _titleProjectionBase = null;
+      _titleProjectionCache = null;
+      _titleProjectionSignature = null;
+    }
     _illustrationsRefreshing = false;
     _chapterRevealPending = false;
     _chapterReveal.value = 1;
@@ -9534,19 +11362,36 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   String _filterReaderText(String body) {
-    if (!_replaceRulesActive) return body;
-    return _replaceRules.applyContent(
-      body,
-      bookTitle: _sourceBook.title,
-      origin: ReplaceRuleStore.originFor(_sourceBook),
-      excludedIds: _pausedReplaceIds.value,
+    var text = body;
+    if (_replaceRulesActive) {
+      text = _replaceRules.applyContent(
+        text,
+        bookTitle: _sourceBook.title,
+        origin: ReplaceRuleStore.originFor(_sourceBook),
+        excludedIds: _pausedReplaceIds.value,
+      );
+    }
+    // 简繁转换只改显示：转换表保证字长不变，段内字符偏移与原文一致。
+    final converted = ChineseConversion.apply(
+      text,
+      _readerPreferences.chineseConversion,
     );
+    return _readerPreferences.compressPunctuation
+        ? compressReaderPunctuation(converted)
+        : converted;
   }
 
   void _prefetchAdjacent() {
-    _automaticContent.removeWhere((index, _) => (index - _chapter).abs() > 1);
-    _preparedContent.removeWhere((index, _) => (index - _chapter).abs() > 1);
-    _preparedDisplay.removeWhere((index, _) => (index - _chapter).abs() > 1);
+    final preferences = _readerPreferences;
+    final ahead = preferences.preDownloadAhead.clamp(0, 20);
+    final behind = preferences.preDownloadBehind.clamp(0, 10);
+    final keep = 1 + math.max(ahead, behind);
+    _automaticContent.removeWhere(
+      (index, _) => (index - _chapter).abs() > keep,
+    );
+    _preparedContent.removeWhere((index, _) => (index - _chapter).abs() > keep);
+    _preparedDisplay.removeWhere((index, _) => (index - _chapter).abs() > keep);
+    _preDownloadAround(ahead, behind);
     // The continuous view owns its next/previous slots and inline retry state.
     if (!_paginated) {
       _scrollStream.prepareAdjacent();
@@ -9575,6 +11420,45 @@ class _ReaderPageState extends State<ReaderPage>
           }
         }, onError: (Object _) {}),
       );
+    }
+  }
+
+  /// 预下载正文：只抓文本写进离线缓存，不做分页。
+  ///
+  /// 并发上限 4；换章会让本轮失效；离线、本地书和没有稳定章节 ID 的情况跳过。
+  /// 失败静默处理，下一次翻页重试。
+  void _preDownloadAround(int ahead, int behind) {
+    if (ahead <= 0 && behind <= 0) return;
+    final repository = widget.repository;
+    if (repository is! OfflineNovelRepository) return;
+    if (repository.offline || isLocalBook(widget.novel.id)) return;
+    final chapters = _sourceBook.chapters;
+    final generation = _contentGeneration;
+    for (final index in preDownloadTargets(
+      chapter: _chapter,
+      chapterCount: chapters.length,
+      ahead: ahead,
+      behind: behind,
+    )) {
+      final chapter = chapters[index];
+      if (chapter.id <= 0) continue;
+      if (_preDownloadInFlight.length >= 4) return;
+      if (!_preDownloadInFlight.add(chapter.id)) continue;
+      unawaited(() async {
+        try {
+          final saved = await repository.cache.readChapter(
+            widget.novel.id,
+            chapter.id,
+          );
+          if (saved != null && saved.isNotEmpty) return;
+          if (!mounted || generation != _contentGeneration) return;
+          await repository.chapterContent(widget.novel.id, chapter);
+        } catch (_) {
+          // 预取失败不影响当前阅读。
+        } finally {
+          _preDownloadInFlight.remove(chapter.id);
+        }
+      }());
     }
   }
 
@@ -9982,7 +11866,7 @@ class _ReaderPageState extends State<ReaderPage>
         ),
       );
       final localized = await placed.localizedAsync(
-        Locale('zh', _readerRegion ?? 'CN'),
+        Locale('zh', _readerTextRegion),
       );
       final content = localized.withHiddenLanguages(
         widget.state.hiddenReaderLanguagesFor(widget.novel.id),
@@ -10046,6 +11930,7 @@ class _ReaderPageState extends State<ReaderPage>
         localLayout: LocalImageLayout.fromParagraph(paragraphs[index]),
         fontSize: MediaQuery.textScalerOf(context).scale(style.fontSize ?? 19),
         sizedFrame: sizedImage,
+        maxHeightRatio: _readerPreferences.imageMaxHeightRatio,
         onOpen: switch (_readerPreferences.imageTap) {
           ReaderImageTap.none => null,
           ReaderImageTap.switchChrome => () {
@@ -10066,14 +11951,23 @@ class _ReaderPageState extends State<ReaderPage>
         },
       );
       final placement = source?.placementIds[index];
-      return placement == null
+      // 夜间插图按偏好压暗或反色，避免夜读时白底图刺眼。
+      final nightFilter = _readerPreferences.imageNightFilter(
+        _readerPreferences.usesNight(
+          Theme.of(context).brightness == Brightness.dark,
+        ),
+      );
+      final filtered = nightFilter == null
           ? image
+          : ColorFiltered(colorFilter: nightFilter, child: image);
+      return placement == null
+          ? filtered
           : GestureDetector(
               onLongPress: () {
                 AppHaptics.play(context, HapticCue.longPress);
                 _removePlacedIllustration(placement);
               },
-              child: image,
+              child: filtered,
             );
     }
     if (paragraphs[index].trim() == '[插图]') {
@@ -10501,6 +12395,7 @@ class _ReaderPageState extends State<ReaderPage>
 
   void _pagedReady() {
     if (!mounted || !_paginated || !_paged.ready) return;
+    if (_paged.pageCount > 0) _chapterPageCounts[_chapter] = _paged.pageCount;
     final saved = _restorePending;
     _restoreAlignStart = false;
     _restorePending = null;
@@ -11092,11 +12987,18 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void _applyReaderPreferences(ReaderPreferences value, bool persist) {
-    final changesLayout = value.layoutKey != _readerPreferences.layoutKey;
+    final previous = _readerPreferences;
+    final changesLayout = value.layoutKey != previous.layoutKey;
     if (changesLayout) {
       final position = _currentPosition();
       if (position != null) _prepareRestore(position);
     }
+    final changesConversion =
+        value.chineseConversion != previous.chineseConversion;
+    final changesPreDownload =
+        value.preDownloadAhead != previous.preDownloadAhead ||
+        value.preDownloadBehind != previous.preDownloadBehind;
+    if (changesPreDownload) _prefetchAdjacent();
     unawaited(
       widget.state
           .setReaderPreferences(
@@ -11104,6 +13006,12 @@ class _ReaderPageState extends State<ReaderPage>
             persist: persist,
             bookId: widget.novel.id,
           )
+          .then((_) async {
+            if (!mounted || !changesConversion) return;
+            // 表未就绪时先按原文显示，加载完成后重建一次。
+            await ChineseConversion.ensure(value.chineseConversion);
+            if (mounted) _rebuildForTextPipeline();
+          })
           .catchError((Object _) {
             if (mounted) {
               _restoring = false;
@@ -11414,7 +13322,7 @@ class _ReaderPageState extends State<ReaderPage>
         widget.novel.id,
         chapterId: _sourceBook.chapters[_chapter].id,
       ),
-    ).localized(Locale('zh', _readerRegion ?? 'CN'));
+    ).localized(Locale('zh', _readerTextRegion));
     final content = localized.withHiddenLanguages(
       widget.state.hiddenReaderLanguagesFor(widget.novel.id),
       onlyLanguage: widget.state.onlyReaderLanguageFor(widget.novel.id),
@@ -11900,17 +13808,22 @@ class _ReaderPageState extends State<ReaderPage>
     _layoutTypeface = _readerFontId;
     final appTheme = Theme.of(context);
     final appDark = appTheme.brightness == Brightness.dark;
-    return PopScope<void>(
-      canPop: _allowExit,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _requestExit();
-      },
-      child: ReaderAppearance(
-        state: widget.state,
-        bookId: widget.novel.id,
-        appTheme: appTheme,
-        child: Builder(
-          builder: (context) => _readerScaffold(context, chapter, appDark),
+    // 阅读页内部的界面文字跟随有效区域：显式简繁时用简体区域，避免 AppText
+    // 再按香港/台湾区域转换一次，正文与目录只保留文本管线这一层转换。
+    return ReaderTextRegion(
+      region: _readerTextRegion,
+      child: PopScope<void>(
+        canPop: _allowExit,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _requestExit();
+        },
+        child: ReaderAppearance(
+          state: widget.state,
+          bookId: widget.novel.id,
+          appTheme: appTheme,
+          child: Builder(
+            builder: (context) => _readerScaffold(context, chapter, appDark),
+          ),
         ),
       ),
     );
@@ -12051,6 +13964,77 @@ class _ReaderPageState extends State<ReaderPage>
     ),
   );
 
+  /// 人工修正当前章节的正文：只对已缓存的章节开放，保存后重新加载本章。
+  Future<void> _editChapterContent() async {
+    final repository = widget.repository;
+    final book = _sourceBook;
+    final content = _currentContent;
+    if (content == null || book.chapters.isEmpty) return;
+    if (repository is! OfflineNovelRepository) {
+      showNovelFeedback(context, '本地书籍请到「本地书库」编辑', haptic: HapticCue.error);
+      return;
+    }
+    final chapter = book.chapters[_chapter];
+    final cached =
+        repository.cache.book(book.id)?.chapterIds.contains(chapter.id) ??
+        false;
+    if (!cached) {
+      showNovelFeedback(context, '本章尚未缓存，先缓存本章再编辑');
+      return;
+    }
+    final paragraphs = await showJellySheet<List<String>>(
+      context: context,
+      reduceMotion: widget.state.reduceMotion,
+      heightFactor: .9,
+      builder: (_) => ReaderContentEditor(
+        chapterTitle: chapter.title,
+        paragraphs: content.paragraphs,
+      ),
+    );
+    if (paragraphs == null || !mounted) return;
+    final saved = await repository.saveEditedChapter(
+      book.id,
+      chapter.id,
+      paragraphs,
+    );
+    if (!mounted) return;
+    if (!saved) {
+      showNovelFeedback(context, '保存失败，请重试', haptic: HapticCue.error);
+      return;
+    }
+    showNovelFeedback(context, '已保存本章正文');
+    final future = _loadContent(refresh: true);
+    setState(() => _content = future);
+    await future;
+  }
+
+  /// 只缓存当前这一章：阅读中遇到需要留存的章节时不必回书架。
+  void _cacheCurrentChapter() {
+    final repository = widget.repository;
+    final book = _sourceBook;
+    if (repository is! OfflineNovelRepository) {
+      showNovelFeedback(context, '本地书籍无需缓存', haptic: HapticCue.error);
+      return;
+    }
+    if (book.chapters.isEmpty) return;
+    final chapter = book.chapters[_chapter];
+    final cached =
+        repository.cache.book(book.id)?.chapterIds.contains(chapter.id) ??
+        false;
+    if (cached) {
+      showNovelFeedback(context, '「${chapter.title}」已在缓存中');
+      return;
+    }
+    // 单章任务会和整本任务共用同一条队列；已有任务在跑时直接提示。
+    if (repository.jobFor(book.id)?.active == true) {
+      showNovelFeedback(context, '正在缓存这本书，稍等片刻');
+      return;
+    }
+    AppHaptics.play(context, HapticCue.action);
+    repository.download(book, chapterIds: {chapter.id});
+    showNovelFeedback(context, '正在缓存「${chapter.title}」');
+  }
+
   Future<void> _readerSwitchSource() async {
     final repository = widget.repository;
     final library = repository is OfflineNovelRepository
@@ -12140,22 +14124,39 @@ class _ReaderPageState extends State<ReaderPage>
     ReaderMoreEntry(id: 'source', label: '换源', icon: CupertinoIcons.arrow_swap),
     ReaderMoreEntry(
       id: 'refresh',
-      label: '刷新',
+      label: '重载本章',
       icon: CupertinoIcons.arrow_clockwise,
     ),
     ReaderMoreEntry(id: 'find', label: '查找', icon: CupertinoIcons.search),
+    ReaderMoreEntry(
+      id: 'cacheChapter',
+      label: '缓存本章',
+      icon: CupertinoIcons.arrow_down_doc,
+      pinnable: false,
+    ),
+    ReaderMoreEntry(
+      id: 'editContent',
+      label: '编辑正文',
+      icon: CupertinoIcons.pencil,
+      pinnable: false,
+    ),
     ReaderMoreEntry(id: 'night', label: '深浅色', icon: CupertinoIcons.moon),
     ReaderMoreEntry(id: 'settings', label: '设置', icon: CupertinoIcons.gear),
   ];
 
   List<String> get _dockActionIds {
-    final known = _readerDockCatalog.map((entry) => entry.id).toSet();
+    // 只有可固定的条目能进底部栏；一次性动作（缓存本章、编辑正文）即便
+    // 出现在旧记录里也会被丢掉。
+    final known = {
+      for (final entry in _readerDockCatalog)
+        if (entry.pinnable) entry.id,
+    };
     final picked = [
       for (final id in _readerPreferences.dockActions)
         if (known.contains(id)) id,
     ];
     if (picked.isEmpty) return ReaderPreferences.defaultDockActions;
-    return picked.take(6).toList();
+    return picked.take(ReaderPreferences.maxDockActions).toList();
   }
 
   Widget _buildDockAction(BuildContext context, String id) {
@@ -12193,7 +14194,7 @@ class _ReaderPageState extends State<ReaderPage>
         return _readerAction(
           key: const ValueKey('reader-dock-refresh'),
           icon: CupertinoIcons.arrow_clockwise,
-          label: '刷新',
+          label: '重载本章',
           onPressed: _ready ? _refreshChapterBody : null,
         );
       case 'reviews':
@@ -12209,6 +14210,20 @@ class _ReaderPageState extends State<ReaderPage>
           icon: CupertinoIcons.search,
           label: '查找',
           onPressed: _ready ? _findInChapter : null,
+        );
+      case 'cacheChapter':
+        return _readerAction(
+          key: const ValueKey('reader-dock-cache-chapter'),
+          icon: CupertinoIcons.arrow_down_doc,
+          label: '缓存本章',
+          onPressed: _sourceBook.chapters.isEmpty ? null : _cacheCurrentChapter,
+        );
+      case 'editContent':
+        return _readerAction(
+          key: const ValueKey('reader-dock-edit-content'),
+          icon: CupertinoIcons.pencil,
+          label: '编辑正文',
+          onPressed: _ready ? _editChapterContent : null,
         );
       case 'night':
         final dark = _readerPreferences.usesNight(
@@ -12667,7 +14682,9 @@ class _ReaderPageState extends State<ReaderPage>
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: DockLayout.widthFor(
-                        dockIds.length.clamp(1, 6).toInt(),
+                        dockIds.length
+                            .clamp(1, ReaderPreferences.maxDockActions)
+                            .toInt(),
                       ),
                     ),
                     child: GlassMenuAnchor(
@@ -12942,6 +14959,35 @@ class _ReaderPageState extends State<ReaderPage>
     if (mounted) setState(() => _reviewRevision++);
   }
 
+  /// 页眉页脚上下文：章序、章内页码、阅读进度与整书页码估算统一在这里填充。
+  ReaderTipContext _tipContext(
+    NovelChapter chapter, {
+    int pageIndex = 0,
+    int pageCount = 0,
+  }) {
+    final chapters = _sourceBook.chapters.length;
+    final estimate = estimateWholeBookPage(
+      chapterIndex: _chapter,
+      chapterCount: chapters,
+      pageInChapter: pageIndex,
+      currentPages: pageCount,
+      knownPages: _chapterPageCounts,
+    );
+    return ReaderTipContext(
+      bookName: readerBookDisplayName(widget.novel.title),
+      chapterTitle: readerChapterHeadingText(chapter.title),
+      chapterIndex: _chapter,
+      chapterCount: chapters,
+      pageIndex: pageIndex,
+      pageCount: pageCount,
+      readProgress: chapters == 0
+          ? ''
+          : '${((_chapter + 1) * 100 / chapters).round()}%',
+      wholeBookPage: estimate.page,
+      wholeBookPageCount: estimate.total,
+    );
+  }
+
   Widget _readerScrollInformation(
     NovelChapter chapter, {
     bool footer = false,
@@ -12962,17 +15008,13 @@ class _ReaderPageState extends State<ReaderPage>
       final headerLine =
           MediaQuery.textScalerOf(context).scale(preferences.statusFontSize) *
           1.4;
-      final tipBase = ReaderTipContext(
-        bookName: readerBookDisplayName(widget.novel.title),
-        chapterTitle: readerChapterHeadingText(chapter.title),
-        readProgress: _sourceBook.chapters.isEmpty
-            ? ''
-            : '${((_chapter + 1) * 100 / _sourceBook.chapters.length).round()}%',
-      );
-      final tipInfoStyle = TextStyle(
-        fontSize: preferences.statusFontSize,
-        height: 1.3,
-        color: preferences.chromeForeground(dark),
+      final tipBase = _tipContext(chapter);
+      final tipInfoStyle = preferences.styleTip(
+        TextStyle(
+          fontSize: preferences.statusFontSize,
+          height: 1.3,
+          color: preferences.chromeForeground(dark),
+        ),
       );
       return Positioned(
         top: footer
@@ -13010,17 +15052,24 @@ class _ReaderPageState extends State<ReaderPage>
                     ),
                     child: ReaderTipStrip(
                       key: const ValueKey('reader-scroll-header-tip'),
-                      tips: ReaderPreferences.fixedHeaderTips,
+                      tips: preferences.hasCustomHeaderTips
+                          ? preferences.headerTips
+                          : ReaderPreferences.fixedHeaderTips,
                       baseContext: tipBase,
                       style: tipInfoStyle,
+                      divider: preferences.tipDivider,
                     ),
                   )
                 : ReaderTipStrip(
                     key: const ValueKey('reader-scroll-footer-tip'),
-                    tips: ReaderPreferences.fixedFooterTips,
+                    tips: preferences.hasCustomFooterTips
+                        ? preferences.footerTips
+                        : ReaderPreferences.fixedFooterTips,
                     baseContext: tipBase,
                     style: tipInfoStyle,
-                    equalSlots: true,
+                    divider: preferences.tipDivider,
+                    dividerOnTop: true,
+                    centeredMiddle: true,
                   ),
           ),
         ),
@@ -13224,6 +15273,25 @@ class _ReaderPageState extends State<ReaderPage>
             ),
           _readerScrollInformation(chapter),
           _readerScrollInformation(chapter, footer: true),
+          // 听书进行中时浮在正文上方；控件收起也保留，方便随时暂停或停止。
+          if (_listening case final listening?)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom:
+                  readerDockBottomPadding(context) +
+                  DockLayout.heightOf(context) +
+                  8,
+              child: IgnorePointer(
+                ignoring: false,
+                child: ListeningMiniBar(
+                  key: const ValueKey('listening-mini-bar'),
+                  controller: listening,
+                  reduceMotion: widget.state.reduceMotion,
+                  onOpenPanel: _listen,
+                ),
+              ),
+            ),
           Positioned(top: 0, left: 0, right: 0, child: _readerHeader(context)),
           Align(
             alignment: Alignment.bottomCenter,
@@ -13254,59 +15322,76 @@ class _ReaderPageState extends State<ReaderPage>
     double fontSize = 19,
     bool continuation = false,
     bool showTitle = true,
-  }) => Padding(
-    padding: EdgeInsets.fromLTRB(
-      prefs.leftMargin,
-      (continuation ? 24 : 0) + (prefs.showTitle ? prefs.titleTopSpacing : 0),
-      prefs.rightMargin,
-      prefs.showTitle ? prefs.titleBottomSpacing : 0,
+  }) => Semantics(
+    header: true,
+    label: readerSpokenChapter(
+      title: _displayBook.readingTitleFor(index),
+      index: index,
+      count: _displayBook.chapters.length,
     ),
-    child: Column(
-      crossAxisAlignment: prefs.titlePosition == ReaderTitlePosition.center
-          ? CrossAxisAlignment.center
-          : CrossAxisAlignment.start,
-      children: [
-        Align(
-          alignment: prefs.titlePosition == ReaderTitlePosition.center
-              ? Alignment.center
-              : Alignment.centerLeft,
-          child: AppText(
-            _authoredDirectory
-                ? '目录 ${_sourceBook.directoryIndexFor(index) + 1} / ${_sourceBook.directory.length}'
-                : readerChapterLabel(
-                    _displayBook.readingTitleFor(index),
-                    readerIsSectionTitle(_displayBook.readingTitleFor(index))
-                        ? ''
-                        : '第 ${index + 1} 章',
-                  ),
-            style: TextStyle(
-              color: prefs.foreground(dark).withValues(alpha: .85),
-              fontSize: (fontSize * .72).clamp(12.0, 20.0),
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
-        if (showTitle && prefs.showTitle) ...[
-          const SizedBox(height: 12),
-          AppText(
-            _displayChapterTitle(
-              readerChapterDisplayName(
-                _displayBook.readingTitleFor(index),
-                _displayBook.readingTitleFor(index),
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        prefs.leftMargin,
+        (continuation ? 24 : 0) + (prefs.showTitle ? prefs.titleTopSpacing : 0),
+        prefs.rightMargin,
+        prefs.showTitle ? prefs.titleBottomSpacing : 0,
+      ),
+      child: Column(
+        crossAxisAlignment: prefs.titlePosition == ReaderTitlePosition.center
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          Align(
+            alignment: prefs.titlePosition == ReaderTitlePosition.center
+                ? Alignment.center
+                : Alignment.centerLeft,
+            child: AppText(
+              _authoredDirectory
+                  ? '目录 ${_sourceBook.directoryIndexFor(index) + 1} / ${_sourceBook.directory.length}'
+                  : readerChapterLabel(
+                      _displayBook.readingTitleFor(index),
+                      readerIsSectionTitle(_displayBook.readingTitleFor(index))
+                          ? ''
+                          : '第 ${index + 1} 章',
+                    ),
+              style: TextStyle(
+                color: prefs.foreground(dark).withValues(alpha: .85),
+                fontSize: (fontSize * .72).clamp(12.0, 20.0),
+                fontWeight: FontWeight.w500,
               ),
             ),
-            key: ValueKey(
-              index == _chapter
-                  ? 'reader-chapter-title'
-                  : 'reader-chapter-title-$index',
-            ),
-            textAlign: prefs.titleTextAlign,
-            style: prefs.titleStyle(
-              TextStyle(color: prefs.foreground(dark), fontSize: fontSize),
-            ),
           ),
+          if (showTitle && prefs.showTitle) ...[
+            const SizedBox(height: 12),
+            AppText(
+              _displayChapterTitle(
+                readerChapterDisplayName(
+                  _displayBook.readingTitleFor(index),
+                  _displayBook.readingTitleFor(index),
+                ),
+              ),
+              key: ValueKey(
+                index == _chapter
+                    ? 'reader-chapter-title'
+                    : 'reader-chapter-title-$index',
+              ),
+              textAlign: prefs.titleTextAlign,
+              style: prefs.titleStyle(
+                TextStyle(color: prefs.foreground(dark), fontSize: fontSize),
+              ),
+            ),
+            if (prefs.titleDivider)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Container(
+                  width: 26,
+                  height: 1,
+                  color: prefs.foreground(dark).withValues(alpha: .32),
+                ),
+              ),
+          ],
         ],
-      ],
+      ),
     ),
   );
 
@@ -13433,7 +15518,12 @@ class _ReaderPageState extends State<ReaderPage>
               registry: registry,
               index: index,
               textOffset: prefs.indent ? readerIndentLength : 0,
-              child: prose,
+              // 正文自绘，读屏拿不到文字；按段落给一份可朗读的语义标签。
+              child: Semantics(
+                container: true,
+                label: readerSpokenParagraph(paragraphs[index]),
+                child: prose,
+              ),
             ),
     );
     if (_paragraphWidgets.length >= 96) {
@@ -13707,23 +15797,25 @@ class _ReaderPageState extends State<ReaderPage>
             // including the theme's leading distribution and fallback metrics.
             // Android emoji/CJK fallback otherwise makes the final line taller
             // than the fragment measured with a standalone partial TextStyle.
-            final paragraphStyle = DefaultTextStyle.of(context).style
-                .merge(
-                  TextStyle(
-                    fontFamily: _readerFontFamily ?? 'Roboto',
-                    fontFamilyFallback: widget.state
-                        .readerFallbackFontFamiliesFor(widget.novel.id),
-                    fontSize: _fontSize,
-                    height: _lineHeight,
-                    letterSpacing: prefs.letterSpacing,
-                    fontWeight: prefs.textWeight.weight,
-                    fontStyle: prefs.italic
-                        ? FontStyle.italic
-                        : FontStyle.normal,
-                    color: prefs.foreground(dark),
-                  ),
-                )
-                .copyWith(inherit: false);
+            final paragraphStyle = prefs.applyTextEffects(
+              DefaultTextStyle.of(context).style
+                  .merge(
+                    TextStyle(
+                      fontFamily: _readerFontFamily ?? 'Roboto',
+                      fontFamilyFallback: widget.state
+                          .readerFallbackFontFamiliesFor(widget.novel.id),
+                      fontSize: _fontSize,
+                      height: _lineHeight,
+                      letterSpacing: prefs.letterSpacing,
+                      fontWeight: prefs.textWeight.weight,
+                      fontStyle: prefs.italic
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: prefs.foreground(dark),
+                    ),
+                  )
+                  .copyWith(inherit: false),
+            );
             final rowSpec = (
               _contentGeneration,
               paragraphStyle,
@@ -13835,6 +15927,22 @@ class _ReaderPageState extends State<ReaderPage>
                                     pageTitle(chapterIndex, anchor),
                                     chapterIndex + 1,
                                   ),
+                              refineTipContext: (base) {
+                                final chapters = _sourceBook.chapters.length;
+                                final estimate = estimateWholeBookPage(
+                                  chapterIndex: chapterIndex,
+                                  chapterCount: chapters,
+                                  pageInChapter: base.pageIndex,
+                                  currentPages: base.pageCount,
+                                  knownPages: _chapterPageCounts,
+                                );
+                                return base.copyWith(
+                                  chapterIndex: chapterIndex,
+                                  chapterCount: chapters,
+                                  wholeBookPage: estimate.page,
+                                  wholeBookPageCount: estimate.total,
+                                );
+                              },
                               position: _restorePending,
                               preservePositionStart: _restoreAlignStart,
                               padding: pagedPadding,
@@ -14105,12 +16213,16 @@ class _ReaderPageState extends State<ReaderPage>
             : _readerDockKey.currentContext,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
-        builder: (sheet) => ReaderSearchPanel(
-          content: content,
-          novel: _sourceBook,
-          repository: widget.repository,
-          locale: Locale('zh', _readerRegion ?? 'CN'),
-          wholeBook: wholeBook,
+        builder: (sheet) => ReaderTextRegion(
+          region: _readerTextRegion,
+          child: ReaderSearchPanel(
+            content: content,
+            novel: _sourceBook,
+            repository: widget.repository,
+            locale: Locale('zh', _readerTextRegion),
+            wholeBook: wholeBook,
+            transform: _filterReaderText,
+          ),
         ),
       );
       if (!mounted || result == null || generation != _contentGeneration) {

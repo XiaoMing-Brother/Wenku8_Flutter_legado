@@ -11,6 +11,7 @@ class ReaderPaperClock extends ChangeNotifier {
     animation.addListener(_tick);
   }
   final Animation<double> animation;
+
   double _touchY = .5;
   set touchY(double value) {
     final next = value.clamp(0.0, 1.0);
@@ -25,15 +26,20 @@ class ReaderPaperClock extends ChangeNotifier {
     notifyListeners();
   }
 
-  ReaderPaperGeometry geometry(Size size, double gap) =>
-      _cached?.size == size && _cached?.gap == gap
-      ? _cached!
-      : (_cached = ReaderPaperGeometry(
-          size: size,
-          gap: gap,
-          progress: animation.value.clamp(0.0, 1.0),
-          touchY: _touchY,
-        ));
+  ReaderPaperGeometry geometry(Size size, double gap) {
+    final cached = _cached;
+    if (cached != null && cached.size == size && cached.gap == gap) {
+      return cached;
+    }
+    final progress = animation.value.clamp(0.0, 1.0);
+    return _cached = ReaderPaperGeometry(
+      size: size,
+      gap: gap,
+      progress: progress,
+      touchY: _touchY,
+    );
+  }
+
   @override
   void dispose() {
     animation.removeListener(_tick);
@@ -60,6 +66,7 @@ class ReaderSpineTurn extends StatefulWidget {
   });
   final Animation<double> animation;
   final ReaderPaperClock? clock;
+
   final bool active, incoming, left, fromRight, single;
   final double gap;
   final Color paper;
@@ -196,9 +203,7 @@ class ReaderPaperPainter extends SnapshotPainter {
       canvas.drawPath(
         _path(obstruction, size).shift(Offset(_sign * geometry.lift * 3, 1)),
         Paint()
-          ..color = const Color(
-            0xff000000,
-          ).withValues(alpha: .20 * geometry.lift)
+          ..color = const Color(0xff000000).withValues(alpha: .20 * geometry.lift)
           ..maskFilter = MaskFilter.blur(
             BlurStyle.normal,
             3 + geometry.lift * 5,
@@ -255,6 +260,7 @@ class ReaderPaperPainter extends SnapshotPainter {
         geometry.front.outline,
         geometry.back.outline,
       );
+      if (visible.getBounds().isEmpty) return;
       canvas.save();
       canvas.clipPath(visible);
       _paintFace(
@@ -294,12 +300,14 @@ class ReaderPaperPainter extends SnapshotPainter {
     required double lift,
     required Size size,
   }) {
+    Color shadeFor(double normal) => const Color(0xff000000);
+
     Int32List colors(ReaderPaperMesh mesh, bool ink) => Int32List.fromList([
       for (final normal in mesh.normals)
         if (ink)
           Color.lerp(
                 const Color(0xffffffff),
-                const Color(0xff000000),
+                shadeFor(normal),
                 (1 - normal.abs()) * .18 * lift,
               )!
               .withValues(alpha: back && config.single ? .075 * lift : 1)
@@ -307,7 +315,7 @@ class ReaderPaperPainter extends SnapshotPainter {
         else
           Color.lerp(
             config.paper,
-            const Color(0xff000000),
+            shadeFor(normal),
             (1 - normal.abs()) * .18 * lift,
           )!.toARGB32(),
     ]);

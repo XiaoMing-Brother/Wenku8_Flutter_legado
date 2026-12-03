@@ -41,6 +41,9 @@ bool bookshelfMatchesCategory(
   String? category,
 }) {
   final selected = category ?? state.organization.shelfSelected;
+  if (LocalLibraryPreferences.categoryTag(selected) case final tag?) {
+    return state.bookOverrides.tagsOf(id).contains(tag);
+  }
   if (LocalLibraryPreferences.categoryAuthor(selected) case final author?) {
     return LocalLibraryPreferences.authorName(
           (book ?? state.cachedNovel(id))?.author ?? '',

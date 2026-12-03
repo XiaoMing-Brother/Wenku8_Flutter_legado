@@ -137,8 +137,42 @@ class ListeningStore {
     );
   }, '分语言音色保存失败');
 
-  Future<void> saveVoice(SpeechVoice voice) {
-    if (!voice.availableForListening) {
+  /// 对话段落使用的独立音色；为空表示与旁白共用主音色。
+  SpeechVoice? dialogueVoice(SpeechVoice preferred) {
+    try {
+      final raw = preferences.getString(_dialogueScope(preferred));
+      if (raw == null) return null;
+      final voice = SpeechVoice.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      // 只接受同一个引擎里的可用音色，避免跨引擎切换破坏缓存与语种匹配。
+      if (!voice.availableForListening ||
+          voice.id == '@default' ||
+          voice.source != preferred.source ||
+          voice.engine != preferred.engine) {
+        return null;
+      }
+      return voice;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveDialogueVoice(SpeechVoice preferred, SpeechVoice? voice) =>
+      _write(
+        () => voice == null
+            ? preferences.remove(_dialogueScope(preferred))
+            : preferences.setString(
+                _dialogueScope(preferred),
+                jsonEncode(voice.toJson()),
+              ),
+        '对话音色保存失败',
+      );
+
+  String _dialogueScope(SpeechVoice voice) =>
+      'listening.dialogueVoice.v1.${voice.source.name}.${Uri.encodeComponent(voice.engine ?? '')}';
+
+  Future<void> saveVoice(SpeechVoice voice) {    if (!voice.availableForListening) {
       return Future.error(const SpeechFailure('请选择可用的朗读引擎'));
     }
     return _write(

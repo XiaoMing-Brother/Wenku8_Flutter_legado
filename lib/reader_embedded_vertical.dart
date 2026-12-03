@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'reader_content.dart';
+import 'reader_illustrations.dart';
 import 'reader_rich_content.dart';
 import 'reader_pagination.dart';
 import 'reader_preferences.dart';
@@ -157,6 +158,23 @@ class _ReaderEmbeddedVerticalState extends State<ReaderEmbeddedVertical> {
                                 behavior: HitTestBehavior.opaque,
                                 onTap: () => widget.onNote(glyph.note!),
                                 child: const SizedBox.expand(),
+                              ),
+                            ),
+                        // 竖排的行内图：占位符沿列方向占了一格，按该格的高度绘制。
+                        for (final glyph in page.glyphs)
+                          if (widget.format.inlineImageAt(glyph.sourceStart)
+                              case final image? when
+                                  glyph.text == readerInlineImagePlaceholder)
+                            Positioned.fromRect(
+                              rect: glyph.rect,
+                              child: FittedBox(
+                                fit: BoxFit.contain,
+                                child: ReaderIllustration(
+                                  url: image.url,
+                                  fontSize: MediaQuery.textScalerOf(
+                                    context,
+                                  ).scale(widget.style.fontSize ?? 19),
+                                ),
                               ),
                             ),
                       ],

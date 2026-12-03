@@ -8,13 +8,116 @@ import 'local_platform.dart';
 import 'reader_status.dart';
 import 'reader_tip.dart';
 
+/// 三槽的宽度结果：每槽要么固定宽度（[fixed] 非空），要么按 [flex] 分剩余宽度。
+///
+/// 由 [layoutReaderSlots] 纯计算得出，阅读页与设置面板预览共用同一套规则。
+class ReaderSlotLayout {
+  const ReaderSlotLayout({required this.fixed, required this.flex});
+
+  /// 非空表示该槽按这个宽度排版；`null` 表示按 [flex] 分剩余宽度。
+  final List<double?> fixed;
+
+  /// 弹性槽的比例，固定宽槽填 0。
+  final List<int> flex;
+}
+
+/// 单槽在「不换行、不压缩」时的自然宽度：电池按图形尺寸，其余按文字实测。
+double measureReaderTipWidth(
+  ReaderTip tip,
+  ReaderTipContext tipContext,
+  TextStyle style,
+  TextScaler textScaler,
+) {
+  if (tip.value == ReaderTipValue.none) return 0;
+  if (tip.value == ReaderTipValue.battery) {
+    if (!tipContext.hasBattery) return 0;
+    return ReaderBatteryMeter.metricsFor(style, textScaler).width;
+  }
+  final text = tip.format(tipContext);
+  if (text.isEmpty) return 0;
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: TextDirection.ltr,
+    maxLines: 1,
+  )..layout();
+  final width = painter.width;
+  painter.dispose();
+  return width.isFinite ? width.clamp(4.0, 4000.0) : 4;
+}
+
+/// 三槽宽度规则。
+///
+/// - [centeredMiddle] 为真（页脚）：左右两槽取「两侧自然宽的较大者」、最多各占
+///   1/3，中间槽吃掉剩余宽度。书名的框因此始终以页面中线对称，又不会像三等分
+///   那样不管左右写了什么，一进来就先被压掉三分之二。
+/// - 页眉：按自然宽比例分配；总宽放不下时把左 / 右里**较短的那一侧**钉在自然宽
+///   （时间、页码、进度这类信息压掉半个字符就读不出来），亏空全部由长槽承担，
+///   避免页眉右槽显示成「09:…」。
+ReaderSlotLayout layoutReaderSlots({
+  required List<double> natural,
+  required double available,
+  required bool centeredMiddle,
+}) {
+  assert(natural.length == 3);
+  final total = natural[0] + natural[1] + natural[2];
+  if (centeredMiddle) {
+    final sides = math.max(natural[0], natural[2]);
+    final cap = available.isFinite && available > 0 ? available / 3 : sides;
+    final side = math.min(sides, cap);
+    return ReaderSlotLayout(fixed: [side, null, side], flex: const [0, 1, 0]);
+  }
+  final crowded = available.isFinite && total > available;
+  // 只保护「不更长的那一侧」：时间、页码这类信息被压掉半个字符就读不出来，而
+  // 章节名、书名被压只是尾部省略。旧实现用 `min(72, 0.22·W)` 当阈值，窄页宽
+  // （W < 300）时「09:41」也会越过阈值，结果两槽一起被压、时间变成「09:…」。
+  bool sidePinnable(int index) {
+    final slot = natural[index];
+    if (slot <= 0) return false;
+    final other = index == 0 ? natural[2] : natural[0];
+    if (slot > other) return false;
+    if (slot > available * .55) return false;
+    // 两侧一样短时只钉右槽，避免把宽度全让给两侧、中间饿成 0。
+    return !(slot == other && index == 0);
+  }
+
+  // 两侧都装得下（含中间至少留 20%）时一起钉住，中间仍按比例拿剩余。
+  final pinBothSides =
+      natural[0] > 0 &&
+      natural[2] > 0 &&
+      natural[0] + natural[2] <= available * .8;
+  bool pinned(int index) {
+    if (!crowded || index == 1) return false;
+    return pinBothSides ? natural[index] > 0 : sidePinnable(index);
+  }
+
+  var pinnedCount = 0;
+  var flexibleTotal = 0.0;
+  for (var i = 0; i < 3; i++) {
+    if (pinned(i)) {
+      pinnedCount++;
+    } else {
+      flexibleTotal += natural[i];
+    }
+  }
+  final flex = <int>[
+    for (var i = 0; i < 3; i++) math.max(1, natural[i].round()),
+  ];
+  if (pinnedCount > 0 && flexibleTotal > 0) {
+    return ReaderSlotLayout(
+      fixed: [for (var i = 0; i < 3; i++) pinned(i) ? natural[i] : null],
+      flex: [for (var i = 0; i < 3; i++) pinned(i) ? 0 : flex[i]],
+    );
+  }
+  return ReaderSlotLayout(fixed: const [null, null, null], flex: flex);
+}
+
 /// 页眉 / 页脚的三槽信息条（左 / 中 / 右）。
 ///
-/// 每槽一个 [ReaderTip]，空槽（[ReaderTipValue.none]）不显示文字。三槽始终等分，
-/// 保证左右两槽在有无中间内容时位置稳定；文本单行、超出省略。
+/// 每槽一个 [ReaderTip]，空槽（[ReaderTipValue.none]）不显示文字；文本单行、
+/// 超出省略。宽度规则见 [layoutReaderSlots]。
 ///
-/// 这是渲染原语：由阅读页在 `hasCustomHeaderFooter` 为真时插入，
-/// 为假时保持原有状态行，不改变现有观感。
+/// 这是渲染原语：由阅读页在 `hasCustomHeaderTips` / `hasCustomFooterTips`
+/// 为真时插入，为假时保持原有状态行，各区互不影响。
 class ReaderInfoStrip extends StatelessWidget {
   const ReaderInfoStrip({
     super.key,
@@ -22,7 +125,7 @@ class ReaderInfoStrip extends StatelessWidget {
     required this.tipContext,
     required this.style,
     this.slotKeys,
-    this.equalSlots = false,
+    this.centeredMiddle = false,
   }) : assert(tips.length == 3);
 
   /// 左 / 中 / 右三个槽位，长度固定为 3。
@@ -37,8 +140,9 @@ class ReaderInfoStrip extends StatelessWidget {
   /// 可选：每槽用于测试/无障碍定位的 Key。
   final List<Key?>? slotKeys;
 
-  /// 三槽等分：中间槽永远落在页面正中（页脚书名居中）；默认按文字宽度加权。
-  final bool equalSlots;
+  /// 页脚布局：中槽精确居中（书名居中），左右两槽按内容收窄；
+  /// 为假时按内容宽度加权（页眉）。见 [layoutReaderSlots]。
+  final bool centeredMiddle;
 
   /// 三个槽位是否全部为空。
   static bool isEmpty(List<ReaderTip> tips) =>
@@ -48,38 +152,46 @@ class ReaderInfoStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (equalSlots) {
-      // 等分槽位保持中槽居中，并由文字决定信息条高度。
-      return Row(
-        children: [
+    final scaler = MediaQuery.textScalerOf(context);
+    // AppText 会与最近的 DefaultTextStyle 合并（字距等），测量用同一份合成样式，
+    // 否则量出的宽度比实际排版窄，钉住的槽会平白多出一个省略号。
+    final effective = DefaultTextStyle.of(context).style.merge(style);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final natural = <double>[
           for (var i = 0; i < 3; i++)
-            Expanded(child: _slot(i, tips[i], _aligns[i])),
-        ],
-      );
-    }
-    // 按各槽实际文字宽度分配比例：长内容更宽、空槽几乎不占，避免「章节名被截断」。
-    final weights = <int>[];
-    for (var i = 0; i < 3; i++) {
-      final text = tips[i].format(tipContext);
-      if (text.isEmpty) {
-        weights.add(1);
-        continue;
-      }
-      final painter = TextPainter(
-        text: TextSpan(text: text, style: style),
-        textDirection: TextDirection.ltr,
-        maxLines: 1,
-      )..layout();
-      final w = painter.width;
-      painter.dispose();
-      weights.add(w.isFinite ? w.round().clamp(4, 4000) : 4);
-    }
-    return Row(
-      children: [
-        for (var i = 0; i < 3; i++)
-          Expanded(flex: weights[i], child: _slot(i, tips[i], _aligns[i])),
-      ],
+            measureReaderTipWidth(tips[i], tipContext, effective, scaler),
+        ];
+        final available = constraints.maxWidth;
+        if (!available.isFinite) {
+          // 外层没有宽度约束（例如直接塞进 Column）时无法按比例分配，
+          // 各槽按自然宽度排开，避免 Expanded 在无界宽度下报错。
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < 3; i++) _slot(i, tips[i], _aligns[i]),
+            ],
+          );
+        }
+        final layout = layoutReaderSlots(
+          natural: natural,
+          available: available,
+          centeredMiddle: centeredMiddle,
+        );
+        return Row(children: [for (var i = 0; i < 3; i++) _cell(i, layout)]);
+      },
     );
+  }
+
+  Widget _cell(int index, ReaderSlotLayout layout) {
+    final slot = _slot(index, tips[index], _aligns[index]);
+    final width = layout.fixed[index];
+    if (width == null) {
+      return Expanded(flex: layout.flex[index], child: slot);
+    }
+    // 文字实测宽是浮点值，固定槽若按原值收口，亚像素差就会把整行判成溢出、
+    // 末尾多出一个省略号；两侧各让 1 px，页脚对称关系不变。
+    return SizedBox(width: width + 1, child: slot);
   }
 
   Widget _slot(int index, ReaderTip tip, TextAlign align) {
@@ -93,7 +205,9 @@ class ReaderInfoStrip extends StatelessWidget {
               : _aligns[index] == TextAlign.center
               ? Alignment.center
               : Alignment.centerRight,
-          child: _ReaderBatteryMeter(
+          // 宽度跟随电池本身：短槽不参与压缩时它按自然宽排版，不会撑满整行。
+          widthFactor: 1,
+          child: ReaderBatteryMeter(
             percent: tipContext.batteryPercent,
             style: style,
           ),
@@ -117,21 +231,42 @@ class ReaderInfoStrip extends StatelessWidget {
 }
 
 /// 页脚电量：百分比数字内嵌在电池轮廓中。
-class _ReaderBatteryMeter extends StatelessWidget {
-  const _ReaderBatteryMeter({required this.percent, required this.style});
+///
+/// 公开用于页眉页脚设置面板的纸面预览，保证预览与阅读页画法一致。
+class ReaderBatteryMeter extends StatelessWidget {
+  const ReaderBatteryMeter({
+    super.key,
+    required this.percent,
+    required this.style,
+  });
 
   final int percent;
   final TextStyle style;
+
+  /// 电池外框与内嵌数字的尺寸。
+  ///
+  /// 绘制与 [measureReaderTipWidth] 共用同一份公式，信息条按内容排版时不会把
+  /// 电池算成比实际更宽的一个槽。
+  static ({double width, double height, double numberSize}) metricsFor(
+    TextStyle style,
+    TextScaler scaler,
+  ) {
+    final numberSize = scaler
+        .scale((style.fontSize ?? 12) * .72)
+        .clamp(8.0, 13.0);
+    final height = (numberSize + 6).clamp(15.0, 21.0);
+    return (width: height * 1.9, height: height, numberSize: numberSize);
+  }
 
   @override
   Widget build(BuildContext context) {
     final value = percent.clamp(0, 100);
     final ink = style.color ?? Theme.of(context).colorScheme.onSurfaceVariant;
-    final numberSize = MediaQuery.textScalerOf(
-      context,
-    ).scale((style.fontSize ?? 12) * .72).clamp(8.0, 13.0);
-    final height = (numberSize + 6).clamp(15.0, 21.0);
-    final width = height * 1.9;
+    final scaler = MediaQuery.textScalerOf(context);
+    final metrics = metricsFor(style, scaler);
+    final numberSize = metrics.numberSize;
+    final height = metrics.height;
+    final width = metrics.width;
     return Semantics(
       label: '电量 $value%',
       excludeSemantics: true,
@@ -212,14 +347,22 @@ class ReaderTipStrip extends StatefulWidget {
     required this.baseContext,
     required this.style,
     this.slotKeys,
-    this.equalSlots = false,
+    this.centeredMiddle = false,
+    this.divider = false,
+    this.dividerOnTop = false,
   });
 
   final List<ReaderTip> tips;
   final ReaderTipContext baseContext;
   final TextStyle style;
   final List<Key?>? slotKeys;
-  final bool equalSlots;
+
+  /// 页脚布局：中槽精确居中、左右按内容收窄；为假时按内容加权（页眉）。
+  final bool centeredMiddle;
+
+  /// 信息条边缘是否画一条细线：页眉画在下方，页脚画在上方。
+  final bool divider;
+  final bool dividerOnTop;
 
   @override
   State<ReaderTipStrip> createState() => _ReaderTipStripState();
@@ -289,12 +432,31 @@ class _ReaderTipStripState extends State<ReaderTipStrip>
       batteryPercent: _battery ?? 0,
       hasBattery: _battery != null,
     );
-    return ReaderInfoStrip(
+    final content = ReaderInfoStrip(
       tips: widget.tips,
       tipContext: tipContext,
       style: widget.style,
       slotKeys: widget.slotKeys,
-      equalSlots: widget.equalSlots,
+      centeredMiddle: widget.centeredMiddle,
+    );
+    if (!widget.divider) return content;
+    final line = widget.style.color?.withValues(alpha: .22);
+    return Container(
+      padding: EdgeInsets.only(
+        top: widget.dividerOnTop ? 3 : 0,
+        bottom: widget.dividerOnTop ? 0 : 3,
+      ),
+      decoration: BoxDecoration(
+        border: Border(
+          top: widget.dividerOnTop
+              ? BorderSide(color: line ?? const Color(0x22000000))
+              : BorderSide.none,
+          bottom: widget.dividerOnTop
+              ? BorderSide.none
+              : BorderSide(color: line ?? const Color(0x22000000)),
+        ),
+      ),
+      child: content,
     );
   }
 }

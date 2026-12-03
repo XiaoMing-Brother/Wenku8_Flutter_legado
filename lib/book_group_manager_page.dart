@@ -4,10 +4,11 @@ import 'package:flutter/material.dart';
 import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'book_categories.dart';
+import 'book_category_edit_sheet.dart';
 import 'feature_pages.dart';
 import 'local_library_preferences.dart';
 
-/// 分类的集中管理页：排序、重命名、隐藏与删除都收在这里。
+/// 分类的集中管理页：点行进入编辑面板，行尾开关控制是否在书架出现。
 Future<void> openBookGroupManager(
   BuildContext context, {
   required LocalLibraryPreferences organization,
@@ -65,23 +66,14 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     );
   }
 
-  Future<void> _newGroup() async {
-    await showJellySheet<void>(
-      context: context,
+  Future<void> _openEditor([String? id]) async {
+    final changed = await showBookCategoryEditor(
+      context,
+      organization: _organization,
+      id: id,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .58,
-      builder: (_) => BookCategoryNameSheet(organization: _organization),
     );
-  }
-
-  Future<void> _rename(String id) async {
-    await showJellySheet<void>(
-      context: context,
-      reduceMotion: widget.reduceMotion,
-      heightFactor: .58,
-      builder: (_) =>
-          BookCategoryNameSheet(organization: _organization, id: id),
-    );
+    if (changed) _feedback(id == null ? '已新建分类' : '已保存分类');
   }
 
   Future<void> _delete(String id, String name, int count) async {
@@ -119,6 +111,16 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     await _guard(() => _organization.setCategoryOrder(order), '已调整分类顺序');
   }
 
+  Future<void> _toggle(String id, String name, bool enabled) async {
+    final builtin = LocalLibraryPreferences.isBuiltin(id);
+    await _guard(
+      () => builtin
+          ? _organization.setBuiltinEnabled(id, enabled)
+          : _organization.setGroupVisible(id, enabled),
+      enabled ? '已启用「$name」' : '已停用「$name」',
+    );
+  }
+
   Future<void> _openActions(BuildContext anchor) async {
     final action = await showGlassMenu<String>(
       context: anchor,
@@ -136,7 +138,7 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
       ),
     );
     if (!mounted || action != 'new') return;
-    await _newGroup();
+    await _openEditor();
   }
 
   Future<void> _openGroupMenu(
@@ -145,8 +147,6 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
     String name,
     int count,
   ) async {
-    final editable = !LocalLibraryPreferences.isBuiltin(id);
-    final enabled = _organization.isCategoryEnabled(id);
     final action = await showGlassMenu<String>(
       context: anchor,
       reduceMotion: widget.reduceMotion,
@@ -154,39 +154,24 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (editable)
-            GlassMenuItem(
-              label: '编辑分类',
-              icon: CupertinoIcons.pencil,
-              onPressed: () => Navigator.pop(menu, 'rename'),
-            ),
           GlassMenuItem(
-            order: editable ? 1 : 0,
-            label: enabled ? '停用分类' : '启用分类',
-            icon: enabled ? CupertinoIcons.eye_slash : CupertinoIcons.eye,
-            onPressed: () => Navigator.pop(menu, 'toggle'),
+            label: '编辑分类',
+            icon: CupertinoIcons.pencil,
+            onPressed: () => Navigator.pop(menu, 'edit'),
           ),
-          if (editable)
-            GlassMenuItem(
-              order: 2,
-              label: '删除分类',
-              icon: CupertinoIcons.trash,
-              onPressed: () => Navigator.pop(menu, 'delete'),
-            ),
+          GlassMenuItem(
+            order: 1,
+            label: '删除分类',
+            icon: CupertinoIcons.trash,
+            onPressed: () => Navigator.pop(menu, 'delete'),
+          ),
         ],
       ),
     );
     if (!mounted || action == null) return;
     switch (action) {
-      case 'rename':
-        await _rename(id);
-      case 'toggle':
-        await _guard(
-          () => editable
-              ? _organization.setGroupVisible(id, !enabled)
-              : _organization.setBuiltinEnabled(id, !enabled),
-          enabled ? '已停用「$name」' : '已启用「$name」',
-        );
+      case 'edit':
+        await _openEditor(id);
       case 'delete':
         await _delete(id, name, count);
     }
@@ -241,20 +226,19 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
 
   Widget _groupRow(BuildContext context, String id, int count, {int? index}) {
     final name = _organization.nameOf(id);
-    final editable = !LocalLibraryPreferences.isBuiltin(id);
+    final builtin = LocalLibraryPreferences.isBuiltin(id);
+    final editable = !builtin;
     final enabled = _organization.isCategoryEnabled(id);
+    final cover = editable ? _organization.categoryCover(id) : null;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final sort = editable ? _organization.categorySort(id) : null;
     return Padding(
       key: ValueKey('group-row-$id'),
       padding: const EdgeInsets.only(bottom: 14),
       child: GlassMenuAnchor(
         child: Builder(
           builder: (anchor) => ContentPanel(
-            onTap: editable
-                ? () => _rename(id)
-                : index == null
-                ? null
-                : () => _openGroupMenu(anchor, id, name, count),
+            onTap: () => _openEditor(id),
             child: Row(
               children: [
                 if (index != null)
@@ -262,6 +246,14 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
                     key: ValueKey('group-drag-$id'),
                     index: index,
                     label: '拖动调整「$name」的顺序',
+                  ),
+                if (cover != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 12),
+                    child: CategoryCoverImage(
+                      key: ValueKey('group-cover-$id'),
+                      cover: cover,
+                    ),
                   ),
                 Expanded(
                   child: Column(
@@ -275,7 +267,11 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
                       ),
                       const SizedBox(height: 5),
                       AppText(
-                        enabled ? '$count 本' : '$count 本 · 已停用',
+                        [
+                          enabled ? '$count 本' : '$count 本 · 已停用',
+                          if (sort != null)
+                            '默认排序 · ${categorySortLabels[sort]}',
+                        ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -287,8 +283,15 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
                     ],
                   ),
                 ),
-                if (index != null) ...[
-                  const SizedBox(width: 4),
+                const SizedBox(width: 8),
+                AppControls.toggle(
+                  context,
+                  key: ValueKey('group-toggle-$id'),
+                  value: enabled,
+                  onChanged: (value) => _toggle(id, name, value),
+                ),
+                if (!builtin) ...[
+                  const SizedBox(width: 2),
                   GlassMenuAnchor(
                     child: Builder(
                       builder: (anchor) => CompactRowMenuButton(

@@ -1,10 +1,18 @@
+import 'legado_regex.dart';
 import 'replace_rule.dart';
 import '../book_sources/inline_review.dart';
 
 /// Applies ordered replacement rules to chapter titles and body text.
 ///
-/// Supported replacement tokens are `$0`/`$&` (whole match), `$1`…`$99`
-/// (capture groups) and `$$` (a literal dollar sign).
+/// 匹配与替换的语法以 Legado（Java/Kotlin `java.util.regex`）为准：
+///
+/// * pattern 里的内联标志 `(?i)`/`(?m)`/`(?s)`、`\Q…\E`、`\R`/`\h`/`\v`、
+///   `\A`/`\z`/`\Z`、`\p{…}`、POSIX 类、原子组与占有量词，都先由
+///   [LegadoRegex] 翻译成 Dart 等价表达式；**不给 Dart 加隐式 multiLine**，
+///   否则 `^…$` 会从「整章首尾」变成「逐行」。
+/// * replacement 的 `$0`/`$&`（整段匹配）、`$1`…（分组）、`${name}`（命名组）、
+///   `$$`（字面美元符）、`\x`（转义）由 [ReplacementTemplate] 按 Java
+///   `Matcher.appendReplacement` 的语义展开。
 ///
 /// Legado 净化规则包里大量 `@js:` 替换是“按匹配文本做映射/简单变换”。Flutter 端
 /// 没有 JS 运行时，这里内置了这类规则的 Dart 等价实现（见 `_buildJsReplacer`）：
@@ -100,7 +108,8 @@ class ReplaceRuleEngine {
     required String bookTitle,
     required String origin,
   }) {
-    var value = title;
+    // Legado 的 getDisplayTitle 先去掉标题里的换行，再跑净化规则与简繁转换。
+    var value = title.replaceAll(RegExp(r'[\r\n]'), '');
     for (final rule in rules) {
       if (!rule.enabled ||
           !rule.scopeTitle ||
@@ -115,104 +124,32 @@ class ReplaceRuleEngine {
 
   static String _apply(String text, ReplaceRule rule) {
     if (rule.pattern.isEmpty) return text;
+    if (!rule.regex) return text.replaceAll(rule.pattern, rule.replacement);
+    final compiled = LegadoRegex.resolve(rule.pattern);
+    if (compiled == null) return text; // 无法翻译/编译：跳过，保持原文
+    final scripted = rule.hasUnsupportedScriptReplacement;
+    final jsReplacer = scripted ? _jsReplacer(rule) : null;
+    if (scripted && jsReplacer == null) return text;
+    final template = scripted ? null : ReplacementTemplate.compile(rule.replacement);
     final String result;
-    if (rule.hasUnsupportedScriptReplacement) {
-      final replacer = _jsReplacer(rule);
-      if (replacer == null) return text; // 无法识别的 @js 脚本：跳过（不影响正文）
-      final RegExp expression;
-      try {
-        expression = RegExp(rule.pattern, multiLine: true);
-      } on FormatException {
-        return text;
-      }
-      try {
-        result = text.replaceAllMapped(
-          expression,
-          (match) => replacer(match.group(0) ?? '') ?? (match.group(0) ?? ''),
-        );
-      } on Object {
-        return text;
-      }
-    } else if (!rule.regex) {
-      result = text.replaceAll(rule.pattern, rule.replacement);
-    } else {
-      final RegExp expression;
-      try {
-        expression = RegExp(rule.pattern, multiLine: true);
-      } on FormatException {
-        return text;
-      }
-      try {
-        result = text.replaceAllMapped(
-          expression,
-          (match) => _expandReplacement(rule.replacement, match),
-        );
-      } on Object {
-        return text;
-      }
+    try {
+      result = text.replaceAllMapped(
+        compiled.expression,
+        (match) => scripted
+            ? (jsReplacer!(match.group(0) ?? '') ?? (match.group(0) ?? ''))
+            : template!.expand(match),
+      );
+    } on Object {
+      return text;
     }
-    // Dart 的 RegExp 与 Legado(Java) 语义差异很大（\b/\w 为 ASCII、multiline 下
-    // $ 逐行匹配、变量长度后行断言等）。一些为 Java 正则编写的净化规则在 Dart 下
-    // 会过度匹配：有的把整章正文当噪音删掉（如 #14 净化标点 3271→273 字），有的
-    // 反而把正文疯狂放大（如 #02 全角字符 3271→12463 字）。正常净化只删广告/标点，
-    // 篇幅应基本不变。这里加安全阀：单条规则若删除超过一半、或放大约 1.3 倍以上，
-    // 判定为误匹配，保留原文，继续用后面的规则。
+    // Java 正则里 `^`/`$` 默认只认整章首尾；仍有个别规则（如 `.*` 全家桶）在
+    // 翻译后异常吞掉正文。正常净化只删广告/标点，篇幅应基本不变，这里留一条
+    // 宽松兜底：单条规则删掉八成以上、或字数放大到三倍以上，判定误匹配保留原文。
     if (text.length >= 200 &&
-        (result.length * 2 < text.length ||
-            result.length * 10 > text.length * 13)) {
+        (result.length * 5 < text.length || result.length > text.length * 3)) {
       return text;
     }
     return result;
-  }
-
-  static String _expandReplacement(String template, Match match) {
-    final result = StringBuffer();
-    var index = 0;
-    while (index < template.length) {
-      final char = template[index];
-      if (char != r'$') {
-        result.write(char);
-        index++;
-        continue;
-      }
-      if (index + 1 >= template.length) {
-        result.write(r'$');
-        break;
-      }
-      final next = template[index + 1];
-      if (next == r'$') {
-        result.write(r'$');
-        index += 2;
-        continue;
-      }
-      if (next == '&') {
-        result.write(match.group(0) ?? '');
-        index += 2;
-        continue;
-      }
-      final braced = next == '{';
-      final start = braced ? index + 2 : index + 1;
-      var end = start;
-      while (end < template.length &&
-          template.codeUnitAt(end) >= 0x30 &&
-          template.codeUnitAt(end) <= 0x39) {
-        end++;
-      }
-      if (end == start ||
-          (braced && (end >= template.length || template[end] != '}'))) {
-        result.write(r'$');
-        index++;
-        continue;
-      }
-      final groupIndex = int.tryParse(template.substring(start, end));
-      if (groupIndex == null || groupIndex >= match.groupCount + 1) {
-        result.write(template.substring(index, braced ? end + 1 : end));
-      } else {
-        result.write(match.group(groupIndex) ?? '');
-      }
-      index = braced ? end + 1 : end;
-    }
-    return result.toString();
   }
 
   // ───────────────────────── 内置 @js 替换的 Dart 等价实现 ─────────────────────────

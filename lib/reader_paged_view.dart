@@ -34,7 +34,16 @@ TextStyle _chapterLabelStyle(TextStyle style, ReaderPreferences preferences) {
   );
 }
 
+/// 大章名最多占几行；超过就省略，避免超长标题把首页正文挤没。
+const _chapterHeadingMaxLines = 3;
+
+/// 标题下方细线的高度（`titleDivider` 开启时）。
+const _headingDividerExtent = 11.0;
+
 /// 翻页正文顶部「章号 + 章名」两行标题的总高度（含上下留白）。
+///
+/// 章名允许按可用宽度折行（与 [_headingColumn] 的渲染保持一致），
+/// 因此这里必须按多行测量，否则标题带高度不足、正文会压到标题上。
 double _headingHeight(
   BuildContext context,
   String title,
@@ -45,13 +54,14 @@ double _headingHeight(
   if (!preferences.showTitle) return 0;
   final parts = splitReaderChapterTitle(title);
   final name = parts.name.isNotEmpty ? parts.name : title;
-  double measure(String text, TextStyle textStyle) {
+  final maxWidth = width.isFinite && width > 0 ? width : double.infinity;
+  double measure(String text, TextStyle textStyle, {int maxLines = 1}) {
     final painter = TextPainter(
       text: TextSpan(text: text, style: textStyle),
       textDirection: Directionality.of(context),
       textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout(maxWidth: width.isFinite && width > 0 ? width : double.infinity);
+      maxLines: maxWidth.isFinite ? maxLines : 1,
+    )..layout(maxWidth: maxWidth);
     final height = painter.height;
     painter.dispose();
     return height;
@@ -61,11 +71,19 @@ double _headingHeight(
       ? 0.0
       : measure(parts.label, _chapterLabelStyle(style, preferences));
   final gap = parts.label.isEmpty ? 0.0 : 8.0;
-  final titleHeight = measure(name, _chapterHeadingStyle(style, preferences));
+  // 只有首页两行标题（pagedChapterHeading）会折行；旧版标题带保持单行，
+  // 免得为了一个历史分支把每页顶部多留两行空白。
+  final wrapped = preferences.pagedChapterHeading;
+  final titleHeight = measure(
+    name,
+    _chapterHeadingStyle(style, preferences),
+    maxLines: wrapped ? _chapterHeadingMaxLines : 1,
+  );
   return preferences.titleTopSpacing +
       labelHeight +
       gap +
       titleHeight +
+      (wrapped && preferences.titleDivider ? _headingDividerExtent : 0) +
       preferences.titleBottomSpacing;
 }
 
@@ -96,11 +114,22 @@ Widget _headingColumn(
       ],
       AppText(
         name,
-        maxLines: 1,
+        // 章名允许折行：长标题单行省略会把「不是，哥，你怎么打到对……你妈，你…」
+        // 这类章名截成半句，读者看不出完整章节名。
+        maxLines: _chapterHeadingMaxLines,
         overflow: TextOverflow.ellipsis,
         textAlign: align,
         style: _chapterHeadingStyle(style, preferences),
       ),
+      if (preferences.titleDivider)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Container(
+            width: 26,
+            height: 1,
+            color: style.color?.withValues(alpha: .32),
+          ),
+        ),
     ],
   );
 }
@@ -393,6 +422,7 @@ class ReaderPagedView extends StatefulWidget {
     this.onChapterTurned,
     this.bookTitle,
     this.chrome,
+    this.refineTipContext,
   });
   final ReaderContent content;
   final ReaderPreferences preferences;
@@ -418,6 +448,9 @@ class ReaderPagedView extends StatefulWidget {
   /// Reader-owned status is part of the turning sheet, not pinned chrome.
   final Widget? status;
   final String Function(ReaderTextAnchor)? titleForAnchor;
+
+  /// 供阅读页补上章序、总章数与整书页码估算；页码与章内页数由分页结果填好。
+  final ReaderTipContext Function(ReaderTipContext base)? refineTipContext;
   final Widget Function(Widget child)? backgroundBuilder;
   final VoidCallback onReady, onChanged, onUserScroll;
   final ValueChanged<int> onBoundary;
@@ -587,31 +620,30 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
     );
   }
 
-  ReaderBookLayout _layoutFor(Size frame, String title) =>
-      ReaderBookLayout.resolve(
-        viewport: Size(
-          (frame.width - widget.padding.horizontal).clamp(1, double.infinity),
-          (frame.height - widget.padding.vertical - _headingExtentFor(title))
-              .clamp(1, double.infinity),
-        ),
-        margin: widget.preferences.bindingMargin,
-        features: MediaQuery.displayFeaturesOf(context),
-        origin:
-            widget.bookTitle != null ||
-                widget.preferences.pagedChapterHeading
-            ? Offset(widget.padding.left, widget.padding.top)
-            : _bodyOrigin(
-                context,
-                title,
-                widget.style,
-                widget.padding,
-                (frame.width - widget.padding.horizontal).clamp(
-                  1,
-                  double.infinity,
-                ),
-                widget.preferences,
-              ),
-      );
+  ReaderBookLayout _layoutFor(
+    Size frame,
+    String title,
+  ) => ReaderBookLayout.resolve(
+    viewport: Size(
+      (frame.width - widget.padding.horizontal).clamp(1, double.infinity),
+      (frame.height - widget.padding.vertical - _headingExtentFor(title)).clamp(
+        1,
+        double.infinity,
+      ),
+    ),
+    margin: widget.preferences.bindingMargin,
+    features: MediaQuery.displayFeaturesOf(context),
+    origin: widget.bookTitle != null || widget.preferences.pagedChapterHeading
+        ? Offset(widget.padding.left, widget.padding.top)
+        : _bodyOrigin(
+            context,
+            title,
+            widget.style,
+            widget.padding,
+            (frame.width - widget.padding.horizontal).clamp(1, double.infinity),
+            widget.preferences,
+          ),
+  );
 
   int get _perSpread => _bookLayout?.count ?? 1;
   double get _reflowOverflow =>
@@ -1628,12 +1660,14 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
             interactive: interactive,
             child: child,
           );
-    final informationStyle = TextStyle(
-      fontSize: 13,
-      height: 1.4,
-      color: widget.preferences
-          .chromeForeground(Theme.of(context).brightness == Brightness.dark)
-          .withValues(alpha: .72),
+    final informationStyle = widget.preferences.styleTip(
+      TextStyle(
+        fontSize: 13,
+        height: 1.4,
+        color: widget.preferences
+            .chromeForeground(Theme.of(context).brightness == Brightness.dark)
+            .withValues(alpha: .72),
+      ),
     );
     final tipContext = ReaderTipContext(
       bookName: readerBookDisplayName(widget.bookTitle ?? ''),
@@ -1681,9 +1715,13 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
                 information(
                   ReaderTipStrip(
                     key: key('reader-custom-header'),
-                    tips: ReaderPreferences.fixedHeaderTips,
-                    baseContext: tipContext,
+                    tips: widget.preferences.hasCustomHeaderTips
+                        ? widget.preferences.headerTips
+                        : ReaderPreferences.fixedHeaderTips,
+                    baseContext:
+                        widget.refineTipContext?.call(tipContext) ?? tipContext,
                     style: informationStyle,
+                    divider: widget.preferences.tipDivider,
                     slotKeys: [
                       key('reader-custom-header-left'),
                       key('reader-custom-header-center'),
@@ -1704,10 +1742,15 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
                 information(
                   ReaderTipStrip(
                     key: key('reader-custom-footer'),
-                    tips: ReaderPreferences.fixedFooterTips,
-                    baseContext: tipContext,
+                    tips: widget.preferences.hasCustomFooterTips
+                        ? widget.preferences.footerTips
+                        : ReaderPreferences.fixedFooterTips,
+                    baseContext:
+                        widget.refineTipContext?.call(tipContext) ?? tipContext,
                     style: informationStyle,
-                    equalSlots: true,
+                    centeredMiddle: true,
+                    divider: widget.preferences.tipDivider,
+                    dividerOnTop: true,
                     slotKeys: [
                       key('reader-custom-footer-left'),
                       key('reader-custom-footer-center'),

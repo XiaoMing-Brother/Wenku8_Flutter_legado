@@ -155,6 +155,20 @@ class _ListeningPanelState extends State<ListeningPanel> {
     }
   }
 
+  Future<void> _dialogueVoice() async {
+    final choice = await showJellySheet<({SpeechVoice? voice})>(
+      context: context,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (_) => _DialogueVoicePicker(
+        controller: widget.controller,
+        selected: widget.controller.snapshot.value.dialogueVoice,
+      ),
+    );
+    if (choice != null && mounted) {
+      await _act(() => widget.controller.setDialogueVoice(choice.voice));
+    }
+  }
+
   Future<void> _playUsingSource(Future<void> Function() action) => _act(action);
 
   Future<void> _playFromSettings(Future<void> Function() action) async {
@@ -561,6 +575,7 @@ class _ListeningPanelState extends State<ListeningPanel> {
           String? spokenLanguage,
           Set<String> languages,
           Map<String, SpeechVoice> voiceOverrides,
+          SpeechVoice? dialogueVoice,
         })
       >(
         listenable: widget.controller.snapshot,
@@ -577,6 +592,7 @@ class _ListeningPanelState extends State<ListeningPanel> {
               ? state.languages
               : const {},
           voiceOverrides: state.voiceOverrides,
+          dialogueVoice: state.dialogueVoice,
         ),
         builder: (context, state, _) {
           final source = state.voice.source;
@@ -786,6 +802,42 @@ class _ListeningPanelState extends State<ListeningPanel> {
                   onPressed: _configureCustom,
                   child: const AppText('配置自定义语音接口'),
                 ),
+              const SizedBox(height: 12),
+              const AppText(
+                '对话音色',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              GlassTextButton(
+                key: const ValueKey('listening-dialogue-voice'),
+                onPressed: _dialogueVoice,
+                child: Row(
+                  children: [
+                    const AppText('对话段落'),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: AppText(
+                        state.dialogueVoice?.label ?? '与旁白相同',
+                        textAlign: TextAlign.end,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const ArchiveIcon(CupertinoIcons.chevron_forward, size: 14),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              AppText(
+                '被「」『』“”等成对引号包住的段落算对话，可以用另一个音色区分说话人；留空则与旁白共用。只列同一朗读引擎里的音色。',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.6,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 12),
               const AppText(
                 '分语言音色',
@@ -1130,4 +1182,103 @@ class _ListeningPlane extends CustomPainter {
   @override
   bool shouldRepaint(_ListeningPlane oldDelegate) =>
       active != oldDelegate.active || style != oldDelegate.style;
+}
+
+/// 对话音色的选择器：列出当前引擎里全部音色，不分语言。
+class _DialogueVoicePicker extends StatefulWidget {
+  const _DialogueVoicePicker({required this.controller, this.selected});
+  final ListeningController controller;
+  final SpeechVoice? selected;
+  @override
+  State<_DialogueVoicePicker> createState() => _DialogueVoicePickerState();
+}
+
+class _DialogueVoicePickerState extends State<_DialogueVoicePicker> {
+  late Future<List<SpeechVoice>> _voices;
+
+  @override
+  void initState() {
+    super.initState();
+    _voices = widget.controller.allVoices();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: MediaQuery.sizeOf(context).height * .64,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 14, 12),
+          child: Row(
+            children: [
+              const Expanded(
+                child: ArchiveSection(
+                  title: '对话音色',
+                  code: 'AUDIO / DIALOGUE VOICE',
+                ),
+              ),
+              GlassIconButton(
+                icon: CupertinoIcons.xmark,
+                label: '关闭音色选择',
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: FutureBuilder<List<SpeechVoice>>(
+            future: _voices,
+            builder: (context, snapshot) {
+              final voices = snapshot.data;
+              return ListView(
+                key: const ValueKey('listening-dialogue-voice-options'),
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+                children: [
+                  GlassTextButton(
+                    key: const ValueKey('listening-dialogue-voice-same'),
+                    selected: widget.selected == null,
+                    onPressed: () => Navigator.pop(context, (voice: null)),
+                    child: const AppText('与旁白相同'),
+                  ),
+                  const SizedBox(height: 12),
+                  if (snapshot.connectionState != ConnectionState.done)
+                    const InlineSkeleton(width: double.infinity, height: 48),
+                  if (snapshot.hasError)
+                    AppText(
+                      snapshot.error is SpeechFailure
+                          ? (snapshot.error as SpeechFailure).message
+                          : '音色列表暂时不可用',
+                    ),
+                  for (final voice in voices ?? const <SpeechVoice>[])
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: GlassTextButton(
+                        key: ValueKey('listening-dialogue-option-'),
+                        selected: widget.selected?.id == voice.id,
+                        onPressed: () => Navigator.pop(context, (voice: voice)),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            AppText(
+                              voice.label,
+                              style: const TextStyle(fontSize: 14),
+                            ),
+                            if (voice.source == ListeningSource.system)
+                              AppText(
+                                ' · ',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    ),
+  );
 }

@@ -1,8 +1,11 @@
+import 'dart:typed_data';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'local_library_preferences.dart';
+import 'personal_covers.dart';
 
 /// 书架分类选择器只列出已启用分类，新增与整理统一放在分类管理页。
 Future<void> showBookCategories(
@@ -10,11 +13,13 @@ Future<void> showBookCategories(
   LocalLibraryPreferences organization, {
   bool shelf = false,
   String? selectedCategory,
+  Map<String, int>? counts,
   bool reduceMotion = false,
 }) async {
   final selected =
       selectedCategory ??
       (shelf ? organization.shelfSelected : organization.selected);
+  final options = organization.pickerCategories(counts: counts);
   final result = await showJellySheet<String>(
     context: context,
     reduceMotion: reduceMotion,
@@ -27,13 +32,17 @@ Future<void> showBookCategories(
         children: [
           const ArchiveSection(title: '书籍分类', code: 'LIBRARY / CATEGORIES'),
           const SizedBox(height: 16),
-          for (final entry in organization.enabledCategories.entries)
+          for (final entry in options.entries)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: GlassTextButton(
                 selected: entry.key == selected,
                 onPressed: () => Navigator.pop(sheet, entry.key),
-                child: AppText(entry.value),
+                child: AppText(
+                  counts == null
+                      ? entry.value
+                      : '${entry.value} · ${counts[entry.key] ?? 0} 本',
+                ),
               ),
             ),
         ],
@@ -57,11 +66,77 @@ Future<void> showBookCategories(
   }
 }
 
+/// 分类封面：支持图片地址与 `wenku-cover:` 本机图片，缺图时回退到占位图标。
+class CategoryCoverImage extends StatelessWidget {
+  const CategoryCoverImage({
+    super.key,
+    required this.cover,
+    this.bytes,
+    this.width = 30,
+    this.height = 42,
+    this.radius = 6,
+  });
+
+  final String? cover;
+
+  /// 刚选中的本机图片，优先于磁盘读取。
+  final Uint8List? bytes;
+  final double width, height, radius;
+
+  Widget _clip(Widget child) => ClipRRect(
+    borderRadius: BorderRadius.circular(radius),
+    child: SizedBox(width: width, height: height, child: child),
+  );
+
+  Widget _placeholder(BuildContext context) => Container(
+    width: width,
+    height: height,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(radius),
+      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .06),
+    ),
+    child: Center(
+      child: ArchiveIcon(
+        CupertinoIcons.folder,
+        size: 14,
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final value = cover;
+    if (value == null || value.isEmpty) return _placeholder(context);
+    final key = PersonalCovers.keyOf(value);
+    if (key != null) {
+      final cached = bytes ?? PersonalCovers.shared.peek(key);
+      if (cached != null) {
+        return _clip(Image.memory(cached, fit: BoxFit.cover));
+      }
+      return FutureBuilder<Uint8List>(
+        future: PersonalCovers.shared.read(key),
+        builder: (context, snapshot) => snapshot.hasData
+            ? _clip(Image.memory(snapshot.data!, fit: BoxFit.cover))
+            : _placeholder(context),
+      );
+    }
+    return _clip(
+      Image.network(
+        value,
+        fit: BoxFit.cover,
+        errorBuilder: (context, _, _) => _placeholder(context),
+      ),
+    );
+  }
+}
+
 Future<String?> chooseBookCategory(
   BuildContext context,
   LocalLibraryPreferences organization, {
   int? bookId,
   Iterable<int>? bookIds,
+  Map<String, int>? counts,
   bool reduceMotion = false,
 }) async {
   final ids = bookIds?.toSet() ?? {?bookId};
@@ -79,7 +154,11 @@ Future<String?> chooseBookCategory(
           GlassTextButton(
             selected: current.length == 1 && current.single == entry.key,
             onPressed: () => Navigator.pop(sheet, entry.key),
-            child: AppText(entry.value),
+            child: AppText(
+              counts == null
+                  ? entry.value
+                  : '${entry.value} · ${counts[entry.key] ?? 0} 本',
+            ),
           ),
       ],
     ),

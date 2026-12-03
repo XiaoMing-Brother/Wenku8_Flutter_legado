@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/XiaoMing-Brother/Wenku8_Flutter_legado/actions/workflows/flutter-ci.yml"><img src="https://github.com/XiaoMing-Brother/Wenku8_Flutter_legado/actions/workflows/flutter-ci.yml/badge.svg?branch=master&amp;event=push" alt="Source checks" /></a>
-  <img src="https://img.shields.io/badge/Version-0.5.27.261201.1646-blue?style=flat-square" alt="Version 0.5.27.261201.1646" />
+  <img src="https://img.shields.io/badge/Version-0.5.28.261203.1225-blue?style=flat-square" alt="Version 0.5.28.261203.1225" />
   <img src="https://img.shields.io/badge/Platform-Android%7CiOS%7CHarmonyOS-3DDC84?style=flat-square" alt="Android、iOS 与 HarmonyOS" />
   <a href="assets/licenses/GPL-3.0.txt"><img src="https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square&amp;logo=gnu&amp;logoColor=white" alt="GPL 3.0" /></a>
 </p>
@@ -54,6 +54,8 @@
 - **横排、竖排或滚动。** 大屏支持对页，曲面纸页随手指翻动、从书缝展开；也可选择段落接续、平移、覆盖或无动画，并调整翻页速度。
 - **一本书，一套排版。** 字体、字号、字重、字间距、行距与四边页边距独立保存；缩进、对齐和背景浓度支持透明预览。
 - **颜色与字形。** 支持系统莫奈、自选主色或图片取色；阅读器拥有独立配色与自定义背景。多款阅读字体按需下载、离线使用、随时删除，不预装阅读字库；也可导入 TTF／OTF，App 与阅读器分别选择。
+- **简繁各读各的。** 正文与目录可按书选择跟随界面语言、转简体或转繁体；只改阅读页显示，缓存、书签、批注和朗读位置保持原文，转换前后字符数一致，进度不漂移。
+- **页眉页脚自己排。** 上下各三个槽位，可选章节名、页码、整书页码（估算）、进度、时间电量或自定义模板；可调字重、斜体与分隔线。正文支持阴影、下划线样式与重复标点挤压。
 - **随时找到读到哪里。** 分卷目录、本章／整书进度、章内与整书查找、音量键翻页、自动阅读和跨章衔接。封面与插图支持双指缩放及原图保存。
 - **双语各取所需。** 保留原书浅字样式，按书选择显示语言；朗读语言独立选择，每种语言可单独配置音色，缺少匹配语音模型时跳过。
 - **换一种方式听故事。** 支持自然在线音色、自定义 Microsoft SSML 接口，或手机已安装的系统 TTS 引擎。支持 0.5～3 倍速、段落跟随、睡眠定时、后台与锁屏控制；离线能力取决于引擎和音色。
@@ -90,7 +92,7 @@
 
 ## 下载与更新
 
-- 当前版本：`0.5.27.261201.1646`。应用内更新只检查本仓库的正式 Release，不使用 draft、prerelease 或任意外部下载地址。
+- 当前版本：`0.5.28.261203.1225`。应用内更新只检查本仓库的正式 Release，不使用 draft、prerelease 或任意外部下载地址。
 - 版本号格式为 `主版本.次版本.修订号.YYMMDD.HHmm`，例如 `0.5.7.261118.1707`。
 - Android 包名为 `legado.wenku`。从旧包名升级时不能覆盖安装，请先备份书库、阅读记录与设置，再安装新版并手动恢复数据。
 - 升级、整理存储或同步前，请先备份重要原书和阅读记录。

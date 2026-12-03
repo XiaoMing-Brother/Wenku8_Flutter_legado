@@ -34,6 +34,7 @@ class EpubRichText {
   final _ruby = <ReaderRuby>[];
   final _refs = <ReaderNoteReference>[];
   final _emphasis = <ReaderEmphasis>[];
+  final _inlineImages = <ReaderInlineImage>[];
   bool _space = false;
   String _align = '', _writing = '';
   String _language = '';
@@ -199,6 +200,24 @@ class EpubRichText {
     _mark(range.start, range.end, _mask(node));
   }
 
+  /// 在当前段落里嵌一张行内图：写入 U+FFFC 占位并记录位置。
+  ///
+  /// 返回占位字符的偏移；同一段落内的多张图按写入顺序排列。
+  int inlineImage(String url, {double? width, double? height}) {
+    final offset = _text.length;
+    _text.write(readerInlineImagePlaceholder);
+    _space = false;
+    _inlineImages.add(
+      ReaderInlineImage(
+        offset: offset,
+        url: url,
+        width: width,
+        height: height,
+      ),
+    );
+    return offset;
+  }
+
   ({int start, int end}) append(String value) {
     var start = -1;
     for (final token in RegExp(r'\s+|\S+').allMatches(value)) {
@@ -294,12 +313,14 @@ class EpubRichText {
         ruby: List.unmodifiable(_ruby),
         references: List.unmodifiable(_refs),
         emphasis: List.unmodifiable(_emphasis),
+        inlineImages: List.unmodifiable(_inlineImages),
       ),
     );
     _text.clear();
     _ruby.clear();
     _refs.clear();
     _emphasis.clear();
+    _inlineImages.clear();
     _space = false;
     return result;
   }

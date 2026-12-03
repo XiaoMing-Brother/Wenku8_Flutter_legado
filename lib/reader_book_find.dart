@@ -37,6 +37,7 @@ Stream<BookTextSearchResult> findInBook(
   String query, {
   bool network = false,
   Locale? locale,
+  String Function(String text)? transform,
   required bool Function() current,
 }) async* {
   final matches = <BookTextMatch>[];
@@ -67,7 +68,9 @@ Stream<BookTextSearchResult> findInBook(
       if (body == null) {
         missing++;
       } else {
-        var content = await ReaderContent.parse(body);
+        var content = await ReaderContent.parse(
+          transform == null ? body : transform(body),
+        );
         if (locale != null) content = await content.localizedAsync(locale);
         final found = await findInReader(content, query);
         if (!current()) return;
@@ -122,12 +125,16 @@ class ReaderSearchPanel extends StatefulWidget {
     required this.repository,
     this.locale,
     this.wholeBook = false,
+    this.transform,
   });
   final ReaderContent content;
   final Novel novel;
   final NovelRepository repository;
   final Locale? locale;
   final bool wholeBook;
+
+  /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
+  final String Function(String text)? transform;
 
   @override
   State<ReaderSearchPanel> createState() => _ReaderSearchPanelState();
@@ -181,6 +188,7 @@ class _ReaderSearchPanelState extends State<ReaderSearchPanel> {
                 repository: widget.repository,
                 locale: widget.locale,
                 embedded: true,
+                transform: widget.transform,
               ),
             ],
           ),
@@ -197,11 +205,15 @@ class ReaderBookFindPanel extends StatefulWidget {
     required this.repository,
     this.locale,
     this.embedded = false,
+    this.transform,
   });
   final Novel novel;
   final NovelRepository repository;
   final Locale? locale;
   final bool embedded;
+
+  /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
+  final String Function(String text)? transform;
   @override
   State<ReaderBookFindPanel> createState() => _ReaderBookFindPanelState();
 }
@@ -255,6 +267,7 @@ class _ReaderBookFindPanelState extends State<ReaderBookFindPanel> {
       term,
       network: network,
       locale: widget.locale,
+      transform: widget.transform,
       current: () => mounted && generation == _generation,
     )) {
       if (!mounted || generation != _generation) return;

@@ -240,6 +240,30 @@ class BookSourcePlugin :
                     engine.logout(stringArg(arguments, "sourceKey"))
                 }
                 "webLogin" -> startWebLogin(engine, arguments, result)
+                "sourceVariable" -> runAsync(worker, result) {
+                    engine.sourceVariable(stringArg(arguments, "sourceKey"))
+                }
+                "setSourceVariable" -> runAsync(worker, result) {
+                    engine.setSourceVariable(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        value = stringArg(arguments, "value"),
+                    )
+                    null
+                }
+                "bookVariable" -> runAsync(worker, result) {
+                    engine.bookVariable(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        bookUrl = stringArg(arguments, "bookUrl"),
+                    )
+                }
+                "setBookVariable" -> runAsync(worker, result) {
+                    engine.setBookVariable(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        bookUrl = stringArg(arguments, "bookUrl"),
+                        value = stringArg(arguments, "value"),
+                    )
+                    null
+                }
                 "checkLogin" -> runAsync(worker, result) {
                     engine.checkLogin(stringArg(arguments, "sourceKey"))
                 }

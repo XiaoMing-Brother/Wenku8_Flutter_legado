@@ -13,6 +13,7 @@ import '../feature_pages.dart';
 import 'replace_rule.dart';
 import 'replace_rule_store.dart';
 import 'builtin_replace_rules.dart';
+import 'legado_regex.dart';
 
 class ReplaceRulesPage extends StatefulWidget {
   const ReplaceRulesPage({
@@ -677,13 +678,17 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
               _field(
                 '替换内容',
                 _pattern,
-                hint: _regex ? r'正则表达式，例如：\s*请收藏本站.*' : '要查找的原文',
+                hint: _regex
+                    ? r'Legado 正则，例如 (?m)^\s*请收藏本站.*$'
+                    : '要查找的原文',
                 maxLines: 3,
+                onChanged: (_) => setState(() {}),
               ),
+              if (_regex) _patternHint(context),
               _field(
                 '替换为',
                 _replacement,
-                hint: r'留空表示删除；正则可用 $1 引用分组',
+                hint: r'留空表示删除；正则可用 $1、${name} 引用分组',
                 maxLines: 3,
               ),
               _field('作用范围', _scope, hint: '填写完整书名或书源地址；本地书填 loc_book，留空为全部'),
@@ -729,14 +734,57 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
     TextEditingController controller, {
     String? hint,
     int maxLines = 1,
+    ValueChanged<String>? onChanged,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 10),
     child: TextField(
       controller: controller,
       maxLines: maxLines,
+      onChanged: onChanged,
       decoration: InputDecoration(labelText: label, hintText: hint),
     ),
   );
+
+  /// 实时提示 Legado(Java) 正则与 Dart 的差异，避免用户以为"规则没报错就一定生效"。
+  Widget _patternHint(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const style = TextStyle(fontSize: 12, height: 1.5);
+    final pattern = _pattern.text.trim();
+    if (pattern.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(bottom: 10),
+        child: AppText(
+          r'按 Legado(Java) 正则执行：逐行匹配写 (?m)，忽略大小写写 (?i)，'
+          r'替换串可用 $1、${name}。',
+          style: style,
+        ),
+      );
+    }
+    final problems = <String>[];
+    final compiled = LegadoRegex.tryCompile(pattern, problems: problems);
+    if (compiled == null) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Text(
+          '正则无效：${problems.isEmpty ? '无法编译' : problems.first}',
+          style: style.copyWith(color: scheme.error),
+        ),
+      );
+    }
+    if (problems.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.only(bottom: 10),
+        child: AppText('正则可用，按 Legado(Java) 语义执行。', style: style),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Text(
+        '与 Legado 语义不完全一致：${problems.join('；')}',
+        style: style.copyWith(color: scheme.error),
+      ),
+    );
+  }
 
   Widget _switch(String label, bool value, ValueChanged<bool> changed) =>
       Padding(

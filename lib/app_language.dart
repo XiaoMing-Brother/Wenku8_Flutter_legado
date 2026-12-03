@@ -25,6 +25,35 @@ Locale chineseLocale(Locale? locale) => Locale(
       : 'CN',
 );
 
+/// 阅读页的有效中文区域，用来覆盖界面语言的区域转换。
+///
+/// 阅读器显式选择简繁时，正文与目录只保留文本管线这一层转换；界面文字仍按
+/// 简体区域渲染，避免 `AppText` 再转换一次。弹层在独立路由里，需要各自包裹。
+class ReaderTextRegion extends InheritedWidget {
+  const ReaderTextRegion({
+    super.key,
+    required this.region,
+    required super.child,
+  });
+
+  final String region;
+
+  static String? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<ReaderTextRegion>()
+      ?.region;
+
+  @override
+  bool updateShouldNotify(ReaderTextRegion oldWidget) =>
+      oldWidget.region != region;
+}
+
+/// 取当前上下文应使用的本地化区域：优先阅读页覆盖，其次界面语言。
+Locale appTextLocale(BuildContext context) {
+  final region = ReaderTextRegion.maybeOf(context);
+  if (region != null) return Locale('zh', region);
+  return Localizations.maybeLocaleOf(context) ?? const Locale('zh', 'CN');
+}
+
 /// Offline OpenCC dictionary conversion. Text is converted once per bounded
 /// cache entry, never in a painter or on a scroll/animation callback.
 abstract final class ChineseText {
@@ -194,10 +223,8 @@ Map<String, _Lexicon> _readLexicons(Map<String, String> sources) {
   };
 }
 
-String appText(BuildContext context, String value) => ChineseText.convert(
-  value,
-  Localizations.maybeLocaleOf(context) ?? const Locale('zh', 'CN'),
-);
+String appText(BuildContext context, String value) =>
+    ChineseText.convert(value, appTextLocale(context));
 
 /// All ordinary app labels share the locale; book source data stays unchanged.
 class AppText extends StatefulWidget {
@@ -243,9 +270,7 @@ class _AppTextState extends State<AppText> with SingleTickerProviderStateMixin {
   List<double> _delays = const [];
   int _generation = 0;
   void _sync() {
-    final region = chineseLocale(
-      Localizations.maybeLocaleOf(context),
-    ).countryCode;
+    final region = chineseLocale(appTextLocale(context)).countryCode;
     final next = appText(context, widget.data);
     if (_region != null &&
         _region != region &&

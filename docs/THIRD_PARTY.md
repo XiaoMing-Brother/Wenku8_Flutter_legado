@@ -60,6 +60,8 @@ OpenJDK 兼容库通过 Gradle 依赖引入，源码与构建脚本见 [google/d
 
 中文显示使用 [OpenCC ver.1.1.9](https://github.com/BYVoid/OpenCC/tree/ver.1.1.9) 的原始字词典（BYVoid 及贡献者，Apache-2.0）。词典及来源说明位于 `assets/opencc/`，完整许可位于 `assets/licenses/opencc.txt`，注册到应用开源许可页。区域字形转换与有界缓存由 Dart 实现，不包含 OpenCC 原生二进制。
 
+阅读器的「简繁显示」使用 `assets/chinese_conversion/` 下的派生表，由 `tools/build_chinese_dictionary.py` 从同一版本的 OpenCC 单字与词组数据生成，只保留等长的映射对（含少量人工校正），以便转换前后字符数一致、阅读坐标不漂移。生成脚本与该目录一并开源，许可同上。
+
 TXT / EPUB 目录解析、图片尺寸样式与同步归档使用 `archive`（MIT）、`html`（MIT）及 `csslib`（BSD-3-Clause），版本保留于锁文件，许可包含在 Flutter 生成的开源许可集合中。应用使用本项目选定的黑白人物与书页图标，原始位图与适配信息保留于 `assets/branding/`，不包含莱茵生命标志或宣传片素材。
 
 小说、封面、插图归各自权利人所有，不包含在源码许可中。README 展示图使用独立演示数据、程序绘制封面，不包含个人账号、阅读记录或真实设备通知。

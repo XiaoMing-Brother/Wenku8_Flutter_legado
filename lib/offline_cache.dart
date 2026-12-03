@@ -462,6 +462,27 @@ class OfflineCacheStore extends ChangeNotifier {
     });
   }
 
+  /// 批量清除缓存：一次串行任务、一次全局通知，逐本失效各自的缓存 epoch。
+  Future<void> removeBooks(Iterable<int> ids) {
+    final targets = ids.toSet();
+    if (targets.isEmpty) return Future.value();
+    for (final id in targets) {
+      _bookEpochs[id] = (_bookEpochs[id] ?? 0) + 1;
+    }
+    return _serialize(() async {
+      for (final id in targets) {
+        final folder = _folder(id);
+        if (await folder.exists()) await folder.delete(recursive: true);
+        _books.remove(id);
+        _illustrationOwners.removeWhere((_, owners) {
+          owners.remove(id);
+          return owners.isEmpty;
+        });
+      }
+      _changed();
+    });
+  }
+
   Future<void> clear() {
     _allEpoch++;
     return _serialize(() async {

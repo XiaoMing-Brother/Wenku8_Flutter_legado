@@ -51,6 +51,7 @@ List<SpeechSegment> speechWithLanguages(
             preferred.locale,
           ),
         ),
+        dialogue: part.dialogue,
       ),
   ]);
 }

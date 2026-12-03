@@ -10,6 +10,7 @@ import 'catalog.dart';
 import 'feature_pages.dart';
 import 'offline_cache.dart';
 import 'offline_repository.dart';
+import 'reader_tools.dart' show ReaderValueSlider;
 
 class OfflineBookStatus extends StatelessWidget {
   const OfflineBookStatus({
@@ -72,7 +73,7 @@ class OfflineBookStatus extends StatelessWidget {
   }
 }
 
-enum _BookAction { all, next, retry, cancel, remove }
+enum _BookAction { all, next, range, retry, cancel, remove }
 
 class OfflineBookMenu extends StatelessWidget {
   const OfflineBookMenu({
@@ -128,6 +129,69 @@ class OfflineBookMenu extends StatelessWidget {
     },
   );
 
+  Future<(int, int)?> _pickRange(BuildContext context) {
+    final total = novel.chapters.length;
+    if (total <= 1) return Future.value(null);
+    var start = startChapter.clamp(0, total - 1);
+    var end = (start + 19).clamp(start, total - 1);
+    return showJellySheet<(int, int)>(
+      context: context,
+      reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
+      heightFactor: .56,
+      builder: (sheet) => StatefulBuilder(
+        builder: (context, setLocal) {
+          final count = end - start + 1;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ArchiveSection(title: '按范围缓存', code: 'CACHE / RANGE'),
+                const SizedBox(height: 8),
+                ReaderValueSlider(
+                  sliderKey: const ValueKey('cache-range-start'),
+                  label: '起始章',
+                  stepper: true,
+                  value: start.toDouble(),
+                  min: 0,
+                  max: (total - 1).toDouble(),
+                  divisions: total - 1,
+                  format: (v) => '第 ${v.round() + 1} 章',
+                  onCommitted: (v) => setLocal(() {
+                    start = v.round();
+                    if (end < start) end = start;
+                  }),
+                ),
+                ReaderValueSlider(
+                  sliderKey: const ValueKey('cache-range-end'),
+                  label: '结束章',
+                  stepper: true,
+                  value: end.toDouble(),
+                  min: start.toDouble(),
+                  max: (total - 1).toDouble(),
+                  divisions: math.max(1, total - 1 - start),
+                  format: (v) => '第 ${v.round() + 1} 章',
+                  onCommitted: (v) => setLocal(() => end = v.round()),
+                ),
+                const SizedBox(height: 6),
+                AppText(
+                  '将缓存 $count 章（共 $total 章）',
+                  style: const TextStyle(fontSize: 12, height: 1.4),
+                ),
+                const Spacer(),
+                GlassTextButton(
+                  key: const ValueKey('cache-range-confirm'),
+                  onPressed: () => Navigator.pop(sheet, (start, end)),
+                  child: const AppText('开始缓存'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _show(BuildContext context) async {
     final job = repository.jobFor(novel.id);
     final selected = await showGlassMenu<_BookAction>(
@@ -151,6 +215,12 @@ class OfflineBookMenu extends StatelessWidget {
                 order: 1,
                 label: '缓存后续 20 章',
                 onPressed: () => Navigator.pop(menu, _BookAction.next),
+              ),
+            if (novel.chapters.length > 1)
+              GlassMenuItem(
+                order: 2,
+                label: '按范围缓存…',
+                onPressed: () => Navigator.pop(menu, _BookAction.range),
               ),
             if (job?.phase == DownloadPhase.failed ||
                 job?.phase == DownloadPhase.cancelled)
@@ -187,6 +257,16 @@ class OfflineBookMenu extends StatelessWidget {
         return;
       case _BookAction.retry:
         repository.retry(novel.id);
+        return;
+      case _BookAction.range:
+        final range = await _pickRange(context);
+        if (range == null) return;
+        final chapters = novel.chapters.sublist(range.$1, range.$2 + 1);
+        if (chapters.isEmpty) return;
+        repository.download(
+          novel,
+          chapterIds: chapters.map((chapter) => chapter.id).toSet(),
+        );
         return;
       case _BookAction.cancel:
         repository.cancel(novel.id);

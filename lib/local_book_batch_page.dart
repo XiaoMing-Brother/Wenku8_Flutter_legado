@@ -10,6 +10,7 @@ import 'dock_layout.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
 import 'book_categories.dart';
+import 'book_tags_sheet.dart';
 import 'local_book_removal.dart';
 import 'local_books.dart';
 import 'local_maintenance_page.dart';
@@ -204,13 +205,20 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
               order: 0,
               onPressed: () => Navigator.pop(menu, 'maintenance'),
             ),
+          if (!_busy && selected.isNotEmpty)
+            GlassMenuItem(
+              label: '批量设置标签与备注',
+              icon: CupertinoIcons.tag,
+              order: 1,
+              onPressed: () => Navigator.pop(menu, 'tags'),
+            ),
           if (!_busy && visible.isNotEmpty)
             GlassMenuItem(
               label: allSelected ? '取消全选' : '全选结果',
               icon: allSelected
                   ? CupertinoIcons.xmark_circle
                   : CupertinoIcons.checkmark_circle,
-              order: 1,
+              order: 2,
               onPressed: () => Navigator.pop(menu, 'select-all'),
             ),
         ],
@@ -228,12 +236,35 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
           ),
           reduceMotion: widget.library.reduceMotion,
         );
+      case 'tags':
+        await _editTags(selected);
       case 'select-all':
         setState(() {
           final ids = visible.map((book) => book.id);
           allSelected ? _selected.removeAll(ids) : _selected.addAll(ids);
         });
     }
+  }
+
+  /// 批量写入标签与备注；留空表示清空该类内容。
+  Future<void> _editTags(Set<int> ids) async {
+    if (ids.isEmpty) return;
+    setState(() => _busy = true);
+    final result = await showBookTagsSheet(
+      context,
+      library: widget.library,
+      ids: ids,
+      reduceMotion: widget.library.reduceMotion,
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (result == null) return;
+    showNovelFeedback(
+      context,
+      result.failed == 0
+          ? '已更新 ${result.updated} 本书的标签与备注'
+          : '已更新 ${result.updated} 本，${result.failed} 本未保存',
+    );
   }
 
   @override

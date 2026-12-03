@@ -12,6 +12,9 @@ import org.json.JSONObject
 
 private const val MaxContentPages = 100
 private const val MaxTocPages = 20
+
+/** Legado 的书籍自定义变量键名（`book.getVariable("custom")`）。 */
+private const val BookVariableKey = "custom"
 private val FalseChapterFlags = setOf("", "null", "false", "no", "not", "0", "0.0")
 private val BookNameSuffix = Regex("""\s+作\s*者.*|\s+\S+\s+著""")
 private val BookAuthorPrefix = Regex("""^\s*作\s*者[:：\s]+|\s+著""")
@@ -504,6 +507,30 @@ internal class BookSourceEngine(
     }
 
     fun available(): Boolean = true
+
+    /**
+     * 书源级变量：与规则里 `source.getVariable()/putVariable()` 共用同一份存储，
+     * 所以详情页改完变量后，重新搜索/详情/正文立即生效，不需要重载书源。
+     */
+    fun sourceVariable(sourceKey: String): String = variables?.get(sourceKey).orEmpty()
+
+    fun setSourceVariable(sourceKey: String, value: String) {
+        if (value.isEmpty()) variables?.remove(sourceKey) else variables?.put(sourceKey, value)
+    }
+
+    /** 书籍级变量：对应 Legado 的 `book.getVariable("custom")`。 */
+    fun bookVariable(sourceKey: String, bookUrl: String): String =
+        variables?.readRule(sourceKey, BookData(bookUrl = bookUrl), null, BookVariableKey)
+            .orEmpty()
+
+    fun setBookVariable(sourceKey: String, bookUrl: String, value: String) {
+        val book = BookData(bookUrl = bookUrl)
+        if (value.isEmpty()) {
+            variables?.removeRule(sourceKey, book, null, BookVariableKey)
+        } else {
+            variables?.writeRule(sourceKey, book, null, BookVariableKey, value)
+        }
+    }
 
     fun cancelSearches() {
         http.cancelSearches()

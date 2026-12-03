@@ -1,11 +1,14 @@
 import 'dart:convert';
 
+import 'legado_regex.dart';
+
 /// A Legado-compatible text replacement rule.
 ///
 /// The original Legado fields are kept as their public names so exported JSON
 /// can be imported back into Legado without a conversion step.
 class ReplaceRule {
   static const unspecifiedOrder = -2147483648;
+  static const defaultTimeoutMilliseconds = 3000;
 
   const ReplaceRule({
     required this.id,
@@ -20,6 +23,7 @@ class ReplaceRule {
     this.enabled = true,
     this.regex = true,
     this.order = 0,
+    this.timeoutMilliseconds = defaultTimeoutMilliseconds,
   });
 
   final String id;
@@ -35,6 +39,10 @@ class ReplaceRule {
   final bool regex;
   final int order;
 
+  /// Legado `ReplaceRule.timeoutMillisecond`。Dart 的正则无法被打断，这里只用于
+  /// 导入/导出保持字段一致，并在校验时给出说明。
+  final int timeoutMilliseconds;
+
   String get displayName => name.trim().isEmpty ? pattern : name.trim();
 
   String get displayGroup => group.trim().isEmpty ? '未分组' : group.trim();
@@ -42,26 +50,41 @@ class ReplaceRule {
   bool get hasUnsupportedScriptReplacement =>
       replacement.trimLeft().startsWith('@js:');
 
+  /// 编译结果（走 [LegadoRegex] 的缓存）；`null` 表示该表达式无法在 Dart 侧执行。
+  LegadoRegex? get compiled =>
+      regex && pattern.trim().isNotEmpty ? LegadoRegex.resolve(pattern) : null;
+
+  /// 与 Legado 语义不完全一致的降级点，供编辑页和测试页提示。
+  List<String> get patternWarnings {
+    if (!regex || pattern.trim().isEmpty) return const [];
+    final problems = <String>[];
+    LegadoRegex.tryCompile(pattern, problems: problems);
+    return problems;
+  }
+
   bool get validPattern {
     if (pattern.trim().isEmpty) return false;
     if (!regex) return true;
     if (pattern.endsWith('|') && !pattern.endsWith(r'\|')) return false;
-    try {
-      RegExp(pattern, multiLine: true);
-      return true;
-    } on FormatException {
-      return false;
-    }
+    return compiled != null;
   }
 
   String? get validationError {
     if (name.trim().length > 200) return '规则名称过长';
     if (pattern.trim().isEmpty) return '替换内容不能为空';
-    if (!validPattern) return '正则表达式无效';
-    if (!scopeTitle && !scopeContent) return '请至少选择标题或正文';
-    if (hasUnsupportedScriptReplacement) {
-      return r'暂不支持 @js: 脚本替换，请改用普通文本或 $1 分组';
+    if (!regex) {
+      if (!scopeTitle && !scopeContent) return '请至少选择标题或正文';
+      return null;
     }
+    if (pattern.endsWith('|') && !pattern.endsWith(r'\|')) {
+      return r'正则以未转义的 | 结尾，会让匹配退化为空串';
+    }
+    final problems = <String>[];
+    final result = LegadoRegex.tryCompile(pattern, problems: problems);
+    if (result == null) {
+      return problems.isEmpty ? '正则表达式无效' : problems.first;
+    }
+    if (!scopeTitle && !scopeContent) return '请至少选择标题或正文';
     return null;
   }
 
@@ -78,6 +101,7 @@ class ReplaceRule {
     'isEnabled': enabled,
     'isRegex': regex,
     'order': order,
+    'timeoutMillisecond': timeoutMilliseconds,
   };
 
   factory ReplaceRule.fromJson(Map<String, dynamic> json, {int index = 0}) {
@@ -133,6 +157,10 @@ class ReplaceRule {
       enabled: enabled,
       regex: regex,
       order: order,
+      timeoutMilliseconds: number(
+        'timeoutMillisecond',
+        defaultTimeoutMilliseconds,
+      ),
     );
   }
 
@@ -149,6 +177,7 @@ class ReplaceRule {
     bool? enabled,
     bool? regex,
     int? order,
+    int? timeoutMilliseconds,
   }) => ReplaceRule(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -162,6 +191,7 @@ class ReplaceRule {
     enabled: enabled ?? this.enabled,
     regex: regex ?? this.regex,
     order: order ?? this.order,
+    timeoutMilliseconds: timeoutMilliseconds ?? this.timeoutMilliseconds,
   );
 }
 

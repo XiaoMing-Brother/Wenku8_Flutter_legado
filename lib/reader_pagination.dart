@@ -581,7 +581,7 @@ Future<ReaderPagination?> paginateReader({
           if (cache != null) cache.paragraphMeasurements++;
           final paragraphStyle = format.textStyle(style);
           final span = readerParagraphSpan(
-            children: format.spans(text),
+            children: format.spans(text, fontSize: font),
             style: paragraphStyle,
             indent: indentCount,
           );
@@ -597,7 +597,11 @@ Future<ReaderPagination?> paginateReader({
           span.build(
             builder,
             textScaler: scaler,
-            dimensions: readerIndentDimensions(indentCount, font),
+            dimensions: readerIndentDimensions(
+              indentCount,
+              font,
+              format.inlineImageSizes(font),
+            ),
           );
           final paragraph = builder.build();
           try {
@@ -736,11 +740,22 @@ Future<ReaderPagination?> paginateReader({
                   format.ruby.isEmpty &&
                   format.references.isEmpty
               ? null
-              : ReaderRichParagraphIndex(format);
-          painter.textScaler = TextScaler.noScaling;
+              : ReaderRichParagraphIndex(format);          painter.textScaler = TextScaler.noScaling;
           var c = 0;
           for (final cluster in clusters) {
             offsets[c + 1] = offsets[c] + cluster.length;
+            // 竖排里的行内图沿列方向占位：高度取自与横排同一个尺寸函数，
+            // 只是把图片高度当作这一「字」的步进。
+            if (cluster == readerInlineImagePlaceholder) {
+              final image = format.inlineImageAt(offsets[c]);
+              final size = image == null
+                  ? null
+                  : readerInlineImageSize(image, font);
+              advances[c] = (size?.height ?? font) + 1;
+              rotations[c] = 0;
+              c++;
+              continue;
+            }
             final emphasis = annotations?.emphasisAt(offsets[c]) ?? 0;
             final metric = glyphMetrics.putIfAbsent((cluster, emphasis), () {
               final display = _verticalCluster(cluster);

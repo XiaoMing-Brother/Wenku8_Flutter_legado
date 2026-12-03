@@ -327,6 +327,37 @@ class BookSourceTransport {
     return _loginState(value);
   }
 
+  /// 书源级变量：与规则里 `source.getVariable()/putVariable()` 共用同一存储。
+  Future<String> sourceVariable(String sourceKey) async =>
+      await _invoke<String>('sourceVariable', {'sourceKey': sourceKey}) ?? '';
+
+  Future<void> setSourceVariable(String sourceKey, String value) =>
+      _invoke<void>('setSourceVariable', {
+        'sourceKey': sourceKey,
+        'value': value,
+      });
+
+  /// 书籍级变量：对应 Legado 的 `book.getVariable("custom")`。
+  Future<String> bookVariable({
+    required String sourceKey,
+    required String bookUrl,
+  }) async =>
+      await _invoke<String>('bookVariable', {
+        'sourceKey': sourceKey,
+        'bookUrl': bookUrl,
+      }) ??
+      '';
+
+  Future<void> setBookVariable({
+    required String sourceKey,
+    required String bookUrl,
+    required String value,
+  }) => _invoke<void>('setBookVariable', {
+    'sourceKey': sourceKey,
+    'bookUrl': bookUrl,
+    'value': value,
+  });
+
   Future<BookSourceLoginAction> loginAction({
     required String sourceKey,
     required String action,

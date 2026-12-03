@@ -12,6 +12,7 @@ import '../app_interactions.dart';
 import '../app_palette.dart';
 import '../app_search_field.dart';
 import '../app_ui.dart';
+import 'book_source_debug_page.dart';
 import '../book_documents.dart';
 import '../dock_layout.dart';
 import '../feature_pages.dart';
@@ -646,10 +647,17 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
               order: 7,
               onPressed: () => Navigator.pop(menu, 'debug'),
             ),
+          if (source.supported && source.canSearch)
+            GlassMenuItem(
+              label: '打开调试器',
+              icon: CupertinoIcons.wand_stars,
+              order: 8,
+              onPressed: () => Navigator.pop(menu, 'debugger'),
+            ),
           GlassMenuItem(
             label: '删除书源',
             icon: CupertinoIcons.trash,
-            order: 8,
+            order: 9,
             onPressed: () => Navigator.pop(menu, 'delete'),
           ),
         ],
@@ -678,6 +686,15 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           reduceMotion: MediaQuery.disableAnimationsOf(context),
           heightFactor: .78,
           builder: (_) => _SourceDebugSheet(library: _library, source: source),
+        );
+      case 'debugger':
+        pushNovelPage<void>(
+          context,
+          BookSourceDebugPage(
+            source: source,
+            reduceMotion: MediaQuery.disableAnimationsOf(context),
+          ),
+          reduceMotion: MediaQuery.disableAnimationsOf(context),
         );
       case 'delete':
         await _remove(source);

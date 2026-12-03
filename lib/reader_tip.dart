@@ -17,6 +17,8 @@ enum ReaderTipValue {
   chapterProgress('本章进度'),
   totalProgress('全书进度'),
   pageAndProgress('页码 + 进度'),
+  wholeBookPage('整书页码'),
+  wholeBookPageAndProgress('整书页码 + 进度'),
   chapterRemaining('本章剩余'),
   time('时间'),
   battery('电量'),
@@ -39,6 +41,8 @@ class ReaderTipContext {
     this.pageIndex = 0,
     this.pageCount = 0,
     this.readProgress = '',
+    this.wholeBookPage = 0,
+    this.wholeBookPageCount = 0,
     this.time = '',
     this.batteryPercent = 0,
     this.hasBattery = false,
@@ -65,6 +69,13 @@ class ReaderTipContext {
   /// 全书阅读进度文案，如 `23.4%`；由调用方按需要本地化。
   final String readProgress;
 
+  /// 整书页码（1 起，0 表示还没估算出来）与估算总页数。
+  ///
+  /// 只有当前章排过版才能根据已知章页数推算，未读章节按已知平均值补齐，
+  /// 因此是估算值；文案里不承诺精确。
+  final int wholeBookPage;
+  final int wholeBookPageCount;
+
   /// 当前时间文案，如 `09:30`。
   final String time;
 
@@ -82,6 +93,8 @@ class ReaderTipContext {
     int? pageIndex,
     int? pageCount,
     String? readProgress,
+    int? wholeBookPage,
+    int? wholeBookPageCount,
     String? time,
     int? batteryPercent,
     bool? hasBattery,
@@ -93,6 +106,8 @@ class ReaderTipContext {
     pageIndex: pageIndex ?? this.pageIndex,
     pageCount: pageCount ?? this.pageCount,
     readProgress: readProgress ?? this.readProgress,
+    wholeBookPage: wholeBookPage ?? this.wholeBookPage,
+    wholeBookPageCount: wholeBookPageCount ?? this.wholeBookPageCount,
     time: time ?? this.time,
     batteryPercent: batteryPercent ?? this.batteryPercent,
     hasBattery: hasBattery ?? this.hasBattery,
@@ -137,6 +152,13 @@ String formatReaderTip(
       return c.readProgress;
     case ReaderTipValue.pageAndProgress:
       return '${c.pageIndex + 1}/${_pageCountText(c)}  ${c.readProgress}'.trim();
+    case ReaderTipValue.wholeBookPage:
+      if (c.wholeBookPageCount <= 0) return '';
+      return '${c.wholeBookPage}/${c.wholeBookPageCount}';
+    case ReaderTipValue.wholeBookPageAndProgress:
+      if (c.wholeBookPageCount <= 0) return c.readProgress;
+      return '${c.wholeBookPage}/${c.wholeBookPageCount}  ${c.readProgress}'
+          .trim();
     case ReaderTipValue.chapterRemaining:
       // 本章还剩多少页（不含当前页）。章未分页时返回空串。
       if (c.pageCount <= 0) return '';
@@ -166,7 +188,39 @@ String _resolveCustom(String template, ReaderTipContext c) {
       .replaceAll('{ChapterSize}', '${c.chapterCount}')
       .replaceAll('{PageIndex}', '${c.pageIndex + 1}')
       .replaceAll('{PageSize}', _pageCountText(c))
-      .replaceAll('{ReadProgress}', c.readProgress);
+      .replaceAll('{ReadProgress}', c.readProgress)
+      .replaceAll('{WholeBookPage}', '${c.wholeBookPage}')
+      .replaceAll('{WholeBookPageSize}', '${c.wholeBookPageCount}');
+}
+
+/// 估算整书页码：已知章节用真实页数，未读章节用已知平均页数补齐。
+///
+/// [knownPages] 是「章序 → 该章页数」的已排版记录，[currentPages] 是当前章
+/// 刚排出的页数（还没写回记录）。返回 1 起的整书页码与总页数；没有可用页数
+/// 时返回 `(0, 0)`，调用方据此不显示整书页码。
+({int page, int total}) estimateWholeBookPage({
+  required int chapterIndex,
+  required int chapterCount,
+  required int pageInChapter,
+  required int currentPages,
+  Map<int, int> knownPages = const {},
+}) {
+  if (chapterCount <= 0) return (page: 0, total: 0);
+  final merged = <int, int>{...knownPages};
+  if (currentPages > 0) merged[chapterIndex] = currentPages;
+  final samples = merged.values.where((pages) => pages > 0).toList();
+  if (samples.isEmpty) return (page: 0, total: 0);
+  final average = samples.reduce((a, b) => a + b) / samples.length;
+  int pagesOf(int index) => merged[index] ?? average.round().clamp(0, 1 << 20);
+  var total = 0;
+  var before = 0;
+  for (var index = 0; index < chapterCount; index++) {
+    final pages = pagesOf(index);
+    if (index < chapterIndex) before += pages;
+    total += pages;
+  }
+  final page = before + pageInChapter + 1;
+  return (page: page <= total ? page : total, total: total);
 }
 
 /// 一个槽位是「值类型 + 自定义模板」的组合，方便整体序列化进偏好。

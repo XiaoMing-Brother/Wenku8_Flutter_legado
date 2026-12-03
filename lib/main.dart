@@ -29,6 +29,7 @@ import 'network_status.dart';
 import 'offline_repository.dart';
 import 'pages.dart';
 import 'performance_preferences.dart';
+import 'eink_preferences.dart';
 import 'haptic_preferences.dart';
 import 'touch_sampling.dart';
 import 'updates/app_updates.dart';
@@ -706,33 +707,40 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                 final content = PerformanceScope(
                   preferences: state.performance,
                   explicitReduceMotion:
-                      media.disableAnimations || state.reduceMotion,
-                  child: MediaQuery(
-                    data: media.copyWith(
-                      disableAnimations:
-                          media.disableAnimations ||
-                          state.effectiveReduceMotion,
-                    ),
-                    child: AnnotatedRegion<SystemUiOverlayStyle>(
-                      value: novelSystemUiStyle(Theme.of(context).brightness),
-                      child: AnimatedBuilder(
-                        animation: state.glassChanges,
-                        child: child,
-                        builder: (context, child) => GlassAppearance(
-                          blur: state.glassBlur,
-                          opacity: state.glassOpacity,
-                          child: ListeningScope(
-                            controller: listening,
-                            child: LanSyncScope(
-                              sync: _lanSync,
-                              child: ReaderHandoffScope(
-                                navigation: _readerHandoff,
-                                child: LanHandoffMonitor(
-                                  handoff: _lanSync?.handoff,
-                                  onContinue: _continueNearbyBook,
-                                  reduceMotion: state.effectiveReduceMotion,
-                                  noticeWrapper: _nearbyNotice,
-                                  child: child!,
+                      media.disableAnimations || state.effectiveReduceMotion,
+                  child: EinkScope(
+                    preferences: state.eink,
+                    child: MediaQuery(
+                      data: media.copyWith(
+                        disableAnimations:
+                            media.disableAnimations ||
+                            state.effectiveReduceMotion,
+                      ),
+                      child: state.eink.wrap(
+                        AnnotatedRegion<SystemUiOverlayStyle>(
+                          value: novelSystemUiStyle(
+                            Theme.of(context).brightness,
+                          ),
+                          child: AnimatedBuilder(
+                            animation: state.glassChanges,
+                            child: child,
+                            builder: (context, child) => GlassAppearance(
+                              blur: state.glassBlur,
+                              opacity: state.glassOpacity,
+                              child: ListeningScope(
+                                controller: listening,
+                                child: LanSyncScope(
+                                  sync: _lanSync,
+                                  child: ReaderHandoffScope(
+                                    navigation: _readerHandoff,
+                                    child: LanHandoffMonitor(
+                                      handoff: _lanSync?.handoff,
+                                      onContinue: _continueNearbyBook,
+                                      reduceMotion: state.effectiveReduceMotion,
+                                      noticeWrapper: _nearbyNotice,
+                                      child: child!,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),

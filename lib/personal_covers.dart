@@ -10,6 +10,17 @@ class PersonalCovers extends ChangeNotifier {
   static final shared = PersonalCovers();
   static const defaultCover = 'default';
   static const original = 'original';
+
+  /// 本机图片的地址前缀；书籍封面与分类封面共用同一份存储。
+  static const urlPrefix = 'wenku-cover:';
+
+  static String urlOf(String key) => '$urlPrefix$key';
+
+  /// 从 `wenku-cover:<key>` 取出 key；其它地址返回 null。
+  static String? keyOf(String? value) =>
+      value != null && value.startsWith(urlPrefix)
+      ? value.substring(urlPrefix.length)
+      : null;
   static const _prefix = 'personalCover.v1.';
   static const _albumPrefix = 'coverAlbum.v1.';
   static final _hash = RegExp(r'^[a-f0-9]{64}$');

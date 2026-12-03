@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show visibleForTesting;
-import 'package:flutter/painting.dart';
-import 'package:characters/characters.dart';
+import 'package:flutter/widgets.dart';
+
+import 'reader_text.dart';
 import 'reader_coordinate_map.dart';
 import 'reader_block_spacing.dart';
 import 'reader_languages.dart';
@@ -28,8 +28,72 @@ class ReaderEmphasis {
 
 /// Paragraph-sized annotation indexes. Plain paragraphs do not need one, and a
 /// vertical layout shares this data across its lazily materialized pages.
-class ReaderRichParagraphIndex {
-  ReaderRichParagraphIndex(ReaderRichParagraph paragraph)
+/// 段落里嵌在文字流中间的一张图片。
+///
+/// 段落正文在 [offset] 处放一个 U+FFFC（对象替换字符）占住位置，排版按图片宽度
+/// 分配 advance，绘制时把图片画在这个字符的矩形里。这样行内图与正文共享同一套
+/// 换行、行高、锚点和分页逻辑，不需要为图片单开一条排版路径。
+class ReaderInlineImage {
+  const ReaderInlineImage({
+    required this.offset,
+    required this.url,
+    this.width,
+    this.height,
+  });
+
+  /// 段内字符位置（指向 U+FFFC）。
+  final int offset;
+  final String url;
+
+  /// 逻辑尺寸；为空时由调用方按字号折算。
+  final double? width, height;
+
+  Map<String, Object> toJson() => {
+    'offset': offset,
+    'url': url,
+    'w': ?width,
+    'h': ?height,
+  };
+
+  static ReaderInlineImage? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final offset = value['offset'];
+    final url = value['url'];
+    if (offset is! int || offset < 0 || url is! String || url.isEmpty) {
+      return null;
+    }
+    double? dimension(Object? raw) =>
+        raw is num && raw.isFinite && raw > 0 && raw <= 100000
+        ? raw.toDouble()
+        : null;
+    return ReaderInlineImage(
+      offset: offset,
+      url: url,
+      width: dimension(value['w']),
+      height: dimension(value['h']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderInlineImage &&
+      other.offset == offset &&
+      other.url == url &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(offset, url, width, height);
+}
+
+/// 行内图占位字符。
+const readerInlineImagePlaceholder = '\uFFFC';
+
+/// 没有显式尺寸时的默认占位大小（逻辑像素），排版与渲染共用。
+const readerInlineImageDefaultWidth = 28.0;
+const readerInlineImageDefaultHeight = 21.0;
+
+class ReaderRichParagraphIndex {  ReaderRichParagraphIndex(ReaderRichParagraph paragraph)
     : _emphasis = _ReaderEmphasisIndex(paragraph.emphasis),
       _ruby = _ReaderRangeIndex([
         for (final ruby in paragraph.ruby)
@@ -233,6 +297,7 @@ class ReaderRichParagraph {
     this.ruby = const [],
     this.references = const [],
     this.emphasis = const [],
+    this.inlineImages = const [],
     this.breakBefore = false,
     this.breakAfter = false,
     this.spacing = const ReaderBlockSpacing(),
@@ -244,6 +309,9 @@ class ReaderRichParagraph {
   final List<ReaderRuby> ruby;
   final List<ReaderNoteReference> references;
   final List<ReaderEmphasis> emphasis;
+
+  /// 嵌在文字流中间的图片；按 [ReaderInlineImage.offset] 定位到段落内的字符位置。
+  final List<ReaderInlineImage> inlineImages;
   final bool breakBefore, breakAfter;
   final ReaderBlockSpacing spacing;
   final String language;
@@ -261,6 +329,7 @@ class ReaderRichParagraph {
         spacing: spacing,
         language: language,
         opacity: opacity,
+        inlineImages: inlineImages,
       );
   ReaderRichParagraph withBreaks({bool before = false, bool after = false}) =>
       ReaderRichParagraph(
@@ -366,22 +435,72 @@ class ReaderRichParagraph {
               ? TextDecoration.underline
               : base.decoration,
         );
-  List<InlineSpan> spans(String text) {
-    if (emphasis.isEmpty) return [TextSpan(text: text)];
+  List<InlineSpan> spans(
+    String text, {
+    Widget Function(ReaderInlineImage image)? image,
+    double fontSize = 19,
+  }) {
+    // 先按行内图占位符切分，再在每段文字内部套加粗/斜体的分片。
+    if (inlineImages.isEmpty || !text.contains(readerInlineImagePlaceholder)) {
+      return _styledSpans(text, 0, text.length);
+    }
+    final result = <InlineSpan>[];
+    var cursor = 0;
+    for (final item in inlineImages) {
+      final at = item.offset;
+      if (at < cursor || at >= text.length) continue;
+      if (at > cursor) {
+        result.addAll(_styledSpans(text, cursor, at));
+      }
+      final size = readerInlineImageSize(item, fontSize);
+      result.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child:
+              image?.call(item) ??
+              SizedBox(width: size.width, height: size.height),
+        ),
+      );
+      // 占位符本身不参与文字，跳过它。
+      cursor = at + readerInlineImagePlaceholder.length;
+    }
+    if (cursor < text.length) {
+      result.addAll(_styledSpans(text, cursor, text.length));
+    }
+    return result.isEmpty ? _styledSpans(text, 0, text.length) : result;
+  }
+
+  /// 段落在排版时的行内图尺寸，顺序与 [spans] 里的 `WidgetSpan` 一致。
+  List<Size> inlineImageSizes(double fontSize) => [
+    for (final item in inlineImages)
+      readerInlineImageSize(item, fontSize),
+  ];
+
+  /// 段内某偏移处的行内图；没有则返回 null。
+  ReaderInlineImage? inlineImageAt(int offset) {
+    for (final image in inlineImages) {
+      if (image.offset == offset) return image;
+    }
+    return null;
+  }
+
+  List<InlineSpan> _styledSpans(String text, int from, int to) {
+    final value = text.substring(from, to);
+    if (emphasis.isEmpty) return [TextSpan(text: value)];
     final indexed = _ReaderEmphasisIndex(emphasis);
     final boundaries = <int>{
       0,
-      text.length,
+      value.length,
       for (final run in emphasis) ...[
-        run.start.clamp(0, text.length),
-        run.end.clamp(0, text.length),
+        (run.start - from).clamp(0, value.length),
+        (run.end - from).clamp(0, value.length),
       ],
     }.toList()..sort();
     return [
       for (var i = 0; i < boundaries.length - 1; i++)
         TextSpan(
-          text: text.substring(boundaries[i], boundaries[i + 1]),
-          style: emphasized(const TextStyle(), indexed.at(boundaries[i])),
+          text: value.substring(boundaries[i], boundaries[i + 1]),
+          style: emphasized(const TextStyle(), indexed.at(from + boundaries[i])),
         ),
     ];
   }
@@ -423,6 +542,8 @@ class ReaderRichParagraph {
     if (emphasis.isNotEmpty)
       'emphasis': emphasis.map((r) => r.toJson()).toList(),
     if (ruby.isNotEmpty) 'ruby': ruby.map((r) => r.toJson()).toList(),
+    if (inlineImages.isNotEmpty)
+      'inlineImages': inlineImages.map((image) => image.toJson()).toList(),
     if (references.isNotEmpty)
       'refs': references.map((r) => r.toJson()).toList(),
   };
@@ -465,6 +586,17 @@ class ReaderRichParagraph {
             (r.start - start).clamp(0, end - start),
             (r.end - start).clamp(0, end - start),
             r.id,
+          ),
+    ],
+    inlineImages: [
+      // 行内图跟着它所在的字符走：被切开的部分只保留落在本段内的图。
+      for (final image in inlineImages)
+        if (image.offset >= start && image.offset < end)
+          ReaderInlineImage(
+            offset: image.offset - start,
+            url: image.url,
+            width: image.width,
+            height: image.height,
           ),
     ],
   );
@@ -538,6 +670,16 @@ class ReaderRichParagraph {
             in value['refs'] is List ? value['refs'] as List : const [])
           if (r is Map && range(r) && r['id'] is String)
             ReaderNoteReference(r['start'], r['end'], r['id']),
+      ],
+      inlineImages: [
+        for (final image
+            in value['inlineImages'] is List
+            ? value['inlineImages'] as List
+            : const [])
+          ?switch (ReaderInlineImage.fromJson(image)) {
+            final parsed? when parsed.offset < length => parsed,
+            _ => null,
+          },
       ],
     );
   }

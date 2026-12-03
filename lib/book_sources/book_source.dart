@@ -105,6 +105,9 @@ class BookSource {
 
   bool get hasLoginCheck => loginCheckJs.trim().isNotEmpty;
 
+  /// Legado 的变量说明（`variableComment`）：详情页变量弹层的帮助文本。
+  String get variableComment => _string('variableComment');
+
   bool get canSearch {
     return searchUrl.isNotEmpty;
   }

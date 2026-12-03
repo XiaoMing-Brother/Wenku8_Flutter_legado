@@ -64,6 +64,7 @@ class ListeningSnapshot {
     this.voice = defaultEdgeVoice,
     this.currentVoice,
     this.voiceOverrides = const {},
+    this.dialogueVoice,
     this.spokenLanguage,
     this.languages = const {},
     this.missingLanguages = const {},
@@ -85,6 +86,9 @@ class ListeningSnapshot {
   final SpeechVoice voice;
   final SpeechVoice? currentVoice;
   final Map<String, SpeechVoice> voiceOverrides;
+
+  /// 对话段落的独立音色；为空表示与旁白共用 [voice]。
+  final SpeechVoice? dialogueVoice;
   SpeechVoice get outputVoice => currentVoice ?? voice;
   final String? spokenLanguage;
   final Set<String> languages, missingLanguages;
@@ -136,9 +140,11 @@ class ListeningController {
     ListeningEnhancement? enhancement,
   }) : enhancement = enhancement ?? ListeningEnhancement() {
     _voiceOverrides = store.languageVoices(store.voice);
+    _dialogueVoice = store.dialogueVoice(store.voice);
     snapshot.value = ListeningSnapshot(
       voice: store.voice,
       voiceOverrides: _voiceOverrides,
+      dialogueVoice: _dialogueVoice,
       speed: store.speed,
       paragraphGapMs: store.paragraphGapMs,
       follow: store.follow,
@@ -176,6 +182,7 @@ class ListeningController {
   ReaderContent _chapterContent = const ReaderContent([]);
   List<SpeechSegment> _rawSegments = const [];
   Map<String, SpeechVoice> _languageVoices = const {};
+  SpeechVoice? _dialogueVoice;
   Map<String, SpeechVoice> _voiceOverrides = const {};
   (ListeningSource, String?, String, String)? _inventoryKey;
   Future<List<SpeechVoice>>? _inventory;
@@ -243,6 +250,18 @@ class ListeningController {
     }
   }
 
+  SpeechVoice? _languageVoiceFor(SpeechSegment segment) =>
+      _languageVoices[segment.language];
+
+  /// 对话段落优先用对话音色，其余（含没设对话音色时）回落到分语言音色。
+  SpeechVoice? _voiceForSegment(SpeechSegment segment) {
+    if (segment.dialogue) {
+      final dialogue = _dialogueVoice;
+      if (dialogue != null) return dialogue;
+    }
+    return _languageVoiceFor(segment);
+  }
+
   void _prunePrefetch() {
     final state = snapshot.value;
     final wanted =
@@ -253,7 +272,7 @@ class ListeningController {
       i++
     ) {
       final segment = state.segments[i];
-      final voice = _languageVoices[segment.language];
+      final voice = _voiceForSegment(segment);
       if (voice != null) wanted.add(_audioIdentity(segment, voice));
     }
     for (final key
@@ -329,6 +348,8 @@ class ListeningController {
     SpeechVoice? voice,
     SpeechVoice? currentVoice,
     bool clearCurrentVoice = false,
+    SpeechVoice? dialogueVoice,
+    bool clearDialogueVoice = false,
     Set<String>? languages,
     Set<String>? missingLanguages,
     int? skippedLanguageSegments,
@@ -353,6 +374,8 @@ class ListeningController {
       currentVoice:
           currentVoice ?? (clearCurrentVoice ? null : old.currentVoice),
       voiceOverrides: _voiceOverrides,
+      dialogueVoice:
+          dialogueVoice ?? (clearDialogueVoice ? null : old.dialogueVoice),
       spokenLanguage: store.spokenLanguage((novel ?? old.novel)?.id ?? 0),
       languages: languages ?? old.languages,
       missingLanguages: missingLanguages ?? old.missingLanguages,
@@ -654,6 +677,31 @@ class ListeningController {
     return _inventory!;
   }
 
+  /// 当前引擎里可用的全部音色，供「对话音色」这类不分语言的选择使用。
+  Future<List<SpeechVoice>> allVoices() async {
+    final preferred = snapshot.value.voice;
+    try {
+      final found = preferred.source == ListeningSource.custom
+          ? [preferred]
+          : await _voiceInventory(preferred).timeout(preparationTimeout);
+      return List.unmodifiable(
+        found.where(
+          (voice) =>
+              voice.availableForListening &&
+              voice.id != '@default' &&
+              voice.source == preferred.source &&
+              voice.engine == preferred.engine,
+        ),
+      );
+    } catch (_) {
+      _inventory = null;
+      if (preferred.source == ListeningSource.edge) {
+        return const [defaultEdgeVoice, alternateEdgeVoice];
+      }
+      rethrow;
+    }
+  }
+
   Future<List<SpeechVoice>> voicesForLanguage(String language) async {
     final preferred = snapshot.value.voice;
     final code = speechLanguageCode(language);
@@ -798,7 +846,7 @@ class ListeningController {
         return;
       }
       final segment = state.segments[index];
-      final voice = _languageVoices[segment.language];
+      final voice = _voiceForSegment(segment);
       if (voice == null) {
         index++;
         restore = Duration.zero;
@@ -1316,7 +1364,7 @@ class ListeningController {
     Future<File> fileFor(int index) async {
       if (files[index] case final ready?) return ready;
       final segment = state.segments[index];
-      final voice = _languageVoices[segment.language];
+      final voice = _voiceForSegment(segment);
       if (voice == null) {
         throw const SpeechFailure('跳转位置没有对应语言的可用音色');
       }
@@ -1593,6 +1641,36 @@ class ListeningController {
       return;
     }
     _emit(voice: voice, clearCurrentVoice: true);
+    await _replanCurrent(state);
+  }
+
+  /// 设置对话段落使用的音色；传 null 表示与旁白共用主音色。
+  ///
+  /// 与主音色是同一种「换引擎」的操作：保存当前位置后重新规划当前段落，
+  /// 已缓存的音频按新音色重新准备。
+  Future<void> setDialogueVoice(SpeechVoice? voice) async {
+    if (voice != null) {
+      if (!voice.availableForListening) {
+        throw const SpeechFailure('请选择可用的朗读引擎');
+      }
+      final preferred = snapshot.value.voice;
+      if (voice.source != preferred.source ||
+          voice.engine != preferred.engine) {
+        throw const SpeechFailure('对话音色要与主音色使用同一个朗读引擎');
+      }
+    }
+    await store.saveDialogueVoice(snapshot.value.voice, voice);
+    if (_disposed) return;
+    if (_dialogueVoice?.id == voice?.id &&
+        _dialogueVoice?.locale == voice?.locale) {
+      return;
+    }
+    await saveCursor();
+    if (_disposed) return;
+    final state = snapshot.value;
+    _dialogueVoice = voice;
+    _emit(dialogueVoice: voice, clearDialogueVoice: voice == null);
+    if (!state.active || _rawSegments.isEmpty) return;
     await _replanCurrent(state);
   }
 

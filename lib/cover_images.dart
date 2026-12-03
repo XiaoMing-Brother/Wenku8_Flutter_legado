@@ -19,7 +19,7 @@ String? novelCoverUrl(Novel book) =>
         book.source?.customCoverUrl.isNotEmpty == true
             ? book.source!.coverUrl
             : book.coverUrl,
-      final key => 'wenku-cover:$key',
+      final key => PersonalCovers.urlOf(key),
     };
 
 Future<Uint8List> novelCoverBytes(
@@ -32,8 +32,8 @@ Future<Uint8List> novelCoverBytes(
   if (url == null || url.isEmpty) {
     throw const FormatException('书籍没有封面地址');
   }
-  if (url.startsWith('wenku-cover:')) {
-    return PersonalCovers.shared.read(url.substring(12));
+  if (PersonalCovers.keyOf(url) != null) {
+    return PersonalCovers.shared.read(PersonalCovers.keyOf(url)!);
   }
   if (url.startsWith('wenku-local:')) return LocalBookMedia.loadCover(url);
   final memory = _peek(book, url);
@@ -84,8 +84,8 @@ Uint8List? peekNovelCover(Novel book) {
 }
 
 Uint8List? _peek(Novel book, String url) {
-  if (url.startsWith('wenku-cover:')) {
-    return PersonalCovers.shared.peek(url.substring(12));
+  if (PersonalCovers.keyOf(url) != null) {
+    return PersonalCovers.shared.peek(PersonalCovers.keyOf(url)!);
   }
   if (url.startsWith('wenku-local:')) return LocalBookMedia.peek(url);
   final source = book.source;

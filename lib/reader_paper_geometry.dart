@@ -22,14 +22,18 @@ class ReaderPaperGeometry {
     );
   }
   final ui.Size size;
-  final double progress, touchY, gap;
+  final double progress, touchY;
+  final double gap;
   double get width => size.width + gap;
   late final double lift = math.sin(math.pi * progress);
   late final double radius = width * .12 * lift;
   late final double start = width * (1 - progress) - math.pi * radius / 2;
   late final double angle = (1 - 2 * touchY) * .20 * lift;
   late final double _cos = math.cos(angle), _sin = math.sin(angle);
-  late final ReaderPaperMesh front, back, frontInk, backInk;
+  late final ReaderPaperMesh front;
+  late final ReaderPaperMesh back;
+  late final ReaderPaperMesh frontInk;
+  late final ReaderPaperMesh backInk;
   late final ui.Path sheet;
   double _tangent(double y) =>
       start + (math.pi * radius / 2 + (y - size.height / 2) * _sin) / _cos;

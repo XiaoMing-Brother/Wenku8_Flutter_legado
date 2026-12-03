@@ -27,6 +27,7 @@ import 'library_reflow.dart';
 import 'local_books.dart';
 import 'local_book_importer.dart';
 import 'local_library_preferences.dart';
+import 'book_overrides.dart';
 import 'local_series_editor.dart';
 import 'local_book_removal.dart';
 import 'local_book_batch_page.dart';
@@ -230,6 +231,11 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
             }
           : const <int, int>{};
       result.sort((a, b) {
+        final pinned = BookOverride.pinOrder(
+          widget.state.bookOverrides.isPinned(a.id),
+          widget.state.bookOverrides.isPinned(b.id),
+        );
+        if (pinned != 0) return pinned;
         final order = switch (preferences.sort) {
           BookShelfContentSort.recentRead => readTimes[b.id]!.compareTo(
             readTimes[a.id]!,

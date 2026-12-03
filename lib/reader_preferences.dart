@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'archive_design.dart';
+import 'chinese_conversion.dart';
 import 'personal_images.dart' show validBackgroundId;
 import 'reader_theme_presets.dart';
 import 'reader_tip.dart';
@@ -211,6 +212,7 @@ enum ReaderPageEffect {
 
   const ReaderPageEffect(this.label);
   final String label;
+
   Duration get duration => switch (this) {
     staggered => const Duration(milliseconds: 620),
     none => Duration.zero,
@@ -250,6 +252,29 @@ enum ReaderTextWeight {
   final FontWeight weight;
 }
 
+/// 正文下划线样式，对齐 Legado 的 `underline` / `dottedLine`。
+enum ReaderTextUnderline {
+  none('不显示'),
+  solid('实线'),
+  dotted('点线'),
+  dashed('虚线');
+
+  const ReaderTextUnderline(this.label);
+  final String label;
+
+  TextDecoration? get decoration =>
+      this == none ? null : TextDecoration.underline;
+
+  TextDecorationStyle get decorationStyle => switch (this) {
+    none || solid => TextDecorationStyle.solid,
+    dotted => TextDecorationStyle.dotted,
+    dashed => TextDecorationStyle.dashed,
+  };
+
+  static ReaderTextUnderline fromName(Object? value) =>
+      values.firstWhere((item) => item.name == value, orElse: () => none);
+}
+
 enum ReaderTitlePosition {
   start('左对齐'),
   center('居中'),
@@ -268,6 +293,19 @@ enum ReaderImageTap {
 
   const ReaderImageTap(this.label);
   final String label;
+}
+
+/// 夜间正文插图的处理方式，对齐 Legado 的 `imageNightMode`。
+enum ReaderImageNightMode {
+  none('不处理'),
+  dim('降低亮度'),
+  invert('反色');
+
+  const ReaderImageNightMode(this.label);
+  final String label;
+
+  static ReaderImageNightMode fromName(Object? value) =>
+      values.firstWhere((item) => item.name == value, orElse: () => none);
 }
 
 /// Reader-only settings: changing paper never changes the rest of the app.
@@ -291,6 +329,8 @@ class ReaderPreferences {
     this.indentCount = 2,
     this.justify = true,
     this.avoidWidowsOrphans = false,
+    this.chineseConversion = ReaderChineseConversion.follow,
+    this.compressPunctuation = false,
     this.fallbackFont = 'system',
     this.italic = false,
     this.tapPaging = true,
@@ -310,16 +350,31 @@ class ReaderPreferences {
     this.hideSystemStatus = false,
     this.showStatusInfo = true,
     this.chapterEntrance = false,
+    this.preDownloadAhead = 1,
+    this.preDownloadBehind = 0,
     this.nightTextBrightness = .82,
     this.letterSpacing = .1,
     this.textWeight = ReaderTextWeight.regular,
+    this.textShadow = false,
+    this.shadowRadius = 3,
+    this.shadowDx = 0,
+    this.shadowDy = 1,
+    this.shadowOpacity = .35,
+    this.underline = ReaderTextUnderline.none,
+    this.underlineThickness = 1,
     this.titleScale = 1.2,
+    this.titleSizeRelative = true,
+    this.titleSize = 22,
+    this.titleDivider = false,
     this.titleWeight = ReaderTextWeight.bold,
     this.titlePosition = ReaderTitlePosition.center,
     this.titleTopSpacing = 95,
     this.titleBottomSpacing = 28,
     this.pagedChapterHeading = true,
     this.imageTap = ReaderImageTap.open,
+    this.imageNightMode = ReaderImageNightMode.none,
+    this.imageMaxHeightRatio = 1,
+    this.imageNightDim = .35,
     this.statusSideInset = 0,
     this.statusFontSize = 12,
     this.statusTopOffset = 0,
@@ -328,6 +383,9 @@ class ReaderPreferences {
     this.backgroundFit = BoxFit.cover,
     this.headerTips = const [ReaderTip.none, ReaderTip.none, ReaderTip.none],
     this.footerTips = const [ReaderTip.none, ReaderTip.none, ReaderTip.none],
+    this.tipWeight = ReaderTextWeight.regular,
+    this.tipItalic = false,
+    this.tipDivider = false,
     this.headerPadding = const EdgeInsets.symmetric(
       horizontal: 24,
       vertical: 8,
@@ -523,6 +581,12 @@ class ReaderPreferences {
   bool get indent => indentCount > 0;
   final bool justify, italic, tapPaging, tapBothSidesNext, volumePaging;
   final bool avoidWidowsOrphans;
+
+  /// 正文与目录的简繁显示方式；只改渲染结果，缓存正文和阅读坐标仍是原文。
+  final ReaderChineseConversion chineseConversion;
+
+  /// 连续重复的全角标点压成一个；显示层替换，长度不变。
+  final bool compressPunctuation;
   final String fallbackFont;
   final double? brightness;
   final ReaderMode mode;
@@ -537,18 +601,40 @@ class ReaderPreferences {
   final bool showStatusInfo;
   bool get showReaderStatus => hideSystemStatus && showStatusInfo;
   final bool chapterEntrance;
+
+  /// 预下载：切章后顺带缓存后 N 章 / 前 M 章正文，离线和换章都更快。
+  /// 只抓正文写进离线缓存，不预先分页，避免占内存。
+  final int preDownloadAhead, preDownloadBehind;
   final double nightTextBrightness;
   final double letterSpacing;
   final ReaderTextWeight textWeight;
 
+  /// 正文文字效果：阴影、下划线。对齐 Legado 的 `textShadow` / `underline` 等项，
+  /// 只作用于正文样式，不改变分页测量之外的其他排版。
+  final bool textShadow;
+  final double shadowRadius, shadowDx, shadowDy, shadowOpacity;
+  final ReaderTextUnderline underline;
+  final double underlineThickness;
+
   /// 标题字号相对正文的倍数、字重、位置和上下留白。
   final double titleScale, titleTopSpacing, titleBottomSpacing;
+
+  /// 标题字号可跟随正文字号缩放，也可用固定磅值；[titleDivider] 在标题下加细线。
+  final bool titleSizeRelative, titleDivider;
+  final double titleSize;
   final ReaderTextWeight titleWeight;
   final ReaderTitlePosition titlePosition;
 
   /// 翻页模式是否在正文顶部绘制「章号 + 章名」两行标题（对标 RM 阅读页）。
   final bool pagedChapterHeading;
   final ReaderImageTap imageTap;
+
+  /// 夜间插图处理方式与降低亮度的程度（0–1）。
+  final ReaderImageNightMode imageNightMode;
+  final double imageNightDim;
+
+  /// 插图最多占页面的比例（0.3–1），留白更多时图不会被撑满整屏。
+  final double imageMaxHeightRatio;
   final double statusSideInset;
   final double statusFontSize, statusTopOffset;
   final String? backgroundImage;
@@ -561,6 +647,16 @@ class ReaderPreferences {
   /// 页脚三槽（左 / 中 / 右）显示的信息位，默认全不显示，沿用现有布局。
   final List<ReaderTip> footerTips;
 
+  /// 页眉页脚信息条的字重、斜体与分隔线；字号沿用 `statusFontSize`。
+  final ReaderTextWeight tipWeight;
+  final bool tipItalic, tipDivider;
+
+  /// 把信息位的字重与斜体作用在信息条样式上。
+  TextStyle styleTip(TextStyle base) => base.copyWith(
+    fontWeight: tipWeight.weight,
+    fontStyle: tipItalic ? FontStyle.italic : FontStyle.normal,
+  );
+
   /// 页眉 / 页脚信息条各自的上下左右内边距。
   final EdgeInsets headerPadding;
   final EdgeInsets footerPadding;
@@ -568,12 +664,19 @@ class ReaderPreferences {
   /// 底部阅读栏显示的动作 id 列表（可自定义、可增删，见阅读器「更多」）。
   final List<String> dockActions;
 
-  /// 底部栏默认动作：目录 / 书签 / 听书 / 换源 / 设置。
+  /// 底部栏最多能放几个动作；超过这个数量在窄屏上会挤到不可点。
+  static const maxDockActions = 6;
+
+  /// 底部栏默认动作：目录 / 书签 / 听书 / 查找 / 深浅色 / 设置。
+  ///
+  /// 换源、刷新是排障操作，默认放进右上角「更多」；用户可以在那里把它们
+  /// 固定到底部栏。
   static const List<String> defaultDockActions = [
     'catalogue',
     'bookmarks',
     'listening',
-    'source',
+    'find',
+    'night',
     'settings',
   ];
 
@@ -591,17 +694,25 @@ class ReaderPreferences {
     ReaderTip(value: ReaderTipValue.battery),
   ];
 
-  /// 是否配置了任意自定义页眉 / 页脚；未配置时渲染层保持原有状态行。
-  bool get hasCustomHeaderFooter =>
-      headerTips.any((t) => t.value != ReaderTipValue.none) ||
+  /// 页眉是否有任意自定义信息位；没有时这一区沿用阅读器原有布局。
+  bool get hasCustomHeaderTips =>
+      headerTips.any((t) => t.value != ReaderTipValue.none);
+
+  /// 页脚是否有任意自定义信息位；没有时这一区沿用阅读器原有布局。
+  bool get hasCustomFooterTips =>
       footerTips.any((t) => t.value != ReaderTipValue.none);
+
+  /// 是否配置了任意自定义页眉 / 页脚；未配置时渲染层保持原有状态行。
+  bool get hasCustomHeaderFooter => hasCustomHeaderTips || hasCustomFooterTips;
 
   bool get showTitle => titlePosition != ReaderTitlePosition.hidden;
   TextAlign get titleTextAlign => titlePosition == ReaderTitlePosition.center
       ? TextAlign.center
       : TextAlign.start;
   TextStyle titleStyle(TextStyle base) => base.copyWith(
-    fontSize: (base.fontSize ?? 19) * titleScale,
+    fontSize: titleSizeRelative
+        ? (base.fontSize ?? 19) * titleScale
+        : titleSize,
     height: 1.35,
     fontWeight: titleWeight.weight,
     color: base.color?.withValues(alpha: .9),
@@ -623,19 +734,30 @@ class ReaderPreferences {
     final gapKey = paragraphGapOverride ? ':gap=custom' : '';
     final typographyKey =
         '${mode == ReaderMode.paged && avoidWidowsOrphans ? ':widows=1' : ''}'
-        '${fallbackFont == 'system' ? '' : ':fallback=$fallbackFont'}';
+        '${fallbackFont == 'system' ? '' : ':fallback=$fallbackFont'}'
+        '${chineseConversion.explicit ? ':zh=${chineseConversion.name}' : ''}'
+        '${compressPunctuation ? ':punct=1' : ''}';
     final textKey =
-        letterSpacing == .1 && textWeight == ReaderTextWeight.regular && !italic
+        letterSpacing == .1 &&
+            textWeight == ReaderTextWeight.regular &&
+            !italic &&
+            !textShadow &&
+            underline == ReaderTextUnderline.none
         ? ''
-        : ':text=$letterSpacing,${textWeight.name}${italic ? ',italic' : ''}';
+        : ':text=$letterSpacing,${textWeight.name}${italic ? ',italic' : ''}'
+              '${textShadow ? ',shadow=$shadowRadius,$shadowDx,$shadowDy,$shadowOpacity' : ''}'
+              '${underline == ReaderTextUnderline.none ? '' : ',ul=${underline.name},$underlineThickness'}';
     final titleKey =
         titleScale == 1.2 &&
+            titleSizeRelative &&
+            !titleDivider &&
             titleWeight == ReaderTextWeight.bold &&
             titlePosition == ReaderTitlePosition.start &&
             titleTopSpacing == 0 &&
             titleBottomSpacing == 28
         ? ''
-        : ':title=$titleScale,${titleWeight.name},${titlePosition.name},$titleTopSpacing,$titleBottomSpacing';
+        : ':title=$titleScale,${titleWeight.name},${titlePosition.name},$titleTopSpacing,$titleBottomSpacing'
+              '${titleSizeRelative ? '' : ',$titleSize'}${titleDivider ? ',line' : ''}';
     if (mode == ReaderMode.vertical &&
         verticalLatinOrientation == ReaderVerticalLatinOrientation.upright) {
       return '$geometry$gapKey$textKey$titleKey:latin=upright$modeKey$typographyKey';
@@ -687,6 +809,91 @@ class ReaderPreferences {
         : controlForeground(dark);
   }
 
+  /// 夜间插图滤镜；白天或选择「不处理」时返回 null。
+  ///
+  /// 只作用于正文插图，不影响封面和插图查看页——那些页面用户是主动打开的。
+  ColorFilter? imageNightFilter(bool dark) {
+    if (!dark || imageNightMode == ReaderImageNightMode.none) return null;
+    return switch (imageNightMode) {
+      ReaderImageNightMode.none => null,
+      // 反色：RGB 取反，Alpha 透传。
+      ReaderImageNightMode.invert => const ColorFilter.matrix([
+        -1,
+        0,
+        0,
+        0,
+        255,
+        0,
+        -1,
+        0,
+        0,
+        255,
+        0,
+        0,
+        -1,
+        0,
+        255,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
+      // 降亮度：按 imageNightDim 保留的比例压暗。
+      ReaderImageNightMode.dim => () {
+        final keep = (1 - imageNightDim).clamp(0.0, 1.0);
+        return ColorFilter.matrix([
+          keep,
+          0,
+          0,
+          0,
+          0,
+          0,
+          keep,
+          0,
+          0,
+          0,
+          0,
+          0,
+          keep,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+        ]);
+      }(),
+    };
+  }
+
+  /// 把正文文字效果作用在已解析的正文样式上。
+  ///
+  /// 分页测量与最终绘制都用这一份结果，阴影和下划线不会让两者产生差异
+  /// （二者都不参与行高计算）。
+  TextStyle applyTextEffects(TextStyle style) {
+    if (!textShadow && underline == ReaderTextUnderline.none) return style;
+    final ink = style.color;
+    return style.copyWith(
+      shadows: textShadow && ink != null
+          ? [
+              Shadow(
+                color: ink.withValues(alpha: shadowOpacity),
+                blurRadius: shadowRadius,
+                offset: Offset(shadowDx, shadowDy),
+              ),
+            ]
+          : null,
+      decoration: underline.decoration,
+      decorationStyle: underline.decorationStyle,
+      decorationColor: ink,
+      decorationThickness: underline == ReaderTextUnderline.none
+          ? null
+          : underlineThickness,
+    );
+  }
+
   /// 页眉页脚使用独立的弱化色；未设置时沿用正文色，保持旧主题观感。
   Color chromeForeground(bool appDark) {
     final night = usesNight(appDark);
@@ -720,6 +927,8 @@ class ReaderPreferences {
     'indentCount': indentCount,
     'justify': justify,
     'avoidWidowsOrphans': avoidWidowsOrphans,
+    if (chineseConversion.explicit) 'chineseConversion': chineseConversion.name,
+    if (compressPunctuation) 'compressPunctuation': true,
     'fallbackFont': fallbackFont,
     'italic': italic,
     'tapPaging': tapPaging,
@@ -739,16 +948,39 @@ class ReaderPreferences {
     'hideSystemStatus': hideSystemStatus,
     'showStatusInfo': showStatusInfo,
     'chapterEntrance': chapterEntrance,
+    if (preDownloadAhead != 1) 'preDownloadAhead': preDownloadAhead,
+    if (preDownloadBehind != 0) 'preDownloadBehind': preDownloadBehind,
     'nightTextBrightness': nightTextBrightness,
     'letterSpacing': letterSpacing,
     'textWeight': textWeight.name,
+    if (textShadow) ...{
+      'textShadow': true,
+      'shadowRadius': shadowRadius,
+      'shadowDx': shadowDx,
+      'shadowDy': shadowDy,
+      'shadowOpacity': shadowOpacity,
+    },
+    if (underline != ReaderTextUnderline.none) ...{
+      'underline': underline.name,
+      'underlineThickness': underlineThickness,
+    },
     'titleScale': titleScale,
+    if (!titleSizeRelative) ...{
+      'titleSizeRelative': false,
+      'titleSize': titleSize,
+    },
+    if (titleDivider) 'titleDivider': true,
     'titleWeight': titleWeight.name,
     'titlePosition': titlePosition.name,
     'titleTopSpacing': titleTopSpacing,
     'titleBottomSpacing': titleBottomSpacing,
     'pagedChapterHeading': pagedChapterHeading,
     'imageTap': imageTap.name,
+    if (imageMaxHeightRatio != 1) 'imageMaxHeightRatio': imageMaxHeightRatio,
+    if (imageNightMode != ReaderImageNightMode.none) ...{
+      'imageNightMode': imageNightMode.name,
+      'imageNightDim': imageNightDim,
+    },
     'statusSideInset': statusSideInset,
     'statusFontSize': statusFontSize,
     'statusTopOffset': statusTopOffset,
@@ -757,6 +989,9 @@ class ReaderPreferences {
     'backgroundFit': backgroundFit.name,
     'headerTips': [for (final tip in headerTips) tip.toJson()],
     'footerTips': [for (final tip in footerTips) tip.toJson()],
+    if (tipWeight != ReaderTextWeight.regular) 'tipWeight': tipWeight.name,
+    if (tipItalic) 'tipItalic': true,
+    if (tipDivider) 'tipDivider': true,
     'headerPadding': [
       headerPadding.left,
       headerPadding.top,
@@ -869,6 +1104,10 @@ class ReaderPreferences {
             ).toInt(),
       justify: json['justify'] as bool? ?? defaults.justify,
       avoidWidowsOrphans: json['avoidWidowsOrphans'] as bool? ?? false,
+      compressPunctuation: json['compressPunctuation'] == true,
+      chineseConversion: json['chineseConversion'] == null
+          ? defaults.chineseConversion
+          : ReaderChineseConversion.fromLegacyValue(json['chineseConversion']),
       fallbackFont: json['fallbackFont'] as String? ?? 'system',
       italic: json['italic'] == true,
       tapPaging: json['tapPaging'] as bool? ?? defaults.tapPaging,
@@ -882,7 +1121,17 @@ class ReaderPreferences {
       textWeight: ReaderTextWeight.values.byName(
         json['textWeight'] ?? 'regular',
       ),
+      textShadow: json['textShadow'] == true,
+      shadowRadius: number('shadowRadius', 0, 12, 3),
+      shadowDx: number('shadowDx', -6, 6, 0),
+      shadowDy: number('shadowDy', -6, 6, 1),
+      shadowOpacity: number('shadowOpacity', 0, 1, .35),
+      underline: ReaderTextUnderline.fromName(json['underline']),
+      underlineThickness: number('underlineThickness', .5, 3, 1),
       titleScale: number('titleScale', .6, 2.5, 1.2),
+      titleSizeRelative: json['titleSizeRelative'] != false,
+      titleSize: number('titleSize', 10, 40, 22),
+      titleDivider: json['titleDivider'] == true,
       titleWeight: ReaderTextWeight.values.byName(
         json['titleWeight'] ?? 'bold',
       ),
@@ -898,6 +1147,9 @@ class ReaderPreferences {
       titleBottomSpacing: number('titleBottomSpacing', 0, 200, 28),
       pagedChapterHeading:
           json['pagedChapterHeading'] as bool? ?? defaults.pagedChapterHeading,
+      imageNightMode: ReaderImageNightMode.fromName(json['imageNightMode']),
+      imageNightDim: number('imageNightDim', 0, 1, .35),
+      imageMaxHeightRatio: number('imageMaxHeightRatio', .3, 1, 1),
       imageTap: ReaderImageTap.values.byName(json['imageTap'] ?? 'open'),
       statusSideInset: number('statusSideInset', 0, 96, 0),
       statusFontSize: number('statusFontSize', 9, 18, 12),
@@ -922,12 +1174,17 @@ class ReaderPreferences {
       hideSystemStatus: json['hideSystemStatus'] == true,
       showStatusInfo: json['showStatusInfo'] != false,
       chapterEntrance: json['chapterEntrance'] == true,
+      preDownloadAhead: number('preDownloadAhead', 0, 20, 1).toInt(),
+      preDownloadBehind: number('preDownloadBehind', 0, 10, 0).toInt(),
       pageEffect: ReaderPageEffect.values.firstWhere(
         (effect) => effect.name == (json['pageEffect'] ?? 'staggered'),
         orElse: () => ReaderPageEffect.staggered,
       ),
       pageSpeed: ReaderPageSpeed.values.byName(json['pageSpeed'] ?? 'normal'),
       headerTips: _readerTipsFromJson(json['headerTips']),
+      tipWeight: ReaderTextWeight.values.byName(json['tipWeight'] ?? 'regular'),
+      tipItalic: json['tipItalic'] == true,
+      tipDivider: json['tipDivider'] == true,
       footerTips: _readerTipsFromJson(json['footerTips']),
       headerPadding: json['headerPadding'] == null
           ? defaults.headerPadding
@@ -1004,6 +1261,8 @@ class ReaderPreferences {
     bool? indent,
     bool? justify,
     bool? avoidWidowsOrphans,
+    ReaderChineseConversion? chineseConversion,
+    bool? compressPunctuation,
     String? fallbackFont,
     bool? italic,
     bool? tapPaging,
@@ -1024,16 +1283,31 @@ class ReaderPreferences {
     bool? hideSystemStatus,
     bool? showStatusInfo,
     bool? chapterEntrance,
+    int? preDownloadAhead,
+    int? preDownloadBehind,
     double? nightTextBrightness,
     double? letterSpacing,
     ReaderTextWeight? textWeight,
+    bool? textShadow,
+    double? shadowRadius,
+    double? shadowDx,
+    double? shadowDy,
+    double? shadowOpacity,
+    ReaderTextUnderline? underline,
+    double? underlineThickness,
     double? titleScale,
+    bool? titleSizeRelative,
+    double? titleSize,
+    bool? titleDivider,
     ReaderTextWeight? titleWeight,
     ReaderTitlePosition? titlePosition,
     double? titleTopSpacing,
     double? titleBottomSpacing,
     bool? pagedChapterHeading,
     ReaderImageTap? imageTap,
+    ReaderImageNightMode? imageNightMode,
+    double? imageNightDim,
+    double? imageMaxHeightRatio,
     double? statusSideInset,
     double? statusFontSize,
     double? statusTopOffset,
@@ -1043,6 +1317,9 @@ class ReaderPreferences {
     BoxFit? backgroundFit,
     List<ReaderTip>? headerTips,
     List<ReaderTip>? footerTips,
+    ReaderTextWeight? tipWeight,
+    bool? tipItalic,
+    bool? tipDivider,
     List<String>? dockActions,
     EdgeInsets? headerPadding,
     EdgeInsets? footerPadding,
@@ -1070,6 +1347,8 @@ class ReaderPreferences {
         indentCount ?? (indent == null ? this.indentCount : (indent ? 2 : 0)),
     justify: justify ?? this.justify,
     avoidWidowsOrphans: avoidWidowsOrphans ?? this.avoidWidowsOrphans,
+    chineseConversion: chineseConversion ?? this.chineseConversion,
+    compressPunctuation: compressPunctuation ?? this.compressPunctuation,
     fallbackFont: fallbackFont ?? this.fallbackFont,
     italic: italic ?? this.italic,
     tapPaging: tapPaging ?? this.tapPaging,
@@ -1090,16 +1369,31 @@ class ReaderPreferences {
     hideSystemStatus: hideSystemStatus ?? this.hideSystemStatus,
     showStatusInfo: showStatusInfo ?? this.showStatusInfo,
     chapterEntrance: chapterEntrance ?? this.chapterEntrance,
+    preDownloadAhead: preDownloadAhead ?? this.preDownloadAhead,
+    preDownloadBehind: preDownloadBehind ?? this.preDownloadBehind,
     nightTextBrightness: nightTextBrightness ?? this.nightTextBrightness,
     letterSpacing: letterSpacing ?? this.letterSpacing,
     textWeight: textWeight ?? this.textWeight,
+    textShadow: textShadow ?? this.textShadow,
+    shadowRadius: shadowRadius ?? this.shadowRadius,
+    shadowDx: shadowDx ?? this.shadowDx,
+    shadowDy: shadowDy ?? this.shadowDy,
+    shadowOpacity: shadowOpacity ?? this.shadowOpacity,
+    underline: underline ?? this.underline,
+    underlineThickness: underlineThickness ?? this.underlineThickness,
     titleScale: titleScale ?? this.titleScale,
+    titleSizeRelative: titleSizeRelative ?? this.titleSizeRelative,
+    titleSize: titleSize ?? this.titleSize,
+    titleDivider: titleDivider ?? this.titleDivider,
     titleWeight: titleWeight ?? this.titleWeight,
     titlePosition: titlePosition ?? this.titlePosition,
     titleTopSpacing: titleTopSpacing ?? this.titleTopSpacing,
     titleBottomSpacing: titleBottomSpacing ?? this.titleBottomSpacing,
     pagedChapterHeading: pagedChapterHeading ?? this.pagedChapterHeading,
     imageTap: imageTap ?? this.imageTap,
+    imageNightMode: imageNightMode ?? this.imageNightMode,
+    imageNightDim: imageNightDim ?? this.imageNightDim,
+    imageMaxHeightRatio: imageMaxHeightRatio ?? this.imageMaxHeightRatio,
     statusSideInset: statusSideInset ?? this.statusSideInset,
     statusFontSize: statusFontSize ?? this.statusFontSize,
     statusTopOffset: statusTopOffset ?? this.statusTopOffset,
@@ -1110,6 +1404,9 @@ class ReaderPreferences {
     backgroundFit: backgroundFit ?? this.backgroundFit,
     headerTips: headerTips ?? this.headerTips,
     footerTips: footerTips ?? this.footerTips,
+    tipWeight: tipWeight ?? this.tipWeight,
+    tipItalic: tipItalic ?? this.tipItalic,
+    tipDivider: tipDivider ?? this.tipDivider,
     dockActions: dockActions ?? this.dockActions,
     headerPadding: headerPadding ?? this.headerPadding,
     footerPadding: footerPadding ?? this.footerPadding,
@@ -1136,6 +1433,8 @@ class ReaderPreferences {
     indentCount: layout.indentCount,
     justify: layout.justify,
     avoidWidowsOrphans: layout.avoidWidowsOrphans,
+    chineseConversion: layout.chineseConversion,
+    compressPunctuation: compressPunctuation,
     fallbackFont: layout.fallbackFont,
     italic: layout.italic,
     mode: layout.mode,
@@ -1143,7 +1442,17 @@ class ReaderPreferences {
     nightTextBrightness: layout.nightTextBrightness,
     letterSpacing: layout.letterSpacing,
     textWeight: layout.textWeight,
+    textShadow: layout.textShadow,
+    shadowRadius: layout.shadowRadius,
+    shadowDx: layout.shadowDx,
+    shadowDy: layout.shadowDy,
+    shadowOpacity: layout.shadowOpacity,
+    underline: layout.underline,
+    underlineThickness: layout.underlineThickness,
     titleScale: layout.titleScale,
+    titleSizeRelative: layout.titleSizeRelative,
+    titleSize: layout.titleSize,
+    titleDivider: layout.titleDivider,
     titleWeight: layout.titleWeight,
     titlePosition: layout.titlePosition,
     titleTopSpacing: layout.titleTopSpacing,
@@ -1165,14 +1474,22 @@ class ReaderPreferences {
     pageEffect: pageEffect,
     pageSpeed: pageSpeed,
     imageTap: imageTap,
+    imageNightMode: imageNightMode,
+    imageNightDim: imageNightDim,
+    imageMaxHeightRatio: imageMaxHeightRatio,
     hideSystemStatus: hideSystemStatus,
     showStatusInfo: showStatusInfo,
     chapterEntrance: chapterEntrance,
+    preDownloadAhead: preDownloadAhead,
+    preDownloadBehind: preDownloadBehind,
     statusSideInset: statusSideInset,
     statusFontSize: statusFontSize,
     statusTopOffset: statusTopOffset,
     headerTips: headerTips,
     footerTips: footerTips,
+    tipWeight: tipWeight,
+    tipItalic: tipItalic,
+    tipDivider: tipDivider,
     headerPadding: headerPadding,
     footerPadding: footerPadding,
     dockActions: dockActions,
