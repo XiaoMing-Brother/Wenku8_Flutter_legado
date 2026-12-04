@@ -25,6 +25,7 @@ import 'book_collection_mode.dart';
 import 'book_shelf_preferences.dart';
 import 'book_shelf_content_preferences.dart';
 import 'discovery_shelf_query.dart';
+import 'shelf_row_display.dart';
 import 'reader_underline.dart';
 import 'reading_activity.dart';
 import 'reading_moments.dart';
@@ -55,6 +56,7 @@ final backupPreferenceKeys = <String>{
   'shelfGridDensity',
   'shelfPreferences',
   'shelfContent',
+  'shelfRowDisplay',
   'discoveryLayout',
   'discoveryGridDensity',
   'discoveryShelfPreferences',
@@ -272,6 +274,8 @@ Map<String, Object> _validateRecords(Map<String, dynamic> input) {
         'shelfContent' || 'discoveryShelfContent' || 'localShelfContent' =>
           value is String &&
               BookShelfContentPreferences.tryParse(value) != null,
+        'shelfRowDisplay' =>
+          value is String && ShelfRowDisplay.tryParse(value) != null,
         'discoveryShelfQuery' =>
           value is String && DiscoveryShelfQuery.tryParse(value) != null,
         'startPage' => AppStartPage.tryParse(value) != null,

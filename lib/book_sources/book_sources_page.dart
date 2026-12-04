@@ -1761,6 +1761,8 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final details = <String>[
       if (source.groups.isNotEmpty) source.groups.join(' / '),
       source.typeLabel,
+      if (source.supported && source.canSearch) '可搜索',
+      if (source.supported && !source.canSearch) '无搜索地址',
       if (source.supported && source.canExplore) '有榜单',
       if (source.needsLogin) '可登录',
       if (source.hasReviewRule) '支持段评',

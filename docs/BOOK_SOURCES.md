@@ -21,6 +21,7 @@ Flutter 不解析 `ruleSearch`、`ruleBookInfo`、`ruleToc` 或 `ruleContent`。
 - 发现页读取已启用书源的 `exploreUrl`，支持 Legado 发现入口、分类、筛选条件、分页、`exploreUrl` 联合规则和发现动作；未填写 `exploreUrl` 的来源仍可用于搜索。
 - 发现页默认直接展示榜单：优先排列名称或地址包含起点、番茄的书源，自动读取其榜单入口并加载书籍，不再先显示书源卡片列表；其他带发现地址的书源作为补充来源。
 - 换源在所选范围内的已启用来源中检索同名书，可开启/关闭作者校验；排除与当前书籍地址和来源都相同的候选，按书源自定义顺序、来源名称、书名排序。新目录成功加载且非空后才切换，保留书籍 ID 和原作者；自定义封面优先，否则采用新书源封面。
+- 换源与搜索先用完整书名搜索，某个书源返回 0 条时改用去掉标点和括号的书名、再改用逗号前的书名主体重试，最多 3 个关键词、命中即停；搜索范围超过 100 个书源时不做回退，避免全量搜索成倍增加请求。走搜索引擎或聚合接口的书源（如「奇思妙想」）只认短关键词，回退后才会出现。
 - 文字书源校验：管理页右上角选「校验当前列表」，或多选后选「校验所选书源」。按源内 `ruleSearch.checkKeyWord`（无有效值时用输入词）搜索，检查首个结果的详情、目录和第一章正文。分别报告通过、未命中、跳过或具体失败阶段；不会写入书架、分组或启用状态。停止或关闭弹层后不再发起下一阶段，已发出的请求可能执行至返回或超时。校验不包含发现分支、域名探测、后台服务或自动失效分组。
 - 书源管理支持按名称、链接、分组搜索，按启用状态/分组筛选，按导入顺序/名称/最近更新/启用状态排序，以及多选批量启用、停用、删除、导出和加入/移出分组。
 - 点书源行可展开发现区，按 Legado 的 6 列弹性布局排列分类、榜单、筛选条件、文本输入、开关和脚本按钮；点分类查看书籍和翻页，筛选值会带入发现请求；一次展开一个书源。动作脚本可通过 `java.searchBook` 打开源内搜索结果，通过 `java.refreshExplore` / `source.refreshExplore` 刷新发现项，通过 `java.open('login')` 打开登录弹层。榜单和搜索结果都显示书源封面。编辑、登录等操作仍在行尾「⋯」中，支持登录的书源会在展开区显示当前登录状态和入口，底部「发现」的官网榜单不受影响。
@@ -48,10 +49,34 @@ Flutter 不解析 `ruleSearch`、`ruleBookInfo`、`ruleToc` 或 `ruleContent`。
 - 应用内 WebView 网页登录：当书源有 `loginUrl` 但没有可解析的 `loginUi`，或表单按钮 / 发现动作的脚本通过 `java.open('login')`、`java.openUrl`、`java.startBrowserAwait`、`java.startBrowser` 打开登录页时，可打开网页完成账号密码、验证码和网页内跳转。`loginUrl` 为 `http(s)` 网页地址时直接交给 WebView；`@js:` / `<js>` 以及未加前缀的登录脚本按脚本执行，避免把网页地址误当成 JS。支持读取 Cookie 属性的系统 WebView 会读取书源站点根路径、书源配置路径、同源登录地址及点击「完成」时的同源页面，保留 Cookie 的路径限制。例如 `Path=/reader` 的 Cookie 可用于 `/reader/chapter`，但不会发给 `/cover`。书源标识不是网址时以登录站点为准。
 - 旧版 WebView 无法提供路径属性时，只从根路径回收 Cookie，不覆盖已有的非根路径 Cookie。不会遍历第三方登录站点或任意中间页面收集凭据，也不保存网页中输入的账号密码。只在其他路径或第三方域签发凭据、且不向书源站点回写的登录方式仍可能不可用。
 - `loginCheckJs` 会在搜索、发现、详情、目录和正文响应后执行，可读取 `result.body()`、`result.url`、`result.statusCode` 和 `source.getLoginHeader()`，并通过 `source.putLoginHeader()`、`java.connect()` 刷新登录 Header 或重新请求；书源更多菜单提供“运行登录检测”手动执行一次。
+- 先判断客户端身份的书源按 Legado MD3 应答包名、版本、`ANDROID_ID` 和 `Packages.io.legado.app.BuildConfig`，不会被判成非官方客户端，详见「宿主身份」。
 
 漫画、音频、视频及下载型来源不在文字书源校验范围内。单源菜单的「调试已保存规则」可按手动输入的关键词检查解析链路，与登录检测分开。网页登录暂不完整支持 WebView 弹窗/多窗口、部分扫码或依赖外部 App 的回调；`loginCheckJs` 兼容 Legado 的“执行脚本并修正响应”语义，但不同书源不一定会返回统一的登录成功/失效字段，因此“运行登录检测”成功只表示脚本已执行，不能保证所有来源都能明确判断账号状态。
 
 脚本引擎使用 Rhino 1.8.1，与参考 Legado 实现一致，但仍不支持部分 ES2015+ 语法（例如 `class`、`async/await`、`f(...args)` 展开调用、对象剩余/展开解构）。使用这些语法的 `jsLib` 会读取失败，并在错误信息中显示具体行号与该行代码；这不是登录问题。
+
+## 宿主身份
+
+一部分书源会先问「我在哪个客户端里」再决定用哪套规则、放不放行：`java.qread()` 是轻阅读，`java.deviceID()` 是苹果端的香色闺阁，两者都不存在才认为是「阅读」；按客户端或设备授权的书源（「奇思妙想」一类）还会读包名、版本与设备号。本地安装上，Android 侧按手机上的 Legado MD3 应答，使这些书源把本应用当作同一个宿主：
+
+- `java.getPackageName()` / `java.getAppPackageName()` / `java.getPkgName()` → `io.legado.app.release`
+- `java.getAppName()` → `阅读`
+- `java.getVersionName()` / `java.getAppVersionName()` → `3.26.32`；`java.getVersionCode()` / `java.getAppVersionCode()` → `32632`
+- `java.getAppInfo()`（JSON 文本）与 `java.getAppInfoMap()`（对象）→ 包名、名称、版本、`appVariant=official`、`buildType=release`
+- `java.androidId()` → 系统 `ANDROID_ID`；读不到时返回 16 位兜底值 `0123456789abcdef`（Legado 这里是字符串 `null`，但书源普遍按 16 位十六进制校验或拿它当缓存键，兜底更稳）
+- `Packages.io.legado.app.BuildConfig` → `APPLICATION_ID`、`VERSION_NAME`、`VERSION_CODE`、`BUILD_TYPE`、`FLAVOR`、`DEBUG`，供直接读宿主编译常量的脚本使用
+
+这些值只在本地安装时生效：debug 构建、`-PwenkuReaderPreview=true` 的 `reader_preview` 预览包，或应用外部文件目录手动放了 `book-source-host.json`。正式 Release 包不开启，脚本看到的就是本应用真实身份——包名 `legado.wenku`、显示名与版本取自系统包信息，`appInfo` 里 `appVariant` 为 `unknown`——和没有这段逻辑时一致；判定在 `BookSourceHostIdentity.attach()` 里完成。
+
+覆盖文件放在应用外部文件目录（`Android/data/legado.wenku/files/book-source-host.json`），重启应用生效，键可只写需要改的：
+
+```json
+{"packageName": "io.legado.app", "versionName": "3.25.0101", "androidId": "9774d56d682e549c"}
+```
+
+身份应答不改变请求实际发送的 UA 与 Cookie，也不改安装、更新和文件共享使用的包名 `legado.wenku`。默认值按参考工程 `legado-with-MD3` 取值，要换成别的客户端或别的 Legado 分支，改 `android/app/src/main/kotlin/org/mewx/wenku8_flutter/booksource/BookSourceHostIdentity.kt` 里的常量重新构建，或用上面的覆盖文件。
+
+`androidId` 需要单独说明：Android 8 起系统按应用签名分别下发 `ANDROID_ID`，本应用与手机上的 Legado 默认读到的不是同一个值，脚本看到的只是形状相同（16 位十六进制）。书源把授权绑在 Legado 那次安装上时，把 Legado 那边看到的设备号（授权页显示的设备码，或在 Legado 的书源调试里执行 `java.androidId()` 得到的值）写进覆盖文件的 `androidId`，脚本才会看到同一个设备；否则服务端仍会判为未授权设备。
 
 ## 官网榜单（发现页直连）
 

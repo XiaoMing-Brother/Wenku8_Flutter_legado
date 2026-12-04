@@ -217,3 +217,71 @@ class _TransferMarkPainter extends CustomPainter {
       old.indeterminate != indeterminate ||
       old.highContrast != highContrast;
 }
+
+/// Row-level reading progress: a 3 px rule plus an optional chapter label,
+/// sharing the palette of `ReadingProgressBands`. A null [value] takes no
+/// space at all, so unread and pending books never paint an empty track.
+/// `bar: false` keeps only the chapter label, for shelves that want the number
+/// without the rule.
+class ThinReadingProgress extends StatelessWidget {
+  const ThinReadingProgress({
+    super.key,
+    required this.value,
+    this.label,
+    this.bar = true,
+    this.reduceMotion = false,
+  });
+
+  /// 0–1, or null to occupy nothing (unread shelf books, pending matches).
+  final double? value;
+  final String? label;
+  final bool bar;
+  final bool reduceMotion;
+
+  @override
+  Widget build(BuildContext context) {
+    final value = this.value;
+    if (value == null) return const SizedBox.shrink();
+    final target = value.clamp(0.0, 1.0);
+    final scheme = Theme.of(context).colorScheme;
+    final still = reduceMotion || MediaQuery.disableAnimationsOf(context);
+    final spoken = label ?? '${(target * 100).round()}%';
+    final text = label == null || label!.trim().isEmpty ? null : label;
+    return Semantics(
+      label: appText(context, '阅读进度 $spoken'),
+      excludeSemantics: true,
+      child: Row(
+        children: [
+          if (bar)
+            Expanded(
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(begin: 0, end: target),
+                duration: still
+                    ? Duration.zero
+                    : const Duration(milliseconds: 260),
+                curve: NovelMotion.settle,
+                builder: (context, animated, _) => ClipRRect(
+                  borderRadius: BorderRadius.circular(1.5),
+                  child: LinearProgressIndicator(
+                    value: animated,
+                    minHeight: 3,
+                    color: scheme.primary,
+                    backgroundColor: scheme.onSurface.withValues(alpha: .08),
+                  ),
+                ),
+              ),
+            ),
+          if (text != null) ...[
+            if (bar) const SizedBox(width: 8),
+            AppText(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}

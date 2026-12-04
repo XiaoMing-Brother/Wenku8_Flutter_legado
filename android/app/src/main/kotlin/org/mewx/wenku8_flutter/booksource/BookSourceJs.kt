@@ -140,7 +140,34 @@ internal class BookSourceJs(
             if (source.jsLib.isNotBlank()) {
                 evaluateJsLib(cx, scope, source.jsLib.trim())
             }
-            val value = cx.evaluateString(scope, script, "rule", 1, null)
+            val value = try {
+                cx.evaluateString(scope, script, "rule", 1, null)
+            } catch (error: WrappedException) {
+                // 脚本自己抛出的异常（例如 java.qread 不支持、网页登录中止）保持原样。
+                throw error
+            } catch (error: RhinoException) {
+                // 规则脚本报错只说「第 N 行」没法改源，这里把出错那行原文带出来。
+                throw IllegalStateException(
+                    buildString {
+                        append("书源脚本执行失败：")
+                        append(error.details().ifBlank { error.message.orEmpty() })
+                        val line = error.lineNumber()
+                        append("（第 $line 行")
+                        val snippet = if (line > 0) {
+                            script.lineSequence()
+                                .drop(line - 1)
+                                .firstOrNull()
+                                ?.trim()
+                                ?.take(160)
+                        } else {
+                            null
+                        }
+                        if (!snippet.isNullOrBlank()) append("：$snippet")
+                        append("）")
+                    },
+                    error,
+                )
+            }
             if (infoObject != null) {
                 copyInfoMap(infoObject, env.infoMap)
             }
@@ -899,11 +926,24 @@ internal class BookSourceJs(
             )
         }
         fn("androidId", 0) { _ ->
-            (env.variables ?: ephemeralVariables).deviceId(env.source.key)
+            // Legado 返回系统的 ANDROID_ID；按设备授权的书源拿它核对身份。
+            BookSourceHostIdentity.androidId()
         }
         fn("randomUUID", 0) { _ -> UUID.randomUUID().toString() }
         fn("getWebViewUA", 0) { _ -> BookSourceHttp.DefaultUserAgent }
         fn("getUserAgent", 0) { _ -> BookSourceHttp.DefaultUserAgent }
+        // 宿主身份：先用客户端识别的书源（例如「奇思妙想」）按这些值判断是不是
+        // 跑在「阅读」里，答本应用自己的包名会被当成非官方客户端。
+        fn("getPackageName", 0) { _ -> BookSourceHostIdentity.packageName() }
+        fn("getAppPackageName", 0) { _ -> BookSourceHostIdentity.packageName() }
+        fn("getPkgName", 0) { _ -> BookSourceHostIdentity.packageName() }
+        fn("getAppName", 0) { _ -> BookSourceHostIdentity.appName() }
+        fn("getVersionName", 0) { _ -> BookSourceHostIdentity.versionName() }
+        fn("getAppVersionName", 0) { _ -> BookSourceHostIdentity.versionName() }
+        fn("getVersionCode", 0) { _ -> BookSourceHostIdentity.versionCode() }
+        fn("getAppVersionCode", 0) { _ -> BookSourceHostIdentity.versionCode() }
+        fn("getAppInfo", 0) { _ -> BookSourceHostIdentity.appInfoJson() }
+        fn("getAppInfoMap", 0) { _ -> toJs(cx, scope, BookSourceHostIdentity.appInfoMap()) }
         fn("getThemeMode", 0) { _ ->
             // Legado 用 0/1 区分日/夜；书源常拿它决定弹窗配色。
             appConfig()["themeMode"]?.toString() ?: "0"
@@ -1280,6 +1320,7 @@ internal class BookSourceJs(
             val url = http.resolve(env.source.key, rawUrl)
             val html = stringArg(args, 2).ifBlank { null }
             if (env.onOpenUrl != null) {
+                if (!html.isNullOrBlank()) env.onBrowserHtml?.invoke(html)
                 if (url.isNotBlank()) env.onOpenUrl.invoke(url)
                 if (env.abortAfterOpenUrl) throw BookSourceOpenUrlSignal()
             } else if (url.isNotBlank()) {
@@ -1291,6 +1332,8 @@ internal class BookSourceJs(
             val url = http.resolve(env.source.key, stringArg(args, 0))
             if (url.isNotBlank()) {
                 if (env.onOpenUrl != null) {
+                    val html = stringArg(args, 1).ifBlank { null }
+                    if (html != null) env.onBrowserHtml?.invoke(html)
                     env.onOpenUrl.invoke(url)
                 } else {
                     host?.showBrowser(url, "", stringArg(args, 1).ifBlank { null })
@@ -2580,6 +2623,8 @@ internal data class JsEnv(
     val variables: BookSourceVariables? = null,
     val onSearchBook: ((String) -> Unit)? = null,
     val onOpenUrl: ((String) -> Unit)? = null,
+    /** 与 [onOpenUrl] 一起触发，携带 `showBrowser`/`startBrowser` 传入的内嵌网页。 */
+    val onBrowserHtml: ((String) -> Unit)? = null,
     val onToast: ((String) -> Unit)? = null,
     val onRefreshExplore: (() -> Unit)? = null,
     val onRefresh: ((String) -> Unit)? = null,

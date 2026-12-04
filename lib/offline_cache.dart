@@ -74,7 +74,8 @@ class OfflineCacheStore extends ChangeNotifier {
   final Directory directory;
 
   /// 正文提取规则变更时递增：旧正文仍可离线阅读，联网阅读会重新抓取。
-  static const bodyFormat = 4;
+  /// 5：单换行正文改按行补空行分段（修复整章挤成一段）。
+  static const bodyFormat = 5;
   static const maxBodyBytes = 8 * 1024 * 1024;
   static const maxIllustrationBytes = 8 * 1024 * 1024;
   final Map<int, OfflineBook> _books = {};

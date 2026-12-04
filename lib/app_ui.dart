@@ -1935,6 +1935,9 @@ Future<T?> showJellySheet<T>({
   String barrierLabel = '关闭弹层',
   bool reduceMotion = false,
   bool guardDragDismiss = false,
+  /// 贴底通栏弹出，不套 App 的玻璃卡片、不加拖拽把手。
+  /// 用于书源自己带完整界面的网页弹层（段评、活动页等）。
+  bool flush = false,
   ValueListenable<bool>? previewing,
   double? heightFactor,
   double maxWidth = 440,
@@ -1949,6 +1952,7 @@ Future<T?> showJellySheet<T>({
   reduceMotion: reduceMotion,
   kind: GlassOverlayKind.sheet,
   guardDragDismiss: guardDragDismiss,
+  flush: flush,
   previewing: previewing,
   heightFactor: heightFactor,
   maxWidth: maxWidth,
@@ -2095,6 +2099,7 @@ Future<T?> _showGlassOverlay<T>({
   required bool reduceMotion,
   required GlassOverlayKind kind,
   bool guardDragDismiss = false,
+  bool flush = false,
   Rect? anchor,
   BuildContext? sourceContext,
   ValueListenable<bool>? previewing,
@@ -2129,6 +2134,7 @@ Future<T?> _showGlassOverlay<T>({
     maxHeight: maxHeight,
     surfaceWrapper: surfaceWrapper,
     guardDragDismiss: guardDragDismiss,
+    flush: flush,
   );
   _activeGlassOverlays[context] = true;
   owner?.setOpen(true);
@@ -2414,6 +2420,7 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
     this.surfaceWrapper,
     this.preferBelow = false,
     this.guardDragDismiss = false,
+    this.flush = false,
   });
   final WidgetBuilder builder;
   final GlassOverlayKind kind;
@@ -2432,6 +2439,8 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
   final Widget Function(Widget)? surfaceWrapper;
   final bool preferBelow;
   final bool guardDragDismiss;
+  /// 贴底通栏：跳过玻璃卡片外壳与拖拽把手，宽度取满、底边对齐屏幕。
+  final bool flush;
 
   @override
   void install() {
@@ -2475,6 +2484,11 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
         : anchor;
     final dockSheet =
         kind == GlassOverlayKind.sheet && origin != null && source != null;
+    final sheetContent = ArchiveMotionScope(
+      animation: animation,
+      enabled: !reduceMotion,
+      child: Builder(builder: builder),
+    );
     final material = GlassOverlayTransition(
       animation: animation,
       kind: dockSheet ? GlassOverlayKind.menu : kind,
@@ -2482,19 +2496,24 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
       anchor: origin,
       coordinateSpace: overlay,
       child: kind == GlassOverlayKind.sheet
-          ? _GlassSheet(
-              reduceMotion: reduceMotion,
-              guardDragDismiss: guardDragDismiss,
-              previewing: previewing,
-              animation: animation,
-              anchor: dockSheet ? origin : null,
-              source: dockSheet ? source : null,
-              child: ArchiveMotionScope(
-                animation: animation,
-                enabled: !reduceMotion,
-                child: Builder(builder: builder),
-              ),
-            )
+          ? flush
+                // 书源网页自带整套界面：只保留贴底通栏与顶部圆角，
+                // 不再叠 App 的玻璃卡片、拖拽把手和侧边留白。
+                ? ClipRRect(
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(18),
+                    ),
+                    child: sheetContent,
+                  )
+                : _GlassSheet(
+                    reduceMotion: reduceMotion,
+                    guardDragDismiss: guardDragDismiss,
+                    previewing: previewing,
+                    animation: animation,
+                    anchor: dockSheet ? origin : null,
+                    source: dockSheet ? source : null,
+                    child: sheetContent,
+                  )
           : GlassMenuSurface(
               animation: animation,
               anchor: origin!,
@@ -2530,6 +2549,23 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
                 return CustomSingleChildLayout(
                   delegate: _GlassMenuPlacement(origin!, safe, preferBelow),
                   child: surface,
+                );
+              }
+              if (flush) {
+                final height = math.min(
+                  900.0,
+                  constraints.maxHeight * (heightFactor ?? .8),
+                );
+                return Stack(
+                  children: [
+                    Positioned(
+                      left: safe.left,
+                      bottom: 0,
+                      width: safe.width,
+                      height: height,
+                      child: surface,
+                    ),
+                  ],
                 );
               }
               final width = math.min(maxWidth, math.max(0.0, safe.width - 24));

@@ -54,6 +54,18 @@ class ReplaceRule {
   LegadoRegex? get compiled =>
       regex && pattern.trim().isNotEmpty ? LegadoRegex.resolve(pattern) : null;
 
+  /// 需要交给原生 Rhino/Java 正则执行的规则。
+  ///
+  /// Dart 正则与 Java 正则并非同一套语法：`\Q…\E`、`\p{…}`、占有量词等
+  /// 在 Legado 里合法，在 Dart 里可能无法翻译。这类规则不能因为
+  /// `compiled == null` 就在导入时被丢掉，阅读时整链交给原生即可。
+  bool get needsNative =>
+      pattern.trim().isNotEmpty &&
+      regex &&
+      (hasUnsupportedScriptReplacement ||
+          compiled == null ||
+          patternWarnings.isNotEmpty);
+
   /// 与 Legado 语义不完全一致的降级点，供编辑页和测试页提示。
   List<String> get patternWarnings {
     if (!regex || pattern.trim().isEmpty) return const [];
@@ -66,7 +78,9 @@ class ReplaceRule {
     if (pattern.trim().isEmpty) return false;
     if (!regex) return true;
     if (pattern.endsWith('|') && !pattern.endsWith(r'\|')) return false;
-    return compiled != null;
+    // 与 Legado 的 `ReplaceRule.isValid()` 对齐：只拦空表达式和会让匹配
+    // 退化为空串的裸 `|`。Java 专有语法的合法性留给原生 Pattern 判断。
+    return true;
   }
 
   String? get validationError {
@@ -78,11 +92,6 @@ class ReplaceRule {
     }
     if (pattern.endsWith('|') && !pattern.endsWith(r'\|')) {
       return r'正则以未转义的 | 结尾，会让匹配退化为空串';
-    }
-    final problems = <String>[];
-    final result = LegadoRegex.tryCompile(pattern, problems: problems);
-    if (result == null) {
-      return problems.isEmpty ? '正则表达式无效' : problems.first;
     }
     if (!scopeTitle && !scopeContent) return '请至少选择标题或正文';
     return null;

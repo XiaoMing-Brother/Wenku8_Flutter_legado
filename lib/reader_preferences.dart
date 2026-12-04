@@ -331,6 +331,7 @@ class ReaderPreferences {
     this.avoidWidowsOrphans = false,
     this.chineseConversion = ReaderChineseConversion.follow,
     this.compressPunctuation = false,
+    this.reSegment = true,
     this.fallbackFont = 'system',
     this.italic = false,
     this.tapPaging = true,
@@ -587,6 +588,10 @@ class ReaderPreferences {
 
   /// 连续重复的全角标点压成一个；显示层替换，长度不变。
   final bool compressPunctuation;
+
+  /// 正文自动重新分段（对齐 Legado 的 `ContentHelp.reSegment`）：
+  /// 把被书源错误截断的行按句末标点黏回，再把对话拆成独立段落。
+  final bool reSegment;
   final String fallbackFont;
   final double? brightness;
   final ReaderMode mode;
@@ -736,7 +741,8 @@ class ReaderPreferences {
         '${mode == ReaderMode.paged && avoidWidowsOrphans ? ':widows=1' : ''}'
         '${fallbackFont == 'system' ? '' : ':fallback=$fallbackFont'}'
         '${chineseConversion.explicit ? ':zh=${chineseConversion.name}' : ''}'
-        '${compressPunctuation ? ':punct=1' : ''}';
+        '${compressPunctuation ? ':punct=1' : ''}'
+        '${reSegment ? '' : ':reseg=0'}';
     final textKey =
         letterSpacing == .1 &&
             textWeight == ReaderTextWeight.regular &&
@@ -929,6 +935,7 @@ class ReaderPreferences {
     'avoidWidowsOrphans': avoidWidowsOrphans,
     if (chineseConversion.explicit) 'chineseConversion': chineseConversion.name,
     if (compressPunctuation) 'compressPunctuation': true,
+    if (!reSegment) 'reSegment': false,
     'fallbackFont': fallbackFont,
     'italic': italic,
     'tapPaging': tapPaging,
@@ -1105,6 +1112,7 @@ class ReaderPreferences {
       justify: json['justify'] as bool? ?? defaults.justify,
       avoidWidowsOrphans: json['avoidWidowsOrphans'] as bool? ?? false,
       compressPunctuation: json['compressPunctuation'] == true,
+      reSegment: json['reSegment'] != false,
       chineseConversion: json['chineseConversion'] == null
           ? defaults.chineseConversion
           : ReaderChineseConversion.fromLegacyValue(json['chineseConversion']),
@@ -1263,6 +1271,7 @@ class ReaderPreferences {
     bool? avoidWidowsOrphans,
     ReaderChineseConversion? chineseConversion,
     bool? compressPunctuation,
+    bool? reSegment,
     String? fallbackFont,
     bool? italic,
     bool? tapPaging,
@@ -1349,6 +1358,7 @@ class ReaderPreferences {
     avoidWidowsOrphans: avoidWidowsOrphans ?? this.avoidWidowsOrphans,
     chineseConversion: chineseConversion ?? this.chineseConversion,
     compressPunctuation: compressPunctuation ?? this.compressPunctuation,
+    reSegment: reSegment ?? this.reSegment,
     fallbackFont: fallbackFont ?? this.fallbackFont,
     italic: italic ?? this.italic,
     tapPaging: tapPaging ?? this.tapPaging,

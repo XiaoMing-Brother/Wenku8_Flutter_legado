@@ -1,12 +1,11 @@
 package org.mewx.wenku8_flutter.booksource
 
 import android.content.Context
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /// Legado 书源用 `source.getVariable()/putVariable()` 保存发现页筛选、
 /// 账号状态等设置。这里按书源地址持久化原始 JSON，规则本身仍由 JS 解释。
-internal class BookSourceVariables(context: Context?) {
+internal class BookSourceVariables(private val context: Context?) {
     private val preferences = context?.getSharedPreferences(
         "wenku8-book-source-variables",
         Context.MODE_PRIVATE,
@@ -94,14 +93,6 @@ internal class BookSourceVariables(context: Context?) {
             book != null && book.bookUrl.isEmpty() -> book.pendingVariables.remove(key)
             book != null -> remove(scopedKey(source, book.bookUrl, key))
             else -> remove(sourceValueKey(source, key))
-        }
-    }
-
-    @Synchronized
-    fun deviceId(sourceKey: String): String {
-        val key = "scriptDeviceId:$sourceKey"
-        return get(key).ifEmpty {
-            UUID.randomUUID().toString().replace("-", "").take(16).also { put(key, it) }
         }
     }
 

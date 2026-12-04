@@ -125,6 +125,8 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.jayway.jsonpath:json-path:2.9.0")
     implementation("org.mozilla:rhino:1.8.1")
+    // 书源段评气泡是 SVG，按 Legado 的渲染口径转成位图。
+    implementation("com.caverock:androidsvg-aar:1.4")
     // 书源 java.unrarFile / un7zFile / getRarByteArrayContent 等接口依赖
     // libarchive；版本与上游 Legado 保持一致。
     implementation("me.zhanghai.android.libarchive:library:1.1.6")

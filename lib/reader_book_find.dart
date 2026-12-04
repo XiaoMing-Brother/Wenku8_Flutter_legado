@@ -37,7 +37,7 @@ Stream<BookTextSearchResult> findInBook(
   String query, {
   bool network = false,
   Locale? locale,
-  String Function(String text)? transform,
+  String Function(String text, int chapterIndex)? transform,
   required bool Function() current,
 }) async* {
   final matches = <BookTextMatch>[];
@@ -69,7 +69,7 @@ Stream<BookTextSearchResult> findInBook(
         missing++;
       } else {
         var content = await ReaderContent.parse(
-          transform == null ? body : transform(body),
+          transform == null ? body : transform(body, index),
         );
         if (locale != null) content = await content.localizedAsync(locale);
         final found = await findInReader(content, query);
@@ -134,7 +134,7 @@ class ReaderSearchPanel extends StatefulWidget {
   final bool wholeBook;
 
   /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
-  final String Function(String text)? transform;
+  final String Function(String text, int chapterIndex)? transform;
 
   @override
   State<ReaderSearchPanel> createState() => _ReaderSearchPanelState();
@@ -213,7 +213,7 @@ class ReaderBookFindPanel extends StatefulWidget {
   final bool embedded;
 
   /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
-  final String Function(String text)? transform;
+  final String Function(String text, int chapterIndex)? transform;
   @override
   State<ReaderBookFindPanel> createState() => _ReaderBookFindPanelState();
 }

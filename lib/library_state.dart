@@ -32,6 +32,7 @@ import 'book_collection_mode.dart';
 import 'calligraphy_splash_policy.dart';
 import 'book_shelf_preferences.dart';
 import 'book_shelf_content_preferences.dart';
+import 'shelf_row_display.dart';
 import 'discovery_shelf_query.dart';
 import 'reader_underline.dart';
 import 'reader_annotation_range.dart';
@@ -544,6 +545,9 @@ class LibraryState extends ChangeNotifier {
     _shelfContent = BookShelfContentPreferences.parseOrDefault(
       _prefs.get('shelfContent'),
     );
+    _shelfRowDisplay = ShelfRowDisplay.parseOrDefault(
+      _prefs.get('shelfRowDisplay'),
+    );
     _discoveryViewMode = BookCollectionMode.parseOrDefault(
       _prefs.get('discoveryLayout'),
     );
@@ -804,6 +808,7 @@ class LibraryState extends ChangeNotifier {
       const BookShelfPreferences.defaults();
   BookShelfContentPreferences _shelfContent =
       const BookShelfContentPreferences.defaults();
+  ShelfRowDisplay _shelfRowDisplay = const ShelfRowDisplay.defaults();
   BookCollectionMode _discoveryViewMode = BookCollectionMode.shelfList;
   BookGridDensity _discoveryGridDensity = const BookGridDensity.auto();
   BookShelfPreferences _discoveryShelfPreferences =
@@ -1029,6 +1034,7 @@ class LibraryState extends ChangeNotifier {
   BookGridDensity get shelfGridDensity => _shelfGridDensity;
   BookShelfPreferences get shelfPreferences => _shelfPreferences;
   BookShelfContentPreferences get shelfContent => _shelfContent;
+  ShelfRowDisplay get shelfRowDisplay => _shelfRowDisplay;
   bool get keepScreenOn => _keepScreenOn;
   bool get forcePortrait => _forcePortrait;
   ReaderPreferences get readerPreferences => _readerPreferences;
@@ -1386,6 +1392,19 @@ class LibraryState extends ChangeNotifier {
       if (_shelfContent == value) return;
       await _commitLibraryRecords({'shelfContent': value.record});
       _shelfContent = value;
+      if (!_disposed) _shelfViewChanges.notifyListeners();
+    });
+  }
+
+  /// 列表行显示项：只影响书架列表，立体书架与宫格各自保持原有信息。
+  Future<void> setShelfRowDisplay(ShelfRowDisplay value) async {
+    if (_restoreBarrier case final barrier?) {
+      return barrier.future.then((_) => setShelfRowDisplay(value));
+    }
+    await _queuePositionWrite(() async {
+      if (_shelfRowDisplay == value) return;
+      await _commitLibraryRecords({'shelfRowDisplay': value.record});
+      _shelfRowDisplay = value;
       if (!_disposed) _shelfViewChanges.notifyListeners();
     });
   }
@@ -3634,6 +3653,7 @@ class LibraryState extends ChangeNotifier {
     'shelfGridDensity': _shelfGridDensity.value,
     'shelfPreferences': _shelfPreferences.record,
     'shelfContent': _shelfContent.record,
+    'shelfRowDisplay': _shelfRowDisplay.record,
     'discoveryShelfPreferences': _discoveryShelfPreferences.record,
     'discoveryShelfContent': _discoveryShelfContent.record,
     if (_hasDiscoveryShelfQuery)
@@ -4138,6 +4158,9 @@ class LibraryState extends ChangeNotifier {
           }
           if (records['shelfContent'] case final String value) {
             _shelfContent = BookShelfContentPreferences.parseOrDefault(value);
+          }
+          if (records['shelfRowDisplay'] case final String value) {
+            _shelfRowDisplay = ShelfRowDisplay.parseOrDefault(value);
           }
           if (records['discoveryLayout'] case final String value) {
             _discoveryViewMode = BookCollectionMode.parseOrDefault(value);

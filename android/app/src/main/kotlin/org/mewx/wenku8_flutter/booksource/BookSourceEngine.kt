@@ -2,6 +2,7 @@ package org.mewx.wenku8_flutter.booksource
 
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.regex.Pattern
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -1268,6 +1269,294 @@ internal class BookSourceEngine(
             if (!replaced.isNullOrBlank()) result = replaced
         }
         return result
+    }
+
+    /**
+     * 执行正文图片（段评气泡）的点击脚本。
+     *
+     * Legado 直接 `eval` 图片选项里的 `click`/`pclick`/`js`，脚本通过
+     * `java.startBrowser/openUrl/showBrowser` 打开评论页。这里用同一套书源
+     * 作用域执行，并截获打开地址，交给 Flutter 侧用 WebView 展示。
+     *
+     * 奇思妙想一类书源在 `showCmt` 里做了「第一次点击只计数」的防误触，
+     * 第一次没有地址时再执行一次，等同于 Legado 里用户点两下的结果。
+     */
+    fun imageAction(
+        sourceKey: String,
+        action: String,
+        src: String,
+        actionKind: String = "",
+        bookUrl: String,
+        chapterUrl: String,
+        bookTitle: String = "",
+        bookAuthor: String = "",
+        chapterTitle: String = "",
+        chapterIndex: Int = 0,
+    ): Map<String, Any?> {
+        val script = action.trim()
+        if (script.isEmpty()) return mapOf("url" to "", "title" to "", "message" to "")
+        if (script.startsWith("paragraphRule:") || script.startsWith("rule:")) {
+            return mapOf(
+                "url" to "",
+                "title" to "",
+                "message" to "该段评入口需要段落规则，当前版本暂不支持",
+            )
+        }
+        val source = requireSource(sourceKey)
+        val analyzer = analyzer(source)
+        val book = BookData(
+            name = bookTitle,
+            author = bookAuthor,
+            bookUrl = bookUrl,
+            durChapterTitle = chapterTitle,
+            durChapterIndex = chapterIndex,
+        )
+        val chapter = ChapterData(
+            index = chapterIndex,
+            title = chapterTitle,
+            url = chapterUrl,
+            bookUrl = bookUrl,
+            variableUrl = chapterUrl,
+        )
+        var openUrl: String? = null
+        var openHtml: String? = null
+        var openTitle: String? = null
+        var toast: String? = null
+        var failure: String? = null
+        // Legado 的 `js` 键通过 evalJS(script, urlNoOption) 执行，
+        // result 是不含 `,{...}` 选项的图片地址；click/pclick 则绑定完整 src。
+        val resultValue = if (actionKind.equals("js", ignoreCase = true)) {
+            src.substringBefore(",{")
+        } else {
+            src
+        }
+
+        fun execute() {
+            val env = JsEnv(
+                source = source,
+                analyzer = analyzer,
+                content = resultValue,
+                contentSrc = src,
+                baseUrl = chapterUrl,
+                key = "",
+                page = 1,
+                book = book,
+                chapter = chapter,
+                variables = variables,
+                onOpenUrl = {
+                    if (openUrl.isNullOrBlank()) openUrl = it
+                },
+                onBrowserHtml = {
+                    if (openHtml.isNullOrBlank()) openHtml = it
+                },
+                onToast = { toast = it },
+                abortAfterOpenUrl = true,
+            )
+            js.eval(script, env)
+        }
+
+        try {
+            execute()
+        } catch (_: BookSourceOpenUrlSignal) {
+            // 打开地址已经记录，脚本剩余部分按 Legado 的网页登录语义中止。
+        } catch (error: Throwable) {
+            failure = error.message ?: error.javaClass.simpleName
+        }
+        val guarded = Regex(
+            "show\\s*(?:(?:Fq|Qm|Qd)\\s*)?(?:Cmt|Comment|FanqieComment)\\s*\\(",
+            RegexOption.IGNORE_CASE,
+        ).containsMatchIn(script)
+        if (openUrl.isNullOrBlank() && guarded) {
+            failure = null
+            try {
+                execute()
+            } catch (_: BookSourceOpenUrlSignal) {
+            } catch (error: Throwable) {
+                failure = error.message ?: error.javaClass.simpleName
+            }
+        }
+        if (openUrl.isNullOrBlank() && !toast.isNullOrBlank()) openTitle = toast
+        return mapOf(
+            "url" to openUrl.orEmpty(),
+            "html" to openHtml.orEmpty(),
+            "title" to openTitle.orEmpty(),
+            "message" to if (openUrl.isNullOrBlank()) failure.orEmpty() else "",
+        )
+    }
+
+    /**
+     * 执行 Legado 净化规则的完整替换链。
+     *
+     * Dart 正则与 Java 正则在 `\Q…\E`、`\p{…}`、占有量词等语法上并不完全
+     * 等价，`@js:` 替换更是需要 Rhino。只要规则链里出现脚本替换，就整链交给
+     * 这里按 Legado 的语义执行：
+     *
+     * * 非正则规则按字面量替换；
+     * * 正则替换使用 `java.util.regex`，`$1`/`${name}`/`$$` 的展开与 Legado 一致；
+     * * `@js:` 对每个匹配绑定 `result`、`book`、`chapter`，结果只转义反斜杠；
+     * * 单条规则异常时保留当前文本，继续下一条。
+     */
+    fun applyReplaceRules(
+        text: String,
+        rules: List<Map<String, Any?>>,
+        bookTitle: String = "",
+        bookAuthor: String = "",
+        origin: String = "",
+        chapterUrl: String = "",
+        chapterTitle: String = "",
+        chapterIndex: Int = 0,
+    ): Map<String, Any?> {
+        if (text.isEmpty() || rules.isEmpty()) return mapOf("text" to text)
+        val context = replaceRuleContext(
+            bookTitle, bookAuthor, origin, chapterUrl, chapterTitle, chapterIndex,
+        )
+        return mapOf("text" to applyRuleChain(text, rules, context, origin, chapterUrl))
+    }
+
+    /**
+     * 标题净化的批量入口：整本书的章节标题一次过原生。
+     * 标题规则通常没有 `@js:`，但用户导入的规则包里只要有一条，
+     * 目录刷新时逐个标题走通道会明显卡顿。
+     */
+    fun applyReplaceRulesBatch(
+        texts: List<String>,
+        rules: List<Map<String, Any?>>,
+        bookTitle: String = "",
+        bookAuthor: String = "",
+        origin: String = "",
+        chapterUrl: String = "",
+        chapterTitle: String = "",
+        chapterIndex: Int = 0,
+    ): Map<String, Any?> {
+        if (texts.isEmpty() || rules.isEmpty()) return mapOf("texts" to texts)
+        val context = replaceRuleContext(
+            bookTitle, bookAuthor, origin, chapterUrl, chapterTitle, chapterIndex,
+        )
+        return mapOf(
+            "texts" to texts.map {
+                applyRuleChain(it, rules, context, origin, chapterUrl)
+            },
+        )
+    }
+
+    private data class ReplaceRuleContext(
+        val source: BookSource,
+        val analyzer: BookSourceAnalyzer,
+        val book: BookData,
+        val chapter: ChapterData,
+    )
+
+    private fun replaceRuleContext(
+        bookTitle: String,
+        bookAuthor: String,
+        origin: String,
+        chapterUrl: String,
+        chapterTitle: String,
+        chapterIndex: Int,
+    ): ReplaceRuleContext {
+        // Legado 的净化脚本只绑定 result/book/chapter，不加载书源 jsLib；
+        // 用最小书源避免每个匹配都重复求值整段 jsLib。
+        val source = BookSource.from(
+            mapOf(
+                "bookSourceUrl" to origin.ifBlank { "wenku:replace-rules" },
+                "bookSourceName" to "净化规则",
+            ),
+        )
+        val book = BookData(
+            name = bookTitle,
+            author = bookAuthor,
+            bookUrl = origin,
+            durChapterTitle = chapterTitle,
+            durChapterIndex = chapterIndex,
+        )
+        val chapter = ChapterData(
+            index = chapterIndex,
+            title = chapterTitle,
+            url = chapterUrl,
+            bookUrl = origin,
+        )
+        return ReplaceRuleContext(source, analyzer(source), book, chapter)
+    }
+
+    private fun applyRuleChain(
+        text: String,
+        rules: List<Map<String, Any?>>,
+        context: ReplaceRuleContext,
+        origin: String,
+        chapterUrl: String,
+    ): String {
+        var value = text
+        for (rule in rules) {
+            val pattern = rule["pattern"]?.toString().orEmpty()
+            val replacement = rule["replacement"]?.toString().orEmpty()
+            if (pattern.isEmpty()) continue
+            val isRegex = when (val flag = rule["isRegex"]) {
+                is Boolean -> flag
+                is Number -> flag.toInt() != 0
+                is String -> flag.trim().lowercase() != "false" && flag.trim() != "0"
+                else -> true
+            }
+            val timeout = (rule["timeoutMillisecond"] as? Number)?.toLong()
+                ?: 3000L
+            try {
+                if (!isRegex) {
+                    value = value.replace(pattern, replacement)
+                    continue
+                }
+                val matcher = Pattern.compile(pattern).matcher(value)
+                val output = StringBuffer()
+                if (!replacement.startsWith("@js:")) {
+                    while (matcher.find()) {
+                        matcher.appendReplacement(output, replacement)
+                    }
+                    matcher.appendTail(output)
+                    value = output.toString()
+                    continue
+                }
+                val script = replacement.substring(4)
+                val deadline = System.currentTimeMillis() + timeout.coerceAtLeast(1L)
+                var failed = false
+                while (matcher.find()) {
+                    if (System.currentTimeMillis() > deadline) {
+                        failed = true
+                        break
+                    }
+                    val match = matcher.group()
+                    val result = try {
+                        js.eval(
+                            script,
+                            JsEnv(
+                                source = context.source,
+                                analyzer = context.analyzer,
+                                content = match,
+                                baseUrl = chapterUrl.ifBlank { origin },
+                                key = "",
+                                page = 1,
+                                book = context.book,
+                                chapter = context.chapter,
+                                variables = variables,
+                            ),
+                        )
+                    } catch (_: Throwable) {
+                        failed = true
+                        break
+                    }
+                    val replaced = result?.toString() ?: "null"
+                    // Legado 的 quoteReplacementJs 只转义反斜杠，$ 仍按
+                    // Matcher.appendReplacement 的分组语法展开。
+                    matcher.appendReplacement(
+                        output,
+                        replaced.replace("\\", "\\\\"),
+                    )
+                }
+                if (failed) continue
+                matcher.appendTail(output)
+                value = output.toString()
+            } catch (_: Throwable) {
+                // 单条规则失败保持当前文本，交给后续规则与阅读器兜底。
+            }
+        }
+        return value
     }
 
     /**

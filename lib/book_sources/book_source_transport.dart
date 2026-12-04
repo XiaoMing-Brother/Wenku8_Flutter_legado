@@ -16,6 +16,21 @@ class BookSourceSearchPage {
   final bool hasMore;
 }
 
+class BookSourceImageAction {
+  const BookSourceImageAction({
+    this.url = '',
+    this.html = '',
+    this.title = '',
+    this.message = '',
+  });
+
+  final String url;
+  /// 书源用 `showBrowser(url, html)` 直接给的内嵌页面。
+  final String html;
+  final String title;
+  final String message;
+}
+
 /// Stable boundary to the Android Legado engine. Rule fields are never
 /// interpreted on the Flutter side.
 class BookSourceTransport {
@@ -83,6 +98,114 @@ class BookSourceTransport {
       {'sourceKey': sourceKey, 'url': url, 'title': title, 'rule': rule},
     );
     return result == null ? const {} : _stringMap(result);
+  }
+
+  /// 执行正文图片（段评气泡）点击脚本：脚本看不到 UI，只把
+  /// `java.startBrowser/openUrl/showBrowser` 的目标地址带回来。
+  Future<BookSourceImageAction> imageAction({
+    required String sourceKey,
+    required String action,
+    String actionKind = '',
+    required String src,
+    required String bookUrl,
+    required String chapterUrl,
+    String bookTitle = '',
+    String bookAuthor = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final value = await _invoke<Map<Object?, Object?>>('imageAction', {
+      'sourceKey': sourceKey,
+      'action': action,
+      'actionKind': actionKind,
+      'src': src,
+      'bookUrl': bookUrl,
+      'chapterUrl': chapterUrl,
+      'bookTitle': bookTitle,
+      'bookAuthor': bookAuthor,
+      'chapterTitle': chapterTitle,
+      'chapterIndex': chapterIndex,
+    });
+    if (value == null) return const BookSourceImageAction();
+    return BookSourceImageAction(
+      url: '${value['url'] ?? ''}'.trim(),
+      html: '${value['html'] ?? ''}',
+      title: '${value['title'] ?? ''}'.trim(),
+      message: '${value['message'] ?? ''}'.trim(),
+    );
+  }
+
+  /// 把书源的 SVG 气泡栅格化为 PNG，交给正文里的气泡槽位显示。
+  Future<Uint8List?> renderBubble({
+    required String src,
+    required int width,
+    required int height,
+  }) async {
+    if (src.isEmpty || width <= 0 || height <= 0) return null;
+    try {
+      return await channel.invokeMethod<Uint8List>('renderBubble', {
+        'src': src,
+        'width': width,
+        'height': height,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// 让原生 Rhino 执行净化规则里的 `@js:` 替换，语义与 Legado 一致。
+  Future<String?> applyReplaceRules({
+    required String text,
+    required List<Map<String, Object?>> rules,
+    String bookTitle = '',
+    String bookAuthor = '',
+    String origin = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final value = await _invoke<Map<Object?, Object?>>('applyReplaceRules', {
+      'text': text,
+      'rules': rules,
+      'bookTitle': bookTitle,
+      'bookAuthor': bookAuthor,
+      'origin': origin,
+      'chapterUrl': chapterUrl,
+      'chapterTitle': chapterTitle,
+      'chapterIndex': chapterIndex,
+    });
+    final result = value?['text'];
+    return result is String ? result : null;
+  }
+
+  /// 批量版本：整本书的章节标题一次过原生，避免目录刷新时几百次通道往返。
+  Future<List<String>?> applyReplaceRulesBatch({
+    required List<String> texts,
+    required List<Map<String, Object?>> rules,
+    String bookTitle = '',
+    String bookAuthor = '',
+    String origin = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final value =
+        await _invoke<Map<Object?, Object?>>('applyReplaceRulesBatch', {
+          'texts': texts,
+          'rules': rules,
+          'bookTitle': bookTitle,
+          'bookAuthor': bookAuthor,
+          'origin': origin,
+          'chapterUrl': chapterUrl,
+          'chapterTitle': chapterTitle,
+          'chapterIndex': chapterIndex,
+        });
+    final result = value?['texts'];
+    return result is List
+        ? [for (final item in result) item is String ? item : '${item ?? ''}']
+        : null;
   }
 
   Future<void> removeSource(String sourceKey) =>

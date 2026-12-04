@@ -284,6 +284,54 @@ class NovelDirectoryEntry {
   final BookReadingTarget target;
 }
 
+/// 把标题替换规则的三段式结果投影回 [Novel]。
+///
+/// 入参顺序固定为「全部章节标题 + 全部卷标题 + 全部导航标题」，
+/// 必须按同样的分段取用；一旦顺序消费，下一章的标题就会写成当前章
+/// 的 `volumeTitle`，目录会被拆成一章一卷。
+Novel projectNovelTitles(Novel base, List<String> titles) {
+  final count = base.chapters.length;
+  final entries = base.navigation?.entries ?? const <BookNavigationEntry>[];
+  if (titles.length != count * 2 + entries.length) return base;
+  return Novel(
+    id: base.id,
+    title: base.title,
+    author: base.author,
+    genre: base.genre,
+    summary: base.summary,
+    colors: base.colors,
+    chapters: [
+      for (var i = 0; i < count; i++)
+        NovelChapter(
+          titles[i],
+          base.chapters[i].content,
+          id: base.chapters[i].id,
+          volumeId: base.chapters[i].volumeId,
+          volumeTitle: titles[count + i],
+          isLocked: base.chapters[i].isLocked,
+          sourceUrl: base.chapters[i].sourceUrl,
+          sourceNextUrl: base.chapters[i].sourceNextUrl,
+        ),
+    ],
+    isComplete: base.isComplete,
+    coverUrl: base.coverUrl,
+    lastUpdate: base.lastUpdate,
+    chapterCount: base.chapterCount,
+    wordCount: base.wordCount,
+    navigation: base.navigation == null
+        ? null
+        : BookNavigation([
+            for (var i = 0; i < entries.length; i++)
+              BookNavigationEntry(
+                titles[count * 2 + i],
+                entries[i].target,
+                depth: entries[i].depth,
+              ),
+          ], targets: base.navigation!.targets),
+    source: base.source,
+  );
+}
+
 class NovelChapter {
   const NovelChapter(
     this.title,
@@ -470,6 +518,35 @@ String sourceSearchKeyword(String value) => sourceSearchTitle(
 String sourceSearchTitleKey(String value) => sourceSearchKeyword(
   value,
 ).replaceAll(RegExp(r'[\s\u3000]+'), '').toLowerCase();
+
+/// 书源搜索关键词的回退序列：整名搜不到时依次改用更短的关键词。
+///
+/// 一部分书源（走搜索引擎或聚合接口的源，例如「奇思妙想」）用整串书名搜索会返回
+/// 0 条，只认较短的关键词；换源与搜索按这个顺序重试，命中即停。第一项永远是完整
+/// 书名，短关键词不会取代书源自己支持的整名搜索。
+List<String> bookSourceSearchTerms(String title) {
+  final full = sourceSearchKeyword(title);
+  if (full.isEmpty) return const [];
+  final terms = <String>[full];
+  void add(Object? value) {
+    final term = '${value ?? ''}'.trim();
+    if (term.length < 2 || term == full || terms.contains(term)) return;
+    if (terms.length >= 3) return;
+    terms.add(term);
+  }
+
+  // 去掉标点与括号注释后的整名。
+  add(full.replaceAll(_searchTermPunctuation, ''));
+  // 逗号、破折号前的书名主体。
+  add(full.split(_searchTermSplit).first);
+  return List<String>.unmodifiable(terms);
+}
+
+final RegExp _searchTermPunctuation = RegExp(
+  "[\\s\u3000，,。.．、：:；;！!？?·・—\\-~～“”\"'‘’《》〈〉「」『』（）()\\[\\]【】…]",
+);
+
+final RegExp _searchTermSplit = RegExp(r'[，,。.．：:；;！!？?—\-~～（(【\[]');
 
 String sourceAuthorName(String value) => value
     .replaceAll(RegExp(r'^\s*作\s*者[:：\s]+'), '')

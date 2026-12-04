@@ -168,6 +168,21 @@ abstract final class LocalPlatform {
         .catchError((Object _) {});
   }
 
+  /// 沉浸式内容（书源网页弹层）临时隐藏/恢复系统栏。
+  /// 关闭时传 `false` 恢复显示，ReaderScreenBinding 随后会按阅读设置再应用一次。
+  static void setSystemBars({
+    required bool hideStatus,
+    required bool hideNavigation,
+  }) {
+    if (!readerAppearance) return;
+    readerControls
+        .invokeMethod<void>('systemBars', {
+          'status': hideStatus,
+          'navigation': hideNavigation,
+        })
+        .catchError((Object _) {});
+  }
+
   static bool _requestedAwake = false;
 
   static void keepScreen(Object owner, bool enabled) {

@@ -5,12 +5,19 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'local_platform.dart';
 import 'reader_paragraph_review.dart';
 
 class ReaderWebReviewSheet extends StatefulWidget {
-  const ReaderWebReviewSheet({super.key, required this.url});
+  const ReaderWebReviewSheet({
+    super.key,
+    required this.url,
+    this.html = '',
+  });
 
   final Uri url;
+  /// 书源 `showBrowser(url, html)` 直接给的页面内容；为空时按 [url] 联网加载。
+  final String html;
 
   @override
   State<ReaderWebReviewSheet> createState() => _ReaderWebReviewSheetState();
@@ -20,78 +27,96 @@ class _ReaderWebReviewSheetState extends State<ReaderWebReviewSheet> {
   bool _failed = false;
   bool _loading = true;
 
+  @override
+  void initState() {
+    super.initState();
+    // 段评页本身是沉浸式内容，隐藏系统状态栏与导航栏。
+    LocalPlatform.setSystemBars(hideStatus: true, hideNavigation: true);
+  }
+
+  @override
+  void dispose() {
+    LocalPlatform.setSystemBars(hideStatus: false, hideNavigation: false);
+    super.dispose();
+  }
+
   void _fail() {
     if (mounted) setState(() => _failed = true);
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const ArchiveSection(title: '本段段评', code: 'REVIEW / PARAGRAPH'),
-        const SizedBox(height: 8),
-        Expanded(
-          child: _failed
-              ? ContentNotice(
-                  icon: CupertinoIcons.exclamationmark_circle,
-                  title: '段评网页加载失败',
-                  onRetry: () => setState(() {
-                    _failed = false;
-                    _loading = true;
-                  }),
-                )
-              : Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: InAppWebView(
-                        initialUrlRequest: URLRequest(
-                          url: WebUri(widget.url.toString()),
-                        ),
-                        initialSettings: InAppWebViewSettings(
-                          useShouldOverrideUrlLoading: true,
-                          allowFileAccess: false,
-                          allowContentAccess: false,
-                          javaScriptCanOpenWindowsAutomatically: false,
-                          thirdPartyCookiesEnabled: false,
-                        ),
-                        shouldOverrideUrlLoading: (_, action) async {
-                          final url = action.request.url;
-                          return url != null &&
-                                  url.hasAuthority &&
-                                  url.userInfo.isEmpty &&
-                                  url.scheme == widget.url.scheme &&
-                                  url.host == widget.url.host &&
-                                  url.port == widget.url.port
-                              ? NavigationActionPolicy.ALLOW
-                              : NavigationActionPolicy.CANCEL;
-                        },
-                        onLoadStop: (_, _) {
-                          if (mounted && _loading) {
-                            setState(() => _loading = false);
-                          }
-                        },
-                        onReceivedError: (_, request, _) {
-                          if (request.isForMainFrame == true) _fail();
-                        },
-                        onReceivedHttpError: (_, request, _) {
-                          if (request.isForMainFrame == true) _fail();
-                        },
-                      ),
-                    ),
-                    if (_loading)
-                      const IgnorePointer(
-                        child: Center(child: CupertinoActivityIndicator()),
-                      ),
-                  ],
-                ),
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+        child: ContentNotice(
+          icon: CupertinoIcons.exclamationmark_circle,
+          title: '段评网页加载失败',
+          onRetry: () => setState(() {
+            _failed = false;
+            _loading = true;
+          }),
         ),
-      ],
-    ),
-  );
+      );
+    }
+    // 段评页本身就是完整网页，直接铺满弹层，不再叠 App 的标题壳。
+    return Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            child: InAppWebView(
+              initialData: widget.html.isEmpty
+                  ? null
+                  : InAppWebViewInitialData(
+                      data: widget.html,
+                      baseUrl: WebUri(widget.url.toString()),
+                      mimeType: 'text/html',
+                      encoding: 'utf-8',
+                    ),
+              initialUrlRequest: widget.html.isEmpty
+                  ? URLRequest(url: WebUri(widget.url.toString()))
+                  : null,
+              initialSettings: InAppWebViewSettings(
+                useShouldOverrideUrlLoading: true,
+                allowFileAccess: false,
+                allowContentAccess: false,
+                javaScriptCanOpenWindowsAutomatically: false,
+                thirdPartyCookiesEnabled: false,
+              ),
+              shouldOverrideUrlLoading: (_, action) async {
+                final url = action.request.url;
+                // 段评页常从接口域名跳转到正文域名；只拦截
+                // 自定义协议和带凭据的链接，http(s) 跳转放行。
+                final allowed =
+                    url != null &&
+                    url.hasAuthority &&
+                    url.userInfo.isEmpty &&
+                    (url.scheme == 'http' || url.scheme == 'https');
+                return allowed
+                    ? NavigationActionPolicy.ALLOW
+                    : NavigationActionPolicy.CANCEL;
+              },
+              onLoadStop: (_, _) {
+                if (mounted && _loading) {
+                  setState(() => _loading = false);
+                }
+              },
+              onReceivedError: (_, request, _) {
+                if (request.isForMainFrame == true) _fail();
+              },
+              onReceivedHttpError: (_, request, _) {
+                if (request.isForMainFrame == true) _fail();
+              },
+            ),
+          ),
+          if (_loading)
+            const IgnorePointer(
+              child: Center(child: CupertinoActivityIndicator()),
+            ),
+        ],
+      );
+  }
 }
 
 /// 本章段评面板。
@@ -198,18 +223,7 @@ class _ReaderReviewSheetState extends State<ReaderReviewSheet> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
-        const ArchiveSection(title: '本章段评', code: 'REVIEW / CHAPTER'),
-        if (widget.chapterTitle != null && widget.chapterTitle!.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          AppText(
-            widget.chapterTitle!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13, color: muted),
-          ),
-        ],
         if (loadedCount > 0 || totalCount > 0) ...[
-          const SizedBox(height: 2),
           AppText(
             _reviewSummary(loadedCount, totalCount, coveredParagraphs),
             style: TextStyle(fontSize: 12, color: muted),

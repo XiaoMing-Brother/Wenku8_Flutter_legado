@@ -114,13 +114,16 @@ class ReaderContent {
         : _splitParagraphs(source);
     final reviews = <int, InlineReview>{};
     final paragraphs = source.contains(InlineReview.prefix)
-        ? [for (final (index, text) in rich.paragraphs.indexed)
-            text.replaceAllMapped(InlineReview.marker, (match) {
-              if (text.substring(0, match.start).trim().isNotEmpty) {
-                reviews[index] = InlineReview.fromMarker(match as RegExpMatch);
-              }
-              return '';
-            })]
+        ? [
+            for (final (index, text) in rich.paragraphs.indexed)
+              text.replaceAllMapped(InlineReview.marker, (match) {
+                // 气泡可以出现在段首（书源把图标画在段落开头），不能因为
+                // 前面没有正文就丢掉。
+                final review = InlineReview.fromMarker(match as RegExpMatch);
+                if (review != null) reviews[index] = review;
+                return '';
+              }),
+          ]
         : rich.paragraphs;
     return ReaderContent(
       List.unmodifiable(paragraphs),
@@ -161,6 +164,69 @@ class ReaderContent {
       languageFilter: languageFilter,
     );
   }
+}
+
+/// 去掉正文开头与章节标题重复的一段，对齐 Legado `ContentProcessor` 的
+/// 「去除重复标题」：允许标题前出现空白、标点或书名，标题内部空白按
+/// 任意空白匹配。返回删除后的正文；没有命中时原样返回。
+String stripDuplicateChapterTitle(
+  String body,
+  String title, {
+  String bookTitle = '',
+}) {
+  final value = title.trim();
+  if (value.isEmpty || body.isEmpty) return body;
+  final end = _leadingChapterTitleEnd(body, value, bookTitle.trim());
+  if (end == null) return body;
+  var rest = body.substring(end);
+  rest = rest.replaceFirst(RegExp(r'^[ \t\u3000]*\n{0,2}'), '');
+  return rest;
+}
+
+int? _leadingChapterTitleEnd(String body, String title, String bookTitle) {
+  final parts = title.split(RegExp(r'\s+'));
+  // 标题内部的空白可能是换行，但标题末尾只吃行内空白：保留段落换行，
+  // 才能判断标题是否真的独占一段。
+  final pattern = RegExp(
+    '${parts.map(RegExp.escape).join(r'\s*')}[ \\t\\u3000]*',
+  );
+  final limit = body.length < 256 ? body.length : 256;
+  var offset = 0;
+  while (offset < limit) {
+    final match = pattern.matchAsPrefix(body, offset);
+    if (match != null) {
+      // 标题必须处在段落边界上。否则「第二章」会把正文首段
+      // 「第二章第0段…」的标题前缀误删。
+      final end = match.end;
+      if (end >= body.length || _isLeadingSeparator(body.codeUnitAt(end))) {
+        return end;
+      }
+      return null;
+    }
+    if (bookTitle.isNotEmpty && body.startsWith(bookTitle, offset)) {
+      offset += bookTitle.length;
+      continue;
+    }
+    if (_isLeadingSeparator(body.codeUnitAt(offset))) {
+      offset++;
+      continue;
+    }
+    break;
+  }
+  return null;
+}
+
+/// `\s`、ASCII 标点与常见中日韩/全角标点；Dart 的 RegExp 不支持 `\p{P}`。
+bool _isLeadingSeparator(int code) {
+  if (code <= 0x20 || (code >= 0x7F && code <= 0xA0)) return true;
+  if (code >= 0x2000 && code <= 0x206F) return true;
+  if (code >= 0x3000 && code <= 0x303F) return true;
+  if (code >= 0xFE10 && code <= 0xFE1F) return true;
+  if (code >= 0xFE30 && code <= 0xFE4F) return true;
+  if (code >= 0xFF01 && code <= 0xFF20) return true;
+  if (code >= 0xFF3B && code <= 0xFF40) return true;
+  if (code >= 0xFF5B && code <= 0xFF65) return true;
+  return false;
 }
 
 /// Standalone paired markers in persisted reader content. Images keep their

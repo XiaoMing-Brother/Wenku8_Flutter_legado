@@ -1,6 +1,7 @@
 import 'legado_regex.dart';
 import 'replace_rule.dart';
 import '../book_sources/inline_review.dart';
+import '../book_sources/book_source_transport.dart';
 
 /// Applies ordered replacement rules to chapter titles and body text.
 ///
@@ -35,10 +36,8 @@ class ReplaceRuleEngine {
   }
 
   static final _asciiUpper = RegExp('[A-Z]');
-  static String _foldAscii(String value) => value.replaceAllMapped(
-    _asciiUpper,
-    (match) => match[0]!.toLowerCase(),
-  );
+  static String _foldAscii(String value) =>
+      value.replaceAllMapped(_asciiUpper, (match) => match[0]!.toLowerCase());
 
   static bool _scopeContains(String scope, String identity) {
     if (identity.isEmpty) return false;
@@ -80,8 +79,14 @@ class ReplaceRuleEngine {
     required String bookTitle,
     required String origin,
   }) {
-    final active = rules.where((rule) => rule.enabled && rule.scopeContent &&
-        inScope(rule, bookTitle: bookTitle, origin: origin)).toList();
+    final active = rules
+        .where(
+          (rule) =>
+              rule.enabled &&
+              rule.scopeContent &&
+              inScope(rule, bookTitle: bookTitle, origin: origin),
+        )
+        .toList();
     if (active.isEmpty) return text;
     String replace(String value) {
       for (final rule in active) {
@@ -89,7 +94,11 @@ class ReplaceRuleEngine {
       }
       return value;
     }
-    if (!text.contains('<!--image-->legado-image:') && !text.contains(InlineReview.prefix)) return replace(text);
+
+    if (!text.contains('<!--image-->legado-image:') &&
+        !text.contains(InlineReview.prefix)) {
+      return replace(text);
+    }
     return text.splitMapJoin(
       _sourceImageParagraph,
       onMatch: (match) => match[0]!,
@@ -97,10 +106,146 @@ class ReplaceRuleEngine {
     );
   }
 
+  /// 阅读器正文的异步净化入口。
+  ///
+  /// 规则链里只要出现 `@js:`，就整链交给原生 Rhino 按 Legado 的
+  /// `CharSequence.replace` 语义执行；这样 Dart 无法翻译的 Java 正则
+  /// （`\Q…\E`、`\p{…}`、占有量词等）也与 Legado 一致。原生不可用时退回
+  /// 同步实现，保证旧构建/非 Android 平台仍能阅读。
+  static Future<String> applyContentAsync(
+    String text,
+    Iterable<ReplaceRule> rules, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final active = rules
+        .where(
+          (rule) =>
+              rule.enabled &&
+              rule.scopeContent &&
+              inScope(rule, bookTitle: bookTitle, origin: origin),
+        )
+        .toList();
+    if (active.isEmpty) return text;
+    if (!active.any(_prefersNative)) {
+      return applyContent(text, active, bookTitle: bookTitle, origin: origin);
+    }
+    final native = await _applyNative(
+      text,
+      active,
+      bookTitle: bookTitle,
+      bookAuthor: bookAuthor,
+      origin: origin,
+      chapterUrl: chapterUrl,
+      chapterTitle: chapterTitle,
+      chapterIndex: chapterIndex,
+    );
+    if (native != null) return native;
+    return applyContent(text, active, bookTitle: bookTitle, origin: origin);
+  }
+
+  static final Map<String, bool> _nativeCache = {};
+
+  /// Dart 无法完整表达的规则（`@js:`、Java 专有正则或降级告警）交给原生；
+  /// 结果按 pattern/replacement 缓存，避免每章重复编译。
+  static bool needsNative(ReplaceRule rule) => _prefersNative(rule);
+
+  static bool _prefersNative(ReplaceRule rule) {
+    final key =
+        '${rule.regex}|${rule.pattern}|${rule.hasUnsupportedScriptReplacement}';
+    return _nativeCache.putIfAbsent(key, () {
+      return rule.needsNative;
+    });
+  }
+
+  static Future<String?> _applyNative(
+    String text,
+    List<ReplaceRule> rules, {
+    required String bookTitle,
+    required String bookAuthor,
+    required String origin,
+    required String chapterUrl,
+    required String chapterTitle,
+    required int chapterIndex,
+  }) async {
+    final payload = [
+      for (final rule in rules)
+        {
+          'pattern': rule.pattern,
+          'replacement': rule.replacement,
+          'isRegex': rule.regex,
+          'timeoutMillisecond': rule.timeoutMilliseconds,
+        },
+    ];
+    const transport = BookSourceTransport();
+
+    Future<String> once(String value) async {
+      if (value.isEmpty) return value;
+      final result = await transport.applyReplaceRules(
+        text: value,
+        rules: payload,
+        bookTitle: bookTitle,
+        bookAuthor: bookAuthor,
+        origin: origin,
+        chapterUrl: chapterUrl,
+        chapterTitle: chapterTitle,
+        chapterIndex: chapterIndex,
+      );
+      if (result == null) throw StateError('native replace unavailable');
+      return result;
+    }
+
+    try {
+      // 段评标记与插图标记是内部定位数据，不能被净化改坏；与同步实现
+      // 一样按原子片段保护，只替换标记之间的正文。
+      if (!text.contains('<!--image-->legado-image:') &&
+          !text.contains(InlineReview.prefix)) {
+        return await once(text);
+      }
+      final output = StringBuffer();
+      var last = 0;
+      for (final match in _sourceImageParagraph.allMatches(text)) {
+        if (match.start > last) {
+          output.write(await once(text.substring(last, match.start)));
+        }
+        output.write(match[0]!);
+        last = match.end;
+      }
+      if (last < text.length) {
+        output.write(await once(text.substring(last)));
+      }
+      return output.toString();
+    } on Object {
+      return null;
+    }
+  }
+
   static final _sourceImageParagraph = RegExp(
-    r'^<!--image-->legado-image:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+<!--image-->$' '|${InlineReview.marker.pattern}',
+    r'^<!--image-->legado-image:[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+<!--image-->$'
+    '|${InlineReview.marker.pattern}',
     multiLine: true,
   );
+
+  /// 对段评/插图标记之外的文本执行变换（简繁转换、标点挤压等）。
+  /// 标记里保存着书源动作脚本和 base64，不能被改写。
+  static String mapUnprotectedText(
+    String text,
+    String Function(String part) transform,
+  ) {
+    if (!text.contains('<!--image-->legado-image:') &&
+        !text.contains(InlineReview.prefix)) {
+      return transform(text);
+    }
+    return text.splitMapJoin(
+      _sourceImageParagraph,
+      onMatch: (match) => match[0]!,
+      onNonMatch: transform,
+    );
+  }
 
   static String applyTitle(
     String title,
@@ -122,6 +267,98 @@ class ReplaceRuleEngine {
     return value;
   }
 
+  /// 标题净化的异步版本。
+  ///
+  /// Legado 的 `getDisplayTitle()` 逐条规则执行，并且**只有结果非空白时才
+  /// 采用**（标题被某条规则清空时保留上一步文本）。含 `@js:` 或 Java 专有
+  /// 正则的标题规则在 Dart 侧无法完整执行，这里把整批标题交给原生，
+  /// 仍按“每条规则后判空”的语义回填。
+  static Future<String> applyTitleAsync(
+    String title,
+    Iterable<ReplaceRule> rules, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final values = await applyTitlesAsync(
+      [title],
+      rules,
+      bookTitle: bookTitle,
+      origin: origin,
+      bookAuthor: bookAuthor,
+      chapterUrl: chapterUrl,
+      chapterTitle: chapterTitle,
+      chapterIndex: chapterIndex,
+    );
+    return values.single;
+  }
+
+  static Future<List<String>> applyTitlesAsync(
+    List<String> titles,
+    Iterable<ReplaceRule> rules, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+  }) async {
+    final active = rules
+        .where(
+          (rule) =>
+              rule.enabled &&
+              rule.scopeTitle &&
+              inScope(rule, bookTitle: bookTitle, origin: origin),
+        )
+        .toList();
+    final values = [
+      for (final title in titles) title.replaceAll(RegExp(r'[\r\n]'), ''),
+    ];
+    if (active.isEmpty || values.isEmpty) return values;
+    const transport = BookSourceTransport();
+    for (final rule in active) {
+      if (rule.needsNative) {
+        List<String>? result;
+        try {
+          result = await transport.applyReplaceRulesBatch(
+            texts: values,
+            rules: [
+              {
+                'pattern': rule.pattern,
+                'replacement': rule.replacement,
+                'isRegex': rule.regex,
+                'timeoutMillisecond': rule.timeoutMilliseconds,
+              },
+            ],
+            bookTitle: bookTitle,
+            bookAuthor: bookAuthor,
+            origin: origin,
+            chapterUrl: chapterUrl,
+            chapterTitle: chapterTitle,
+            chapterIndex: chapterIndex,
+          );
+        } on Object {
+          // 旧构建/非 Android 平台没有原生通道，退回 Dart 可执行的部分。
+          result = null;
+        }
+        if (result != null && result.length == values.length) {
+          for (var i = 0; i < values.length; i++) {
+            if (result[i].trim().isNotEmpty) values[i] = result[i];
+          }
+          continue;
+        }
+      }
+      for (var i = 0; i < values.length; i++) {
+        final next = _apply(values[i], rule);
+        if (next.trim().isNotEmpty) values[i] = next;
+      }
+    }
+    return values;
+  }
+
   static String _apply(String text, ReplaceRule rule) {
     if (rule.pattern.isEmpty) return text;
     if (!rule.regex) return text.replaceAll(rule.pattern, rule.replacement);
@@ -130,7 +367,9 @@ class ReplaceRuleEngine {
     final scripted = rule.hasUnsupportedScriptReplacement;
     final jsReplacer = scripted ? _jsReplacer(rule) : null;
     if (scripted && jsReplacer == null) return text;
-    final template = scripted ? null : ReplacementTemplate.compile(rule.replacement);
+    final template = scripted
+        ? null
+        : ReplacementTemplate.compile(rule.replacement);
     final String result;
     try {
       result = text.replaceAllMapped(
@@ -140,13 +379,6 @@ class ReplaceRuleEngine {
             : template!.expand(match),
       );
     } on Object {
-      return text;
-    }
-    // Java 正则里 `^`/`$` 默认只认整章首尾；仍有个别规则（如 `.*` 全家桶）在
-    // 翻译后异常吞掉正文。正常净化只删广告/标点，篇幅应基本不变，这里留一条
-    // 宽松兜底：单条规则删掉八成以上、或字数放大到三倍以上，判定误匹配保留原文。
-    if (text.length >= 200 &&
-        (result.length * 5 < text.length || result.length > text.length * 3)) {
       return text;
     }
     return result;
@@ -319,31 +551,138 @@ class ReplaceRuleEngine {
   }
 
   static const Map<String, String> _zkEnglish = {
-    ',': '，', '?': '？', '!': '！', ';': '；', '.': '。', ':': '：', '~': '～',
-    ':"': '：“', '?"': '？”', '!"': '！”', '。"': '。”', '？"': '？”', '！"': '！”',
-    '…"': '…”', '..."': '…”', '...."': '…”', '....."': '……”', '......"': '……”',
-    '...': '…', '....': '…', '.....': '……', '......': '……', '.......': '……',
-    '.….': '……', '.…..': '……', '..….': '……', '..…..': '……', '~"': '~”',
-    '"?"': '“？”', '“?"': '“？”', '"?”': '“？”', '“?”': '“？”',
-    '"!"': '“！”', '“!"': '“！”', '"!”': '“！”', '“!”': '“！”',
+    ',': '，',
+    '?': '？',
+    '!': '！',
+    ';': '；',
+    '.': '。',
+    ':': '：',
+    '~': '～',
+    ':"': '：“',
+    '?"': '？”',
+    '!"': '！”',
+    '。"': '。”',
+    '？"': '？”',
+    '！"': '！”',
+    '…"': '…”',
+    '..."': '…”',
+    '...."': '…”',
+    '....."': '……”',
+    '......"': '……”',
+    '...': '…',
+    '....': '…',
+    '.....': '……',
+    '......': '……',
+    '.......': '……',
+    '.….': '……',
+    '.…..': '……',
+    '..….': '……',
+    '..…..': '……',
+    '~"': '~”',
+    '"?"': '“？”',
+    '“?"': '“？”',
+    '"?”': '“？”',
+    '“?”': '“？”',
+    '"!"': '“！”',
+    '“!"': '“！”',
+    '"!”': '“！”',
+    '“!”': '“！”',
   };
 
   static const Map<String, String> _fw02 = {
-    '０': '0', '１': '1', '２': '2', '３': '3', '４': '4', '５': '5', '６': '6',
-    '７': '7', '８': '8', '９': '9',
-    'Ａ': 'A', 'Ｂ': 'B', 'Ｃ': 'C', 'Ｄ': 'D', 'Ｅ': 'E', 'Ｆ': 'F', 'Ｇ': 'G',
-    'Ｈ': 'H', 'Ｉ': 'I', 'Ｊ': 'J', 'Ｋ': 'K', 'Ｌ': 'L', 'Ｍ': 'M', 'Ｎ': 'N',
-    'Ｏ': 'O', 'Ｐ': 'P', 'Ｑ': 'Q', 'Ｒ': 'R', 'Ｓ': 'S', 'Ｔ': 'T', 'Ｕ': 'U',
-    'Ｖ': 'V', 'Ｗ': 'W', 'Ｘ': 'X', 'Ｙ': 'Y', 'Ｚ': 'Z',
-    'ａ': 'a', 'ｂ': 'b', 'ｃ': 'c', 'ｄ': 'd', 'ｅ': 'e', 'ｆ': 'f', 'ｇ': 'g',
-    'ｈ': 'h', 'ｉ': 'i', 'ｊ': 'j', 'ｋ': 'k', 'ｌ': 'l', 'ｍ': 'm', 'ｎ': 'n',
-    'ｏ': 'o', 'ｐ': 'p', 'ｑ': 'q', 'ｒ': 'r', 'ｓ': 's', 'ｔ': 't', 'ｕ': 'u',
-    'ｖ': 'v', 'ｗ': 'w', 'ｘ': 'x', 'ｙ': 'y', 'ｚ': 'z',
-    '＜': '<', '／': '/', '＞': '>', '［': '[', '］': ']', '｛': '{', '｝': '}',
-    '＋': '+', '＝': '=', '＼': r'\', '＠': '@', '＃': '#', '％': '%', '＆': '&',
-    '＄': r'$', '＾': '^', '￥': '¥', '～': '~',
-    '(': '（', ')': '）', '､': '、', '｡': '。', '｢': '“', '｣': '”',
-    '「': '“', '」': '”', '『': '‘', '』': '’', '．': 'ꔷ', '.': 'ꔷ',
-    '∶': '：', '︰': '：',
+    '０': '0',
+    '１': '1',
+    '２': '2',
+    '３': '3',
+    '４': '4',
+    '５': '5',
+    '６': '6',
+    '７': '7',
+    '８': '8',
+    '９': '9',
+    'Ａ': 'A',
+    'Ｂ': 'B',
+    'Ｃ': 'C',
+    'Ｄ': 'D',
+    'Ｅ': 'E',
+    'Ｆ': 'F',
+    'Ｇ': 'G',
+    'Ｈ': 'H',
+    'Ｉ': 'I',
+    'Ｊ': 'J',
+    'Ｋ': 'K',
+    'Ｌ': 'L',
+    'Ｍ': 'M',
+    'Ｎ': 'N',
+    'Ｏ': 'O',
+    'Ｐ': 'P',
+    'Ｑ': 'Q',
+    'Ｒ': 'R',
+    'Ｓ': 'S',
+    'Ｔ': 'T',
+    'Ｕ': 'U',
+    'Ｖ': 'V',
+    'Ｗ': 'W',
+    'Ｘ': 'X',
+    'Ｙ': 'Y',
+    'Ｚ': 'Z',
+    'ａ': 'a',
+    'ｂ': 'b',
+    'ｃ': 'c',
+    'ｄ': 'd',
+    'ｅ': 'e',
+    'ｆ': 'f',
+    'ｇ': 'g',
+    'ｈ': 'h',
+    'ｉ': 'i',
+    'ｊ': 'j',
+    'ｋ': 'k',
+    'ｌ': 'l',
+    'ｍ': 'm',
+    'ｎ': 'n',
+    'ｏ': 'o',
+    'ｐ': 'p',
+    'ｑ': 'q',
+    'ｒ': 'r',
+    'ｓ': 's',
+    'ｔ': 't',
+    'ｕ': 'u',
+    'ｖ': 'v',
+    'ｗ': 'w',
+    'ｘ': 'x',
+    'ｙ': 'y',
+    'ｚ': 'z',
+    '＜': '<',
+    '／': '/',
+    '＞': '>',
+    '［': '[',
+    '］': ']',
+    '｛': '{',
+    '｝': '}',
+    '＋': '+',
+    '＝': '=',
+    '＼': r'\',
+    '＠': '@',
+    '＃': '#',
+    '％': '%',
+    '＆': '&',
+    '＄': r'$',
+    '＾': '^',
+    '￥': '¥',
+    '～': '~',
+    '(': '（',
+    ')': '）',
+    '､': '、',
+    '｡': '。',
+    '｢': '“',
+    '｣': '”',
+    '「': '“',
+    '」': '”',
+    '『': '‘',
+    '』': '’',
+    '．': 'ꔷ',
+    '.': 'ꔷ',
+    '∶': '：',
+    '︰': '：',
   };
 }

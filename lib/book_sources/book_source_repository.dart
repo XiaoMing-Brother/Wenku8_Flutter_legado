@@ -640,6 +640,9 @@ class BookSourceRepository extends NovelRepository
       return NovelPage(items: const [], page: page, totalPages: page);
     }
     final pendingSources = sources.toList();
+    // 整名搜不到时换短关键词再试；全量搜索会同时打上千个源，因此只在小范围启用。
+    final alternatives = bookSourceSearchTerms(term).skip(1).toList(growable: false);
+    final allowAlternatives = alternatives.isNotEmpty && sources.length <= 100;
     final found = <int, Novel>{};
     final failures = <String, Object>{};
     var hasMore = false;
@@ -684,11 +687,20 @@ class BookSourceRepository extends NovelRepository
         if (pendingSources.isEmpty) return;
         final source = pendingSources.removeAt(0);
         try {
-          final result = await transport
+          var result = await transport
               .search(sourceKey: source.key, keyword: term, page: page)
               .timeout(requestTimeout);
           if (stopped()) return;
           hasMore = hasMore || result.hasMore;
+          if (allowAlternatives && page == 1) {
+            for (final alternative in alternatives) {
+              if (result.items.isNotEmpty || stopped()) break;
+              result = await transport
+                  .search(sourceKey: source.key, keyword: alternative, page: page)
+                  .timeout(requestTimeout);
+              hasMore = hasMore || result.hasMore;
+            }
+          }
           for (final row in result.items) {
             if (stopped()) return;
             final novel = await _novelFromSearch(source, row);
@@ -842,6 +854,8 @@ class BookSourceRepository extends NovelRepository
     }
 
     final titleKey = sourceSearchTitleKey(term);
+    // 整名搜不到时换短关键词再试：一部分源只认短关键词（见 bookSourceSearchTerms）。
+    final terms = bookSourceSearchTerms(term);
     final pending = sources.toList();
     final found = <String, Novel>{};
     final done = Completer<void>();
@@ -879,9 +893,15 @@ class BookSourceRepository extends NovelRepository
         if (pending.isEmpty) return;
         final source = pending.removeAt(0);
         try {
-          final result = await transport
-              .search(sourceKey: source.key, keyword: term, page: 1)
+          var result = await transport
+              .search(sourceKey: source.key, keyword: terms.first, page: 1)
               .timeout(requestTimeout);
+          for (final alternative in terms.skip(1)) {
+            if (result.items.isNotEmpty || stopped()) break;
+            result = await transport
+                .search(sourceKey: source.key, keyword: alternative, page: 1)
+                .timeout(requestTimeout);
+          }
           if (stopped()) return;
           for (final row in result.items) {
             final candidateTitle = sourceSearchTitleKey(_string(row['name']));
@@ -1476,6 +1496,63 @@ class BookSourceRepository extends NovelRepository
   }
 }
 
+/// 逐个替换 `<img …>`，并且**只在引号外**的 `>` 处收尾。
+///
+/// 书源会把未编码的 SVG 直接塞进 `src`（`createGodCommentSvg` 就是裸 SVG），
+/// 里面全是 `>`。用 `<img\b[^>]*>` 这类正则会在第一个 `>` 就截断，剩下的
+/// `<path …>` 被当成标签删掉，夹在中间的文字（以及整段对话）跟着消失。
+String _mapImgTags(String source, String Function(String tag) replace) {
+  final buffer = StringBuffer();
+  final lower = source.toLowerCase();
+  var cursor = 0;
+  while (true) {
+    final start = lower.indexOf('<img', cursor);
+    if (start < 0) {
+      buffer.write(source.substring(cursor));
+      break;
+    }
+    final boundary = start + 4;
+    if (boundary < source.length) {
+      final code = source.codeUnitAt(boundary);
+      final isName =
+          (code >= 0x30 && code <= 0x39) ||
+          (code >= 0x41 && code <= 0x5A) ||
+          (code >= 0x61 && code <= 0x7A);
+      if (isName) {
+        buffer.write(source.substring(cursor, boundary));
+        cursor = boundary;
+        continue;
+      }
+    }
+    final end = _imgTagEnd(source, start);
+    if (end < 0) {
+      buffer.write(source.substring(cursor));
+      break;
+    }
+    buffer.write(source.substring(cursor, start));
+    buffer.write(replace(source.substring(start, end)));
+    cursor = end;
+  }
+  return buffer.toString();
+}
+
+int _imgTagEnd(String text, int start) {
+  var quote = 0;
+  for (var index = start + 4; index < text.length; index++) {
+    final code = text.codeUnitAt(index);
+    if (quote != 0) {
+      if (code == quote) quote = 0;
+      continue;
+    }
+    if (code == 0x22 || code == 0x27) {
+      quote = code;
+      continue;
+    }
+    if (code == 0x3E) return index + 1;
+  }
+  return -1;
+}
+
 /// Converts the Android engine's HTML/text response into the reader's paragraph
 /// format. Images use the app's existing standalone marker.
 String legadoContentToReader(
@@ -1486,34 +1563,29 @@ String legadoContentToReader(
   if (source.trim().isEmpty) return '';
   final images = <String>[];
   final reviews = <InlineReview>[];
-  var text = source.replaceAllMapped(
-    RegExp(r'<img\b[^>]*>', caseSensitive: false),
-    (match) {
-      final tag = match.group(0)!;
-      final review = InlineReview.fromImage(tag);
-      if (review != null) {
-        final token = '\u0000REVIEW${reviews.length}\u0000';
-        reviews.add(review);
-        return token;
-      }
-      final src =
-          RegExp(
-            r'''(?:data-src|data-original|src)\s*=\s*(['"])(.*?)\1''',
-            caseSensitive: false,
-          ).firstMatch(tag)?.group(2) ??
-          '';
-      final url = _absoluteImageUrl(src, baseUrl);
-      if (url == null) return '';
-      final token = '\u0000IMG${images.length}\u0000';
-      images.add(
-        BookSourceImages.markerUrl(
-          sourceKey: sourceKey,
-          url: _decodeEntities(url),
-        ),
-      );
-      return '\n\n$token\n\n';
-    },
-  );
+  var text = _mapImgTags(source, (tag) {
+    final review = InlineReview.fromImage(tag);
+    if (review != null) {
+      final token = '\u0000REVIEW${reviews.length}\u0000';
+      reviews.add(review);
+      return token;
+    }
+    // 书源的图片同样可能带 `,{"style":"TEXT","width":"37%"}` 选项；
+    // 选项里的引号会截断普通属性解析，这里取完整 src 后再拆掉选项。
+    final raw = InlineReview.sourceOf(tag);
+    final optionAt = raw.lastIndexOf(',{');
+    final src = optionAt < 0 ? raw : raw.substring(0, optionAt);
+    final url = _absoluteImageUrl(src, baseUrl);
+    if (url == null) return '';
+    final token = '\u0000IMG${images.length}\u0000';
+    images.add(
+      BookSourceImages.markerUrl(
+        sourceKey: sourceKey,
+        url: _decodeEntities(url),
+      ),
+    );
+    return '\n\n$token\n\n';
+  });
   text = text.replaceAll(
     RegExp(
       r'<(script|style|iframe|noscript)\b[^>]*>.*?</\1>',
@@ -1524,12 +1596,16 @@ String legadoContentToReader(
   );
   text = text.replaceAll(
     RegExp(
-      r'</?(?:p|div|section|article|header|footer|main|aside|h[1-6]|li|ul|ol|dl|dt|dd|table|tr|td|th|blockquote|pre|figure|figcaption)\b[^>]*>',
+      // 与 Legado HtmlFormatter 的块级集合保持一致；li/table 等不会额外
+      // 产生段落边界，否则同一章会比 Legado 多出空行。
+      r'</?(?:div|p|br|hr|h\d|article|dd|dl)\b[^>]*>',
       caseSensitive: false,
     ),
     '\n\n',
   );
-  text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
+  // Legado 把 <br> 也当段落边界（格式化后每行独立缩进）。这里按空行分段，
+  // 避免同一段里出现「首行缩进、后续行不缩进」。
+  text = text.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n\n');
   text = text.replaceAll(RegExp(r'<[^>]+>'), '');
   text = _decodeEntities(text);
   text = text
@@ -1541,7 +1617,14 @@ String legadoContentToReader(
       .trim();
   // @text / JS 规则常返回按单换行分段的纯文本，阅读器按空行分段，
   // 整章没有空行时补成段落，避免所有内容挤在一段里。
-  if (!text.contains('\n\n') && text.contains('\n')) {
+  //
+  // 图片与段评占位符本身带空行，不能拿它们判断「本章已经分好段」，
+  // 否则奇思妙想这类单换行分段的正文会被整章当成一个段落。
+  final paragraphProbe = text.replaceAll(
+    RegExp(r'\n*\u0000(?:IMG|REVIEW)\d+\u0000\n*'),
+    '\n',
+  );
+  if (!paragraphProbe.contains('\n\n') && paragraphProbe.contains('\n')) {
     text = text
         .split('\n')
         .map((line) => line.trim())
@@ -1590,6 +1673,10 @@ String _decodeEntities(String value) {
     'nbsp': ' ',
     'ensp': ' ',
     'emsp': ' ',
+    'thinsp': '',
+    'zwnj': '',
+    'zwj': '',
+    'shy': '',
     'hellip': '…',
     'mdash': '—',
     'ndash': '–',
@@ -1597,17 +1684,41 @@ String _decodeEntities(String value) {
     'rdquo': '”',
     'lsquo': '‘',
     'rsquo': '’',
+    'middot': '·',
+    'bull': '•',
+    'laquo': '«',
+    'raquo': '»',
+    'times': '×',
+    'divide': '÷',
+    'plusmn': '±',
+    'deg': '°',
+    'copy': '©',
+    'reg': '®',
+    'trade': '™',
+    'euro': '€',
+    'pound': '£',
+    'yen': '¥',
+    'cent': '¢',
+    'sect': '§',
+    'para': '¶',
   };
   var text = value.replaceAllMapped(
     RegExp(r'&([a-zA-Z]+);'),
     (match) => named[match.group(1)!.toLowerCase()] ?? match.group(0)!,
   );
+  String fromCode(int? code) =>
+      code == null || code <= 0 || code > 0x10FFFF
+      ? ''
+      : String.fromCharCode(code);
   text = text.replaceAllMapped(
     RegExp(r'&#(\d+);'),
-    (match) => String.fromCharCode(int.parse(match.group(1)!)),
+    (match) => fromCode(int.tryParse(match.group(1)!)),
   );
-  return text.replaceAllMapped(
+  text = text.replaceAllMapped(
     RegExp(r'&#x([0-9a-fA-F]+);'),
-    (match) => String.fromCharCode(int.parse(match.group(1)!, radix: 16)),
+    (match) => fromCode(int.tryParse(match.group(1)!, radix: 16)),
   );
+  return text
+      .replaceAll('\u00A0', ' ')
+      .replaceAll(RegExp(r'[\u2009-\u200D\uFEFF]'), '');
 }

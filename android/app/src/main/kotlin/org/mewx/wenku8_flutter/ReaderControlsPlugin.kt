@@ -128,6 +128,13 @@ class ReaderControlsPlugin : FlutterPlugin, ActivityAware {
                 if (call.method == "cancelPageKeyCapture") {
                     finishCapture(); result.success(null); return@setMethodCallHandler
                 }
+                if (call.method == "systemBars") {
+                    // 书源网页弹层（段评等）是沉浸式内容，打开时隐藏系统栏，
+                    // 关闭后由 ReaderScreenBinding 重新按阅读设置应用一次。
+                    hideStatusBar(call.argument<Boolean>("status") != false)
+                    hideNavigationBar(call.argument<Boolean>("navigation") != false)
+                    result.success(null); return@setMethodCallHandler
+                }
                 if (call.method != "apply") { result.notImplemented(); return@setMethodCallHandler }
                 volumePaging = call.argument<Boolean>("volumePaging") == true
                 previousKeys = call.argument<List<Int>>("previousKeys").orEmpty().filter(::bindable).toSet()

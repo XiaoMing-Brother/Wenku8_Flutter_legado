@@ -14,7 +14,7 @@ class BookGridTile extends StatelessWidget {
     super.key,
     required this.book,
     required this.onTap,
-    required this.trailing,
+    this.trailing,
     this.coverHeroTag,
     this.sourceLabel,
     this.progress,
@@ -22,7 +22,9 @@ class BookGridTile extends StatelessWidget {
 
   final Novel book;
   final VoidCallback onTap;
-  final Widget trailing;
+
+  /// 行尾操作入口；书架格只负责打开书籍，因此可以留空。
+  final Widget? trailing;
   final Object? coverHeroTag;
   final String? sourceLabel, progress;
 
@@ -101,7 +103,7 @@ class BookGridTile extends StatelessWidget {
           ),
         ),
         // This sibling is never inside the cover's open-book gesture target.
-        trailing,
+        ?trailing,
       ],
     ),
   );
@@ -176,11 +178,11 @@ class BookGridFailure extends StatelessWidget {
     super.key,
     required this.id,
     required this.onRetry,
-    required this.trailing,
+    this.trailing,
   });
   final int id;
   final VoidCallback onRetry;
-  final Widget trailing;
+  final Widget? trailing;
 
   Widget _cover(BuildContext context, double width, double height) => Center(
     child: SizedBox(
@@ -238,7 +240,9 @@ class BookGridFailure extends StatelessWidget {
         const SizedBox(height: 4),
         SizedBox(
           height: geometry?.viewport.footerHeight,
-          child: Align(alignment: Alignment.centerRight, child: trailing),
+          child: trailing == null
+              ? null
+              : Align(alignment: Alignment.centerRight, child: trailing),
         ),
       ],
     ),

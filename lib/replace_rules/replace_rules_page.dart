@@ -766,8 +766,9 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Text(
-          '正则无效：${problems.isEmpty ? '无法编译' : problems.first}',
-          style: style.copyWith(color: scheme.error),
+          '保存后由原生 Java 正则执行：'
+          '${problems.isEmpty ? 'Dart 无法翻译这条表达式' : problems.first}',
+          style: style.copyWith(color: scheme.onSurfaceVariant),
         ),
       );
     }
@@ -780,8 +781,8 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Text(
-        '与 Legado 语义不完全一致：${problems.join('；')}',
-        style: style.copyWith(color: scheme.error),
+        'Dart 侧无法完全翻译，阅读时交给原生 Java 正则：${problems.join('；')}',
+        style: style.copyWith(color: scheme.onSurfaceVariant),
       ),
     );
   }
@@ -821,14 +822,14 @@ class _ReplaceRuleTesterState extends State<_ReplaceRuleTester> {
     super.dispose();
   }
 
-  void _run() {
-    setState(() {
-      _result = widget.store.applyContent(
-        _text.text,
-        bookTitle: _book.text.trim(),
-        origin: '',
-      );
-    });
+  Future<void> _run() async {
+    // 含 `@js:` 的规则要等原生 Rhino 返回，测试结果才能和阅读器一致。
+    final result = await widget.store.applyContentAsync(
+      _text.text,
+      bookTitle: _book.text.trim(),
+      origin: '',
+    );
+    if (mounted) setState(() => _result = result);
   }
 
   @override

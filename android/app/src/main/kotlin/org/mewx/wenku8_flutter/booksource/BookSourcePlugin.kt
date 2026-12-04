@@ -70,6 +70,9 @@ class BookSourcePlugin :
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         appContext = binding.applicationContext
+        // 书源脚本里的 `java.androidId()` 要和 Legado 一样读系统设备号，
+        // 引擎不认识 Context，统一从这里注入。
+        BookSourceHostIdentity.attach(binding.applicationContext)
         val bookSourceEngine = BookSourceEngine(
             variables = BookSourceVariables(binding.applicationContext),
             host = this,
@@ -99,6 +102,7 @@ class BookSourcePlugin :
         channel = null
         engine = null
         appContext = null
+        BookSourceHostIdentity.attach(null)
         executor?.shutdownNow()
         executor = null
     }
@@ -275,6 +279,53 @@ class BookSourcePlugin :
                         ruleValue = (arguments["rule"] as? Map<*, *>)
                             ?.entries
                             ?.associate { it.key.toString() to it.value },
+                    )
+                }
+                "imageAction" -> runAsync(worker, result) {
+                    engine.imageAction(
+                        sourceKey = stringArg(arguments, "sourceKey"),
+                        action = stringArg(arguments, "action"),
+                        src = arguments["src"]?.toString().orEmpty(),
+                        actionKind = stringArg(arguments, "actionKind"),
+                        bookUrl = stringArg(arguments, "bookUrl"),
+                        chapterUrl = stringArg(arguments, "chapterUrl"),
+                        bookTitle = stringArg(arguments, "bookTitle"),
+                        bookAuthor = stringArg(arguments, "bookAuthor"),
+                        chapterTitle = stringArg(arguments, "chapterTitle"),
+                        chapterIndex = intArg(arguments, "chapterIndex", 0),
+                    )
+                }
+                "renderBubble" -> runAsync(worker, result) {
+                    BubbleSvgRenderer.render(
+                        src = arguments["src"]?.toString().orEmpty(),
+                        width = intArg(arguments, "width", 0),
+                        height = intArg(arguments, "height", 0),
+                    )
+                }
+                "applyReplaceRules" -> runAsync(worker, result) {
+                    engine.applyReplaceRules(
+                        text = arguments["text"]?.toString().orEmpty(),
+                        rules = ruleMaps(arguments["rules"]),
+                        bookTitle = stringArg(arguments, "bookTitle"),
+                        bookAuthor = stringArg(arguments, "bookAuthor"),
+                        origin = stringArg(arguments, "origin"),
+                        chapterUrl = stringArg(arguments, "chapterUrl"),
+                        chapterTitle = stringArg(arguments, "chapterTitle"),
+                        chapterIndex = intArg(arguments, "chapterIndex", 0),
+                    )
+                }
+                "applyReplaceRulesBatch" -> runAsync(worker, result) {
+                    engine.applyReplaceRulesBatch(
+                        texts = (arguments["texts"] as? List<*>)
+                            ?.map { it?.toString().orEmpty() }
+                            ?: emptyList(),
+                        rules = ruleMaps(arguments["rules"]),
+                        bookTitle = stringArg(arguments, "bookTitle"),
+                        bookAuthor = stringArg(arguments, "bookAuthor"),
+                        origin = stringArg(arguments, "origin"),
+                        chapterUrl = stringArg(arguments, "chapterUrl"),
+                        chapterTitle = stringArg(arguments, "chapterTitle"),
+                        chapterIndex = intArg(arguments, "chapterIndex", 0),
                     )
                 }
                 else -> result.notImplemented()
@@ -777,6 +828,18 @@ class BookSourcePlugin :
         return buildMap {
             for ((name, item) in value) {
                 if (name != null && item != null) put(name.toString(), item.toString())
+            }
+        }
+    }
+
+    private fun ruleMaps(value: Any?): List<Map<String, Any?>> {
+        val rows = value as? List<*> ?: return emptyList()
+        return rows.mapNotNull { row ->
+            val map = row as? Map<*, *> ?: return@mapNotNull null
+            buildMap {
+                for ((key, item) in map) {
+                    if (key != null) put(key.toString(), item)
+                }
             }
         }
     }

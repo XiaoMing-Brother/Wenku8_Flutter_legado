@@ -1623,6 +1623,13 @@ class _ReaderToolsState extends State<ReaderTools>
                 _readerPreferences.copyWith(compressPunctuation: v),
               ),
             ),
+            _switch(
+              context,
+              '自动重新分段',
+              _readerPreferences.reSegment,
+              (v) =>
+                  _preferences(_readerPreferences.copyWith(reSegment: v)),
+            ),
             if (_readerPreferences.textShadow) ...[
               ReaderValueSlider(
                 sliderKey: const ValueKey('reader-shadow-radius'),

@@ -284,6 +284,28 @@ class ReplaceRuleStore extends ChangeNotifier {
     origin: origin,
   );
 
+  /// 阅读器正文的异步净化：含 `@js:` 规则时交给原生 Rhino，整链按
+  /// Legado 的 Java 正则语义执行。
+  Future<String> applyContentAsync(
+    String text, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    String chapterTitle = '',
+    int chapterIndex = 0,
+    Set<String> excludedIds = const {},
+  }) => ReplaceRuleEngine.applyContentAsync(
+    text,
+    _without(excludedIds),
+    bookTitle: bookTitle,
+    origin: origin,
+    bookAuthor: bookAuthor,
+    chapterUrl: chapterUrl,
+    chapterTitle: chapterTitle,
+    chapterIndex: chapterIndex,
+  );
+
   String applyTitle(
     String title, {
     required String bookTitle,
@@ -294,6 +316,44 @@ class ReplaceRuleStore extends ChangeNotifier {
     _without(excludedIds),
     bookTitle: bookTitle,
     origin: origin,
+  );
+
+  /// 标题净化的异步版本：含 `@js:` 或 Java 专有正则的标题规则交给原生，
+  /// 其余规则仍在 Dart 侧执行，语义与 Legado 的 `getDisplayTitle()` 一致。
+  Future<String> applyTitleAsync(
+    String title, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    int chapterIndex = 0,
+    Set<String> excludedIds = const {},
+  }) => ReplaceRuleEngine.applyTitleAsync(
+    title,
+    _without(excludedIds),
+    bookTitle: bookTitle,
+    origin: origin,
+    bookAuthor: bookAuthor,
+    chapterUrl: chapterUrl,
+    chapterIndex: chapterIndex,
+  );
+
+  Future<List<String>> applyTitlesAsync(
+    List<String> titles, {
+    required String bookTitle,
+    required String origin,
+    String bookAuthor = '',
+    String chapterUrl = '',
+    int chapterIndex = 0,
+    Set<String> excludedIds = const {},
+  }) => ReplaceRuleEngine.applyTitlesAsync(
+    titles,
+    _without(excludedIds),
+    bookTitle: bookTitle,
+    origin: origin,
+    bookAuthor: bookAuthor,
+    chapterUrl: chapterUrl,
+    chapterIndex: chapterIndex,
   );
 
   Iterable<ReplaceRule> _without(Set<String> ids) =>
