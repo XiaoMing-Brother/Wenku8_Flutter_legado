@@ -9287,6 +9287,9 @@ class _ReaderPageState extends State<ReaderPage>
   bool _saveQueued = false;
   Timer? _idleSave;
   final _activityOverlays = <String>{};
+  // 书源段评网页弹层：只要它盖在阅读页上，阅读器就算“在前台”，
+  // 系统栏按阅读设置保持隐藏，避免弹出瞬间闪一下状态栏。
+  bool _reviewOpen = false;
   bool get _catalogueOpen => _activityOverlays.contains('catalogue');
   set _catalogueOpen(bool value) => _activityOverlay('catalogue', value);
   bool get _toolsOpen => _activityOverlays.contains('tools');
@@ -14463,6 +14466,30 @@ class _ReaderPageState extends State<ReaderPage>
     }
   }
 
+  /// 打开书源自带的段评网页。
+  ///
+  /// 弹层盖住阅读页时系统栏必须先隐藏：路由推入会触发
+  /// `ReaderScreenBinding` 重算前台状态，若这里不提前把 `_reviewOpen`
+  /// 置位并隐藏系统栏，状态栏会闪一下再被弹层藏起来。
+  Future<void> _showReviewSheet(Uri url, {String html = ''}) async {
+    _reviewOpen = true;
+    LocalPlatform.setImmersiveOverlay(true);
+    LocalPlatform.setSystemBars(hideStatus: true, hideNavigation: true);
+    try {
+      await showJellySheet<void>(
+        context: context,
+        reduceMotion: widget.state.reduceMotion,
+        heightFactor: .8,
+        flush: true,
+        builder: (_) => ReaderWebReviewSheet(url: url, html: html),
+      );
+    } finally {
+      _reviewOpen = false;
+      LocalPlatform.setImmersiveOverlay(false);
+      LocalPlatform.restoreReaderSystemBars();
+    }
+  }
+
   Future<void> _openReviews({
     int? paraIndex,
     InlineReview? inline,
@@ -14534,12 +14561,9 @@ class _ReaderPageState extends State<ReaderPage>
       if (target != null &&
           target.hasAuthority &&
           (target.scheme == 'http' || target.scheme == 'https')) {
-        await showJellySheet<void>(
-          context: context,
-          reduceMotion: widget.state.reduceMotion,
-          heightFactor: .8,
-          flush: true,
-          builder: (_) => ReaderWebReviewSheet(url: target, html: result.html),
+        await _showReviewSheet(
+          target,
+          html: result.html,
         );
         return;
       }
@@ -14553,13 +14577,7 @@ class _ReaderPageState extends State<ReaderPage>
         showNovelFeedback(context, '当前书源的段评地址无法识别');
         return;
       }
-      await showJellySheet<void>(
-        context: context,
-        reduceMotion: widget.state.reduceMotion,
-        heightFactor: .8,
-        flush: true,
-        builder: (_) => ReaderWebReviewSheet(url: url),
-      );
+      await _showReviewSheet(url);
       return;
     }
     Future<ChapterReviewData?> Function()? loader;
@@ -14786,7 +14804,11 @@ class _ReaderPageState extends State<ReaderPage>
             state: widget.state,
             onPage: _pageBy,
             readerOverlayOpen: () =>
-                _toolsOpen || _catalogueOpen || _findOpen || _noteOpen,
+                _toolsOpen ||
+                _catalogueOpen ||
+                _findOpen ||
+                _noteOpen ||
+                _reviewOpen,
           ),
           Positioned.fill(
             child: NativeGlassGroup(

@@ -15,6 +15,8 @@ const releaseMaintenanceNotice =
     '后续版本通过当前仓库的 GitHub Release 发布，可在「关于文库阅读」中检查更新。';
 const _shelfSelection =
     '书架的批量管理改为独立的「整理书架」页面：书架只负责浏览与阅读，入口在右上角「更多」菜单里，长按书籍不再进入多选；书架列表与宫格的书目不再带书籍操作菜单，改分类、置顶与移出统一在整理页或书籍详情里完成。整理页可按书名作者搜索、切换整理范围、全选或清空选择，批量移动分类、换源、改标签备注、缓存全部章节、清除缓存或移出书架；移出时可选择保留缓存或连带清除。';
+const _reviewImmersive =
+    '书源段评网页弹层按沉浸式处理：打开时状态栏与导航栏保持隐藏，不再闪出系统栏；关闭后回到阅读器原来的沉浸状态，控件与翻页手势也不会穿透到正文。';
 const _shelfRowDisplay =
     '书架列表可分别开关作者、分类、阅读进度条与章位标签，以及最新章节、字数、最近阅读、未读数和来源；未读的书不再画空进度槽。';
 const _reSegment =
@@ -33,6 +35,7 @@ const _readerEffects = '正文可加阴影与下划线，标题字号支持跟�
 const _headerFooter = '页眉页脚六个槽位全部可自定义并带纸面预览，替换净化改按 Legado 正则语义执行。';
 const _listening = '听书支持对白单独指定音色，阅读页出现迷你控制条，并新增自动预下载与电子墨水模式。';
 const _changes = [
+  _reviewImmersive,
   _shelfSelection,
   _shelfRowDisplay,
   _reSegment,

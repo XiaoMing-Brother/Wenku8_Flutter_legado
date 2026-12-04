@@ -99,6 +99,16 @@ abstract final class LocalPlatform {
   static ValueChanged<int>? _onPage;
   static bool? _iosStatusHidden;
   static bool _chromeVisible = false;
+  // 阅读器最近一次在正文页应用的窗口外观。书源弹层关闭后要回到这里，
+  // 而不是无条件显示系统栏——阅读器默认是沉浸式的。
+  static bool _readerBarsSeen = false;
+  static bool _readerHideStatus = false;
+  static bool _readerHideNavigation = false;
+  // 书源段评等沉浸式网页弹层打开期间，即使阅读设置是「显示状态栏」，
+  // 也要让系统栏保持隐藏，避免路由切换时闪一下。
+  static bool _immersiveOverlay = false;
+
+  static void setImmersiveOverlay(bool open) => _immersiveOverlay = open;
 
   /// 由阅读页在控件显隐时同步写入，供原生决定是否隐藏系统导航栏。
   static void setChromeVisible(bool visible) => _chromeVisible = visible;
@@ -136,6 +146,16 @@ abstract final class LocalPlatform {
         );
       }
     }
+    final hideStatus =
+        active && (state.readerPreferences.hideSystemStatus || _immersiveOverlay);
+    final hideNavigation = active && (!_chromeVisible || _immersiveOverlay);
+    // 只在阅读器真的在前台、且没有沉浸式弹层时记录快照：路由被弹层
+    // 覆盖（active=false）或弹层强制隐藏时，不能改写「回到正文页」的状态。
+    if (active && !_immersiveOverlay) {
+      _readerBarsSeen = true;
+      _readerHideStatus = hideStatus;
+      _readerHideNavigation = hideNavigation;
+    }
     readerControls
         .invokeMethod<void>('apply', {
           'readerActive': active,
@@ -149,8 +169,8 @@ abstract final class LocalPlatform {
               pageKeysActive &&
               state.readerPreferences.volumePaging,
           'brightness': active ? state.readerPreferences.brightness : null,
-          'hideStatusBar': active && state.readerPreferences.hideSystemStatus,
-          'hideNavigation': active && !_chromeVisible,
+          'hideStatusBar': hideStatus,
+          'hideNavigation': hideNavigation,
         })
         .catchError((Object _) {});
   }
@@ -168,8 +188,7 @@ abstract final class LocalPlatform {
         .catchError((Object _) {});
   }
 
-  /// 沉浸式内容（书源网页弹层）临时隐藏/恢复系统栏。
-  /// 关闭时传 `false` 恢复显示，ReaderScreenBinding 随后会按阅读设置再应用一次。
+  /// 沉浸式内容（书源网页弹层）临时隐藏系统栏。
   static void setSystemBars({
     required bool hideStatus,
     required bool hideNavigation,
@@ -181,6 +200,22 @@ abstract final class LocalPlatform {
           'navigation': hideNavigation,
         })
         .catchError((Object _) {});
+  }
+
+  /// 书源弹层关闭后按阅读器最近一次状态恢复系统栏。
+  ///
+  /// 阅读器本身就是沉浸式的，这里不能直接显示状态栏/导航栏，
+  /// 否则退出段评等弹层后会在正文页露出系统栏。
+  static void restoreReaderSystemBars() {
+    if (!readerAppearance) return;
+    if (!_readerBarsSeen) {
+      setSystemBars(hideStatus: false, hideNavigation: false);
+      return;
+    }
+    setSystemBars(
+      hideStatus: _readerHideStatus,
+      hideNavigation: _readerHideNavigation,
+    );
   }
 
   static bool _requestedAwake = false;

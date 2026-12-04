@@ -36,7 +36,8 @@ class _ReaderWebReviewSheetState extends State<ReaderWebReviewSheet> {
 
   @override
   void dispose() {
-    LocalPlatform.setSystemBars(hideStatus: false, hideNavigation: false);
+    // 回到阅读器自己的沉浸式状态，而不是一律显示系统栏。
+    LocalPlatform.restoreReaderSystemBars();
     super.dispose();
   }
 
