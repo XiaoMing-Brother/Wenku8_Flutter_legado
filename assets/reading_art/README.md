@@ -22,9 +22,9 @@ normal themes use their small illustrations as supporting material; real book
 covers and reading data remain the main subject.
 
 The 1536 × 1024 PNGs are retained as source art. The exact, lossless WebP
-versions keep the same dimensions; Flutter packages only the eight 117 WebP files
-listed in `pubspec.yaml`. The 110 sources remain available as historical material
-but are not packaged by the current Flutter registry. Native widgets consume
+versions keep the same dimensions and feed the Harmony widget build; Flutter
+packages only the eight 117 WebP files listed in `pubspec.yaml`. The retired
+110-size sources were removed to keep the repository lean. Native widgets consume
 the current 117 art in each host's appropriate format and focal crops.
 
 Reports, moments, excerpts and home widgets compose the art for their own aspect

@@ -4305,9 +4305,15 @@ class LibraryState extends ChangeNotifier {
 
   Future<void> _commitLibraryRecords(Map<String, Object?> changes) async {
     changes.removeWhere(
-      (key, value) => jsonEncode(_prefs.get(key)) == jsonEncode(value),
+      (key, value) => _sameLibraryValue(_prefs.get(key), value),
     );
     if (changes.isEmpty) return;
+    // 单键写入本身是原子的，恢复日志只会多两次平台写。
+    if (changes.length == 1) {
+      final entry = changes.entries.first;
+      await writeLibraryPreference(_prefs, entry.key, entry.value);
+      return;
+    }
     final journal = jsonEncode({
       for (final key in changes.keys) key: _prefs.get(key),
     });
@@ -4351,6 +4357,20 @@ class LibraryState extends ChangeNotifier {
     fonts.dispose();
     super.dispose();
   }
+}
+
+/// 与旧的 `jsonEncode` 比较等价，但不再为每个键生成完整 JSON 文本。
+bool _sameLibraryValue(Object? current, Object? next) {
+  if (identical(current, next)) return true;
+  if (current is List && next is List) {
+    if (current.length != next.length) return false;
+    for (var i = 0; i < current.length; i++) {
+      if (current[i] != next[i]) return false;
+    }
+    return true;
+  }
+  // int/double、String/bool 类型不同仍视为变更，保持原有写入语义。
+  return current.runtimeType == next.runtimeType && current == next;
 }
 
 /// 换源后依次按章节 ID、完整标题、标题相似度、章节序号匹配（参考 Legado

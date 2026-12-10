@@ -12,6 +12,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,3 +20,12 @@ jobs:
           persist-credentials: false
       - name: Validate the exact public source commit
         run: python3 tools/check_public_source.py --revision "$(git rev-parse HEAD)"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.7'
+          channel: stable
+          cache: true
+      - name: Install Dart packages
+        run: flutter pub get
+      - name: Analyze Dart sources
+        run: flutter analyze

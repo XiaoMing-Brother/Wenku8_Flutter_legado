@@ -78,25 +78,17 @@ class BookSourceStore extends ChangeNotifier {
     if (await file.length() > maxConfigBytes) {
       throw const FormatException('书源配置超过 128 MB');
     }
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(await file.readAsString());
-    } on FormatException {
-      throw const FormatException('书源配置不是有效的 JSON');
-    }
-    if (decoded is! Map || decoded['version'] != version) {
-      throw const FormatException('书源配置版本不受支持');
-    }
-    final values = decoded['sources'];
-    if (values is! List) {
-      throw const FormatException('书源配置缺少来源列表');
-    }
+    // 书源配置可达数十 MB，解析放到后台 isolate，避免和书库索引、字体
+    // 加载抢主线程；错误以消息返回，保持原有提示文案不变。
+    final parsed = await compute(
+      _parseBookSourceConfig,
+      await file.readAsString(),
+    );
+    if (parsed.error case final error?) throw FormatException(error);
     _sources
       ..clear()
       ..addEntries([
-        for (final value in values)
-          if (BookSource.tryParse(value) case final source?)
-            MapEntry(source.key, source),
+        for (final source in parsed.sources) MapEntry(source.key, source),
       ]);
     await _loadScope();
     await _loadChangeSource();
@@ -384,4 +376,27 @@ class BookSourceStore extends ChangeNotifier {
     _sources.clear();
     super.dispose();
   }
+}
+
+/// 跨 isolate 解析书源配置；错误以文本返回，避免 RemoteError 覆盖原有提示。
+({List<BookSource> sources, String? error}) _parseBookSourceConfig(String text) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    return (sources: const [], error: '书源配置不是有效的 JSON');
+  }
+  if (decoded is! Map || decoded['version'] != BookSourceStore.version) {
+    return (sources: const [], error: '书源配置版本不受支持');
+  }
+  final values = decoded['sources'];
+  if (values is! List) {
+    return (sources: const [], error: '书源配置缺少来源列表');
+  }
+  return (
+    sources: [
+      for (final value in values) ?BookSource.tryParse(value),
+    ],
+    error: null,
+  );
 }

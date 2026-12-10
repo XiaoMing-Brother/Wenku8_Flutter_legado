@@ -251,17 +251,7 @@ class BookShelfContentOptions extends StatelessWidget {
   Widget _contentOptions(BuildContext context) {
     final shelfContent = value;
     final change = onChanged;
-    final categories = Map<String, String>.of(categoryOptions);
-    final dynamicLabel = shelfContentDynamicCategoryLabel(
-      shelfContent.category,
-    );
-    if (!categories.containsKey(shelfContent.category) &&
-        dynamicLabel != null) {
-      categories[shelfContent.category] = '$dynamicLabel（暂无匹配）';
-    }
-    final category = categories.containsKey(shelfContent.category)
-        ? shelfContent.category
-        : '_all';
+    // 分类选择器已统一放在立体书架的区域工具栏，这里只保留来源/范围/排序。
     final sources = sourceOptions;
     final source = sources.containsKey(shelfContent.source)
         ? shelfContent.source

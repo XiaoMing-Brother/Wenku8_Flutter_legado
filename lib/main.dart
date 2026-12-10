@@ -60,33 +60,28 @@ Future<void> main() async {
   TouchSamplingPolicy(binding);
   // Do not hold the first frame while Android is applying window insets.
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-  final state = await LibraryState.load();
-  for (final load in [
-    PersonalCovers.shared.load,
-    ReplaceRuleStore.shared.load,
-    DictRuleStore.shared.load,
-  ]) {
-    try {
-      await load();
-    } catch (error) {
-      // A malformed optional rule library must not block the app library.
-      debugPrint('Reader rules unavailable: $error');
-    }
-  }
-  if (state.appPalette.source == AppPaletteSource.system ||
-      !state.appPalette.themedIcon) {
-    await state.refreshSystemPalette();
-  }
-  if (chineseLocale(
-        state.language.locale ?? binding.platformDispatcher.locale,
-      ).countryCode !=
-      'CN') {
-    await ChineseText.prepare();
-  }
-  await state.loadFonts();
   final network = NetworkStatus();
-  await network.start();
-  if (state.performance.needsRuntimeEffects) await NativeEffects.prepare();
+  // 书库索引、规则库、书源库与网络状态互不依赖，并行加载；任一项失败仍按
+  // 原有语义降级，不阻塞首帧前的其余准备。
+  final stateLoading = LibraryState.load();
+  final rulesLoading = _loadReaderRules();
+  final bookSourcesLoading = _openBookSources();
+  final networkLoading = network.start();
+  final state = await stateLoading;
+  await Future.wait([
+    rulesLoading,
+    networkLoading,
+    if (state.appPalette.source == AppPaletteSource.system ||
+        !state.appPalette.themedIcon)
+      state.refreshSystemPalette(),
+    if (chineseLocale(
+          state.language.locale ?? binding.platformDispatcher.locale,
+        ).countryCode !=
+        'CN')
+      ChineseText.prepare(),
+    state.loadFonts(),
+    if (state.performance.needsRuntimeEffects) NativeEffects.prepare(),
+  ]);
   final brightness = switch (state.theme) {
     ThemeMode.light => Brightness.light,
     ThemeMode.dark => Brightness.dark,
@@ -95,23 +90,16 @@ Future<void> main() async {
   };
   SystemChrome.setSystemUIOverlayStyle(novelSystemUiStyle(brightness));
   const legacy = LegacyWenkuRepository();
-  NovelRepository remote = legacy;
-  if (LocalPlatform.android) {
-    try {
-      final bookSources = await BookSourceRepository.open();
-      remote = LibrarySourcesRepository(
-        library: legacy,
-        bookSources: bookSources,
-      );
-    } catch (error) {
-      // A malformed source library must not prevent the existing app library
-      // from opening. The source page reports the load error after startup.
-      debugPrint('Book source library unavailable: $error');
-    }
-  }
+  final bookSources = await bookSourcesLoading;
+  final NovelRepository remote = bookSources == null
+      ? legacy
+      : LibrarySourcesRepository(library: legacy, bookSources: bookSources);
+  final customSpeech = LocalPlatform.listening ? CustomSpeechSettings() : null;
+  final speechLoading = customSpeech?.load() ?? Future<void>.value();
   final repository = LocalPlatform.fileActions
       ? await openApplicationLibrary(remote: remote, network: network)
       : const DemoNovelRepository();
+  await speechLoading;
   if (repository is OfflineNovelRepository) {
     ReaderIllustrationCache.shared.offlineReader =
         repository.cache.readIllustration;
@@ -119,8 +107,6 @@ Future<void> main() async {
   if (repository is OfflineNovelRepository && repository.local != null) {
     await reconcileLocalSeries(repository.local!, state);
   }
-  final customSpeech = LocalPlatform.listening ? CustomSpeechSettings() : null;
-  await customSpeech?.load();
   final listening = LocalPlatform.listening
       ? ListeningController(
           repository: repository,
@@ -162,6 +148,34 @@ Future<void> main() async {
     // Register media commands without allocating a player or blocking the first
     // frame. A service-created engine also gets a handler, with no auto-play.
     unawaited(prepareListeningService(listening).catchError((Object _) {}));
+  }
+}
+
+Future<void> _loadReaderRules() => Future.wait([
+  for (final load in [
+    PersonalCovers.shared.load,
+    ReplaceRuleStore.shared.load,
+    DictRuleStore.shared.load,
+  ])
+    () async {
+      try {
+        await load();
+      } catch (error) {
+        // A malformed optional rule library must not block the app library.
+        debugPrint('Reader rules unavailable: $error');
+      }
+    }(),
+]);
+
+Future<BookSourceRepository?> _openBookSources() async {
+  if (!LocalPlatform.android) return null;
+  try {
+    return await BookSourceRepository.open();
+  } catch (error) {
+    // A malformed source library must not prevent the existing app library
+    // from opening. The source page reports the load error after startup.
+    debugPrint('Book source library unavailable: $error');
+    return null;
   }
 }
 

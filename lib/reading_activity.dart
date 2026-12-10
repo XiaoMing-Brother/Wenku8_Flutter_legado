@@ -252,7 +252,9 @@ class ReadingActivitySession {
     required this.bookId,
     DateTime Function()? now,
     Duration Function()? elapsed,
-    this.interval = const Duration(seconds: 30),
+    // 每次结算都会重写整份阅读台账，30 秒一次在长期用户上等于持续写盘；
+    // 暂停/退出仍会立即结算，这里只放宽运行中的落盘频率。
+    this.interval = const Duration(minutes: 2),
   }) : _now = now ?? DateTime.now {
     _elapsed = elapsed ?? (() => _clock.elapsed);
     _clock.start();
