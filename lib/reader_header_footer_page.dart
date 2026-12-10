@@ -691,8 +691,14 @@ class _PadField extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 24,
-          child: AppText(label, style: const TextStyle(fontSize: 13)),
+          // 24 装不下两个汉字，标签会竖排；固定 36 保证「字号」「偏移」单行显示。
+          width: 36,
+          child: AppText(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 13),
+          ),
         ),
         SizedBox(
           width: 30,
