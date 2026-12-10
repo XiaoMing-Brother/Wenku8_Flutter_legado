@@ -157,8 +157,8 @@ import 'txt_toc_rules/txt_toc_rule_store.dart';
 import 'txt_toc_rules/txt_toc_rules_page.dart';
 import 'reader_landing_highlight.dart';
 import 'reader_tools.dart';
-import 'reader_status.dart';
 import 'reader_scroll_location.dart';
+import 'reader_status.dart';
 import 'reader_source_progress.dart';
 import 'reader_preferences.dart';
 import 'chinese_conversion.dart';
@@ -5767,6 +5767,7 @@ class _ReaderPageState extends State<ReaderPage>
   void _bumpReviewRevision() {
     if (mounted) setState(() => _reviewRevision++);
   }
+
   late final AnimationController _chapterReveal;
   bool _chapterRevealPending = false;
   int _chapterRevealFirst = 0;
@@ -5798,7 +5799,6 @@ class _ReaderPageState extends State<ReaderPage>
   String _layoutKey = '';
   late ReaderPaper _paper;
   late bool _hideSystemStatus;
-  late bool _showStatusInfo;
   Widget _readerSurface(Widget child) => ReaderAppearance(
     state: widget.state,
     bookId: widget.novel.id,
@@ -5821,11 +5821,9 @@ class _ReaderPageState extends State<ReaderPage>
     // different paper palette needs to update the chrome's contrast.
     final mode = _readerPreferences.mode;
     final hideSystemStatus = _readerPreferences.hideSystemStatus;
-    final showStatusInfo = _readerPreferences.showStatusInfo;
     final chapterEntrance = _readerPreferences.chapterEntrance;
     if (mode != _readerMode ||
         hideSystemStatus != _hideSystemStatus ||
-        showStatusInfo != _showStatusInfo ||
         chapterEntrance != _chapterEntrance) {
       final position = _currentPosition();
       if (position != null) _prepareRestore(position);
@@ -5835,13 +5833,11 @@ class _ReaderPageState extends State<ReaderPage>
     if (paper != _paper ||
         mode != _readerMode ||
         hideSystemStatus != _hideSystemStatus ||
-        showStatusInfo != _showStatusInfo ||
         chapterEntrance != _chapterEntrance) {
       setState(() {
         _paper = paper;
         _readerMode = mode;
         _hideSystemStatus = hideSystemStatus;
-        _showStatusInfo = showStatusInfo;
         _chapterEntrance = chapterEntrance;
       });
     }
@@ -6141,7 +6137,6 @@ class _ReaderPageState extends State<ReaderPage>
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _releaseReadingPosition = widget.state.holdReadingPosition(widget.novel.id);
     _hideSystemStatus = _readerPreferences.hideSystemStatus;
-    _showStatusInfo = _readerPreferences.showStatusInfo;
     _readerMode = _readerPreferences.mode;
     _chapterEntrance = _readerPreferences.chapterEntrance;
     // 控件可见性是当前阅读会话的临时状态，重新进入始终从正文阅读开始。
@@ -6215,7 +6210,6 @@ class _ReaderPageState extends State<ReaderPage>
       widget.state.illustrationChanges.addListener(_illustrationLayoutChanged);
       _paper = _readerPreferences.paper;
       _hideSystemStatus = _readerPreferences.hideSystemStatus;
-      _showStatusInfo = _readerPreferences.showStatusInfo;
     }
   }
 
@@ -6350,6 +6344,7 @@ class _ReaderPageState extends State<ReaderPage>
       if (position != null) _prepareRestore(position);
     }
   }
+
   void _go(
     int index, {
     ReadingPosition? position,
@@ -6726,18 +6721,10 @@ class _ReaderPageState extends State<ReaderPage>
               preferences.marginTop)
           .clamp(0.0, double.infinity);
 
-  double _systemStatusExtent(BuildContext context) => !_hideSystemStatus
-      ? 0
-      : _showStatusInfo
-      ? ReaderStatusFooter.heightFor(
-              context,
-              fontSize: _readerPreferences.statusFontSize,
-            ) +
-            math.max(0, _readerPreferences.statusTopOffset)
-      : math.max(
-          MediaQuery.viewPaddingOf(context).top,
-          AppWindowInsets.viewPaddingOf(context).top,
-        );
+  double _systemStatusExtent(BuildContext context) => math.max(
+    MediaQuery.viewPaddingOf(context).top,
+    AppWindowInsets.viewPaddingOf(context).top,
+  );
 
   double _chromeStatusInset(BuildContext context) => _hideSystemStatus
       ? (_systemStatusExtent(context) - MediaQuery.viewPaddingOf(context).top)
@@ -6860,8 +6847,9 @@ class _ReaderPageState extends State<ReaderPage>
 
   /// 页眉区高度：正文顶部需让出的空间（内边距 + 一行）。
   double _headerZoneExtent(BuildContext context, ReaderPreferences prefs) {
+    if (!prefs.showsHeader) return 0;
     final line =
-        MediaQuery.textScalerOf(context).scale(prefs.statusFontSize) * 1.4;
+        MediaQuery.textScalerOf(context).scale(prefs.tipFontSize) * 1.4;
     return prefs.headerPadding.top + line + prefs.headerPadding.bottom;
   }
 

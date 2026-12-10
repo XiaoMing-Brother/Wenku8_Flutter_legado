@@ -34,12 +34,16 @@ class ReaderHeaderFooterConfig extends StatefulWidget {
     super.key,
     required this.preferences,
     required this.onChanged,
+    this.compact = false,
   });
 
   final ReaderPreferences preferences;
 
   /// 每次修改后回调最新偏好，由调用方持久化并刷新阅读页。
   final ValueChanged<ReaderPreferences> onChanged;
+
+  /// 嵌在已经可滚动的紧凑面板里时不再自己滚动。
+  final bool compact;
 
   @override
   State<ReaderHeaderFooterConfig> createState() =>
@@ -58,6 +62,14 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
 
   /// 选项面板锚点：从预览点选槽位后把它滚进可视区。
   final _editorKey = GlobalKey();
+
+  @override
+  void didUpdateWidget(ReaderHeaderFooterConfig oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.preferences, widget.preferences)) {
+      _prefs = widget.preferences;
+    }
+  }
 
   void _apply(ReaderPreferences next) {
     setState(() => _prefs = next);
@@ -80,8 +92,22 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
       ? _sampleTipContext.copyWith(pageCount: 0)
       : _sampleTipContext;
 
-  bool _zoneCustom(int zone) =>
+  bool _zoneHasTips(int zone) =>
       _tips(zone).any((tip) => tip.value != ReaderTipValue.none);
+
+  bool _zoneIsDefault(int zone) {
+    final tips = _tips(zone);
+    final fixed = zone == 0
+        ? ReaderPreferences.fixedHeaderTips
+        : ReaderPreferences.fixedFooterTips;
+    for (var index = 0; index < tips.length; index++) {
+      if (tips[index].value != fixed[index].value ||
+          tips[index].template != fixed[index].template) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   void _setTip(int zone, int index, ReaderTip tip) {
     final tips = [..._tips(zone)]..[index] = tip;
@@ -111,11 +137,10 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
   }
 
   void _resetZone(int zone) {
-    const empty = [ReaderTip.none, ReaderTip.none, ReaderTip.none];
     _apply(
       zone == 0
-          ? _prefs.copyWith(headerTips: empty)
-          : _prefs.copyWith(footerTips: empty),
+          ? _prefs.copyWith(headerTips: ReaderPreferences.fixedHeaderTips)
+          : _prefs.copyWith(footerTips: ReaderPreferences.fixedFooterTips),
     );
   }
 
@@ -123,6 +148,8 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
   Widget build(BuildContext context) {
     final current = _tips(_zone)[_slot];
     return ListView(
+      shrinkWrap: widget.compact,
+      physics: widget.compact ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
         const ArchiveSection(
@@ -134,9 +161,30 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
         _preview(),
         const SizedBox(height: 16),
         const ArchiveSection(title: '信息位', code: 'READER / TIP SLOTS'),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            const Expanded(child: AppText('显示页眉')),
+            AppControls.toggle(
+              context,
+              value: _prefs.showHeader,
+              onChanged: (value) => _apply(_prefs.copyWith(showHeader: value)),
+            ),
+          ],
+        ),
+        Row(
+          children: [
+            const Expanded(child: AppText('显示页脚')),
+            AppControls.toggle(
+              context,
+              value: _prefs.showFooter,
+              onChanged: (value) => _apply(_prefs.copyWith(showFooter: value)),
+            ),
+          ],
+        ),
         const SizedBox(height: 8),
         const AppText(
-          '每区三槽各选一种信息；本区三槽都选「不显示」时沿用阅读器原有布局。整书页码按已排版章节估算，滚动模式不显示。',
+          '每区三槽各选一种信息；本区三槽都选「不显示」时该区不占版面。整书页码按已排版章节估算，滚动模式不显示。',
           style: TextStyle(fontSize: 12, height: 1.6),
         ),
         const SizedBox(height: 10),
@@ -147,6 +195,7 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
             name: 'tip-value-${_zone == 0 ? 'header' : 'footer'}-$_slot',
             label: '${_zoneLabels[_zone]} · ${_slotLabels[_slot]}',
             value: current.value,
+            enabled: _zone == 0 ? _prefs.showHeader : _prefs.showFooter,
             options: {
               for (final value in ReaderTipValue.values) value: value.label,
             },
@@ -161,6 +210,14 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
             ),
           ),
         ),
+        if (!_zoneHasTips(_zone))
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: AppText(
+              '本区三槽均为「不显示」，页眉页脚不会占用版面；为任意一槽选择信息即可恢复。',
+              style: TextStyle(fontSize: 12, height: 1.6),
+            ),
+          ),
         if (current.value == ReaderTipValue.custom)
           Padding(
             padding: const EdgeInsets.only(top: 10),
@@ -182,7 +239,7 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
               ),
             ),
           ),
-        if (_zoneCustom(_zone))
+        if (!_zoneIsDefault(_zone))
           Align(
             alignment: Alignment.centerRight,
             child: GlassTextButton(
@@ -194,6 +251,17 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
           ),
         const SizedBox(height: 12),
         const ArchiveSection(title: '信息位样式', code: 'READER / TIP STYLE'),
+        const SizedBox(height: 8),
+        _PadField(
+          label: '字号',
+          value: _prefs.tipFontSize,
+          min: 9,
+          max: 18,
+          suffix: ' pt',
+          onChanged: (value) =>
+              setState(() => _prefs = _prefs.copyWith(tipFontSize: value)),
+          onCommitted: (value) => _apply(_prefs.copyWith(tipFontSize: value)),
+        ),
         const SizedBox(height: 4),
         GlassChoiceGroup<ReaderTextWeight>(
           name: 'tip-weight',
@@ -229,24 +297,23 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
           ],
         ),
         const SizedBox(height: 12),
-        const ArchiveSection(title: '页边距', code: 'READER / PADDING'),
-        const SizedBox(height: 8),
-        const AppText(
-          '下面调整页眉、页脚与正文四区的内边距，信息位由上面的设置决定。',
-          style: TextStyle(fontSize: 12, height: 1.6),
-        ),
-        const SizedBox(height: 8),
         const ArchiveSection(title: '页眉内边距', code: 'READER / HEADER PADDING'),
         const SizedBox(height: 4),
+        _PadField(
+          label: '偏移',
+          value: _prefs.statusTopOffset,
+          min: -8,
+          max: 24,
+          onChanged: (value) =>
+              setState(() => _prefs = _prefs.copyWith(statusTopOffset: value)),
+          onCommitted: (value) =>
+              _apply(_prefs.copyWith(statusTopOffset: value)),
+        ),
         ..._headerPadFields(),
         const SizedBox(height: 8),
         const ArchiveSection(title: '页脚内边距', code: 'READER / FOOTER PADDING'),
         const SizedBox(height: 4),
         ..._footerPadFields(),
-        const SizedBox(height: 8),
-        const ArchiveSection(title: '正文边距', code: 'READER / BODY PADDING'),
-        const SizedBox(height: 4),
-        ..._bodyPadFields(),
       ],
     );
   }
@@ -319,8 +386,8 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _previewRow(0, ink),
-          if (_prefs.tipDivider) divider,
+          if (_prefs.showsHeader) _previewRow(0, ink),
+          if (_prefs.showsHeader && _prefs.tipDivider) divider,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 3),
             child: Column(
@@ -336,8 +403,17 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
               ],
             ),
           ),
-          if (_prefs.tipDivider) divider,
-          _previewRow(1, ink),
+          if (_prefs.showsFooter && _prefs.tipDivider) divider,
+          if (_prefs.showsFooter) _previewRow(1, ink),
+          if (!_prefs.showsHeader && !_prefs.showsFooter)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: AppText(
+                '页眉与页脚当前都不显示，正文区域保持原样。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, height: 1.5),
+              ),
+            ),
         ],
       ),
     );
@@ -580,31 +656,6 @@ class _ReaderHeaderFooterConfigState extends State<ReaderHeaderFooterConfig> {
       f('右', p.right, (x) => p.copyWith(right: x)),
     ];
   }
-
-  List<Widget> _bodyPadFields() {
-    Widget f(String l, double v, ReaderPreferences Function(double) m) =>
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: _PadField(
-            label: l,
-            value: v,
-            min: 0,
-            max: 200,
-            onChanged: (x) => setState(() => _prefs = m(x)),
-            onCommitted: (x) {
-              final n = m(x);
-              setState(() => _prefs = n);
-              _apply(n);
-            },
-          ),
-        );
-    return [
-      f('上', _prefs.marginTop, (x) => _prefs.copyWith(marginTop: x)),
-      f('下', _prefs.marginBottom, (x) => _prefs.copyWith(marginBottom: x)),
-      f('左', _prefs.leftMargin, (x) => _prefs.copyWith(marginLeft: x)),
-      f('右', _prefs.rightMargin, (x) => _prefs.copyWith(marginRight: x)),
-    ];
-  }
 }
 
 /// 带滑杆 + 手动输入（限制范围）的边距/内边距编辑行。
@@ -616,6 +667,7 @@ class _PadField extends StatelessWidget {
     required this.max,
     required this.onChanged,
     required this.onCommitted,
+    this.suffix = ' px',
   });
 
   final String label;
@@ -624,6 +676,7 @@ class _PadField extends StatelessWidget {
   final double max;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onCommitted;
+  final String suffix;
 
   double get _clamped => value.clamp(min, max).toDouble();
 
@@ -679,7 +732,7 @@ class _PadField extends StatelessWidget {
         SizedBox(
           width: 46,
           child: AppText(
-            '${_clamped.round()} px',
+            '${_clamped.round()}$suffix',
             textAlign: TextAlign.end,
             style: TextStyle(
               fontSize: 12,

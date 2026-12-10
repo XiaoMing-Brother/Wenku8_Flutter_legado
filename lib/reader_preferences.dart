@@ -349,7 +349,6 @@ class ReaderPreferences {
     this.pageEffect = ReaderPageEffect.staggered,
     this.pageSpeed = ReaderPageSpeed.normal,
     this.hideSystemStatus = false,
-    this.showStatusInfo = true,
     this.chapterEntrance = false,
     this.preDownloadAhead = 1,
     this.preDownloadBehind = 0,
@@ -376,17 +375,18 @@ class ReaderPreferences {
     this.imageNightMode = ReaderImageNightMode.none,
     this.imageMaxHeightRatio = 1,
     this.imageNightDim = .35,
-    this.statusSideInset = 0,
-    this.statusFontSize = 12,
     this.statusTopOffset = 0,
     this.backgroundImage,
     this.backgroundOpacity = .18,
     this.backgroundFit = BoxFit.cover,
-    this.headerTips = const [ReaderTip.none, ReaderTip.none, ReaderTip.none],
-    this.footerTips = const [ReaderTip.none, ReaderTip.none, ReaderTip.none],
+    this.headerTips = fixedHeaderTips,
+    this.footerTips = fixedFooterTips,
     this.tipWeight = ReaderTextWeight.regular,
     this.tipItalic = false,
     this.tipDivider = false,
+    this.showHeader = true,
+    this.showFooter = true,
+    this.tipFontSize = 12,
     this.headerPadding = const EdgeInsets.symmetric(
       horizontal: 24,
       vertical: 8,
@@ -603,8 +603,6 @@ class ReaderPreferences {
   final ReaderPageEffect pageEffect;
   final ReaderPageSpeed pageSpeed;
   final bool hideSystemStatus;
-  final bool showStatusInfo;
-  bool get showReaderStatus => hideSystemStatus && showStatusInfo;
   final bool chapterEntrance;
 
   /// 预下载：切章后顺带缓存后 N 章 / 前 M 章正文，离线和换章都更快。
@@ -640,24 +638,32 @@ class ReaderPreferences {
 
   /// 插图最多占页面的比例（0.3–1），留白更多时图不会被撑满整屏。
   final double imageMaxHeightRatio;
-  final double statusSideInset;
-  final double statusFontSize, statusTopOffset;
+
+  /// 页眉想相对默认位置上下移动的距离，负值上移。
+  final double statusTopOffset;
   final String? backgroundImage;
   final double backgroundOpacity;
   final BoxFit backgroundFit;
 
-  /// 页眉三槽（左 / 中 / 右）显示的信息位，默认全不显示，沿用现有布局。
+  /// 页眉三槽（左 / 中 / 右）显示的信息位，默认沿用原有布局。
   final List<ReaderTip> headerTips;
 
-  /// 页脚三槽（左 / 中 / 右）显示的信息位，默认全不显示，沿用现有布局。
+  /// 页脚三槽（左 / 中 / 右）显示的信息位，默认沿用原有布局。
   final List<ReaderTip> footerTips;
 
-  /// 页眉页脚信息条的字重、斜体与分隔线；字号沿用 `statusFontSize`。
+  /// 页眉页脚信息条的字重、斜体与分隔线。
   final ReaderTextWeight tipWeight;
   final bool tipItalic, tipDivider;
 
+  /// 页眉 / 页脚是否显示；关闭后不再占用正文上方或下方的信息条位置。
+  final bool showHeader, showFooter;
+
+  /// 页眉页脚信息条的独立字号。
+  final double tipFontSize;
+
   /// 把信息位的字重与斜体作用在信息条样式上。
   TextStyle styleTip(TextStyle base) => base.copyWith(
+    fontSize: tipFontSize,
     fontWeight: tipWeight.weight,
     fontStyle: tipItalic ? FontStyle.italic : FontStyle.normal,
   );
@@ -699,16 +705,19 @@ class ReaderPreferences {
     ReaderTip(value: ReaderTipValue.battery),
   ];
 
-  /// 页眉是否有任意自定义信息位；没有时这一区沿用阅读器原有布局。
-  bool get hasCustomHeaderTips =>
+  /// 页眉是否分配了任意信息位；三槽全空时该区不占版面。
+  bool get hasHeaderTips =>
       headerTips.any((t) => t.value != ReaderTipValue.none);
 
-  /// 页脚是否有任意自定义信息位；没有时这一区沿用阅读器原有布局。
-  bool get hasCustomFooterTips =>
+  /// 页脚是否分配了任意信息位；三槽全空时该区不占版面。
+  bool get hasFooterTips =>
       footerTips.any((t) => t.value != ReaderTipValue.none);
 
-  /// 是否配置了任意自定义页眉 / 页脚；未配置时渲染层保持原有状态行。
-  bool get hasCustomHeaderFooter => hasCustomHeaderTips || hasCustomFooterTips;
+  /// 实际是否显示页眉：总开关关闭或三槽全空都不占版面。
+  bool get showsHeader => showHeader && hasHeaderTips;
+
+  /// 实际是否显示页脚：总开关关闭或三槽全空都不占版面。
+  bool get showsFooter => showFooter && hasFooterTips;
 
   bool get showTitle => titlePosition != ReaderTitlePosition.hidden;
   TextAlign get titleTextAlign => titlePosition == ReaderTitlePosition.center
@@ -953,7 +962,6 @@ class ReaderPreferences {
     'pageEffect': pageEffect.name,
     'pageSpeed': pageSpeed.name,
     'hideSystemStatus': hideSystemStatus,
-    'showStatusInfo': showStatusInfo,
     'chapterEntrance': chapterEntrance,
     if (preDownloadAhead != 1) 'preDownloadAhead': preDownloadAhead,
     if (preDownloadBehind != 0) 'preDownloadBehind': preDownloadBehind,
@@ -988,17 +996,22 @@ class ReaderPreferences {
       'imageNightMode': imageNightMode.name,
       'imageNightDim': imageNightDim,
     },
-    'statusSideInset': statusSideInset,
-    'statusFontSize': statusFontSize,
     'statusTopOffset': statusTopOffset,
     if (backgroundImage != null) 'backgroundImage': backgroundImage,
     'backgroundOpacity': backgroundOpacity,
     'backgroundFit': backgroundFit.name,
-    'headerTips': [for (final tip in headerTips) tip.toJson()],
-    'footerTips': [for (final tip in footerTips) tip.toJson()],
+    if (!_sameTips(headerTips, fixedHeaderTips))
+      'headerTips': [for (final tip in headerTips) tip.toJson()],
+    if (!_sameTips(footerTips, fixedFooterTips))
+      'footerTips': [for (final tip in footerTips) tip.toJson()],
+    // v2 起三槽全空表示「隐藏该区」；旧记录全空表示沿用固定布局。
+    'tipSlotsVersion': 2,
     if (tipWeight != ReaderTextWeight.regular) 'tipWeight': tipWeight.name,
     if (tipItalic) 'tipItalic': true,
     if (tipDivider) 'tipDivider': true,
+    if (!showHeader) 'showHeader': false,
+    if (!showFooter) 'showFooter': false,
+    if (tipFontSize != 12) 'tipFontSize': tipFontSize,
     'headerPadding': [
       headerPadding.left,
       headerPadding.top,
@@ -1159,8 +1172,6 @@ class ReaderPreferences {
       imageNightDim: number('imageNightDim', 0, 1, .35),
       imageMaxHeightRatio: number('imageMaxHeightRatio', .3, 1, 1),
       imageTap: ReaderImageTap.values.byName(json['imageTap'] ?? 'open'),
-      statusSideInset: number('statusSideInset', 0, 96, 0),
-      statusFontSize: number('statusFontSize', 9, 18, 12),
       statusTopOffset: number('statusTopOffset', -8, 24, 0),
       backgroundImage: json['backgroundImage'] as String?,
       backgroundOpacity: number('backgroundOpacity', .05, 1, .18),
@@ -1180,7 +1191,6 @@ class ReaderPreferences {
       ).where((code) => !previousKeys.contains(code)).toList(),
       edgeBrightness: json['edgeBrightness'] == true,
       hideSystemStatus: json['hideSystemStatus'] == true,
-      showStatusInfo: json['showStatusInfo'] != false,
       chapterEntrance: json['chapterEntrance'] == true,
       preDownloadAhead: number('preDownloadAhead', 0, 20, 1).toInt(),
       preDownloadBehind: number('preDownloadBehind', 0, 10, 0).toInt(),
@@ -1189,11 +1199,22 @@ class ReaderPreferences {
         orElse: () => ReaderPageEffect.staggered,
       ),
       pageSpeed: ReaderPageSpeed.values.byName(json['pageSpeed'] ?? 'normal'),
-      headerTips: _readerTipsFromJson(json['headerTips']),
+      headerTips: _readerTipsFromJson(
+        json['headerTips'],
+        fixedHeaderTips,
+        migrateEmpty: json['tipSlotsVersion'] == null,
+      ),
       tipWeight: ReaderTextWeight.values.byName(json['tipWeight'] ?? 'regular'),
       tipItalic: json['tipItalic'] == true,
       tipDivider: json['tipDivider'] == true,
-      footerTips: _readerTipsFromJson(json['footerTips']),
+      showHeader: json['showHeader'] != false,
+      showFooter: json['showFooter'] != false,
+      tipFontSize: _tipFontSizeFromJson(json),
+      footerTips: _readerTipsFromJson(
+        json['footerTips'],
+        fixedFooterTips,
+        migrateEmpty: json['tipSlotsVersion'] == null,
+      ),
       headerPadding: json['headerPadding'] == null
           ? defaults.headerPadding
           : _edgeInsetsFromJson(json['headerPadding']),
@@ -1223,10 +1244,12 @@ class ReaderPreferences {
     return defaultDockActions;
   }
 
-  static List<ReaderTip> _readerTipsFromJson(Object? raw) {
-    if (raw is! List) {
-      return const [ReaderTip.none, ReaderTip.none, ReaderTip.none];
-    }
+  static List<ReaderTip> _readerTipsFromJson(
+    Object? raw,
+    List<ReaderTip> fallback, {
+    bool migrateEmpty = false,
+  }) {
+    if (raw is! List) return fallback;
     final tips = <ReaderTip>[
       for (final item in raw)
         item is Map<String, dynamic>
@@ -1234,9 +1257,38 @@ class ReaderPreferences {
             : ReaderTip.none,
     ];
     while (tips.length < 3) {
-      tips.add(ReaderTip.none);
+      tips.add(fallback[tips.length]);
     }
-    return List<ReaderTip>.unmodifiable(tips.take(3));
+    final result = tips.take(3).toList();
+    if (migrateEmpty &&
+        result.every((tip) => tip.value == ReaderTipValue.none)) {
+      return fallback;
+    }
+    return List<ReaderTip>.unmodifiable(result);
+  }
+
+  static bool _sameTips(List<ReaderTip> a, List<ReaderTip> b) {
+    if (a.length != b.length) return false;
+    for (var index = 0; index < a.length; index++) {
+      if (a[index].value != b[index].value ||
+          a[index].template != b[index].template) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 独立字号；旧记录的 0 表示跟随当时的阅读信息字号，按旧值迁移一次。
+  static double _tipFontSizeFromJson(Map<String, dynamic> json) {
+    final raw = json['tipFontSize'];
+    if (raw is num && raw.isFinite && raw > 0) {
+      return raw.clamp(9, 18).toDouble();
+    }
+    final legacy = json['statusFontSize'];
+    if (legacy is num && legacy.isFinite) {
+      return legacy.clamp(9, 18).toDouble();
+    }
+    return 12;
   }
 
   static ReaderPreferences fromRecord(Object? record) {
@@ -1290,7 +1342,6 @@ class ReaderPreferences {
     ReaderPageEffect? pageEffect,
     ReaderPageSpeed? pageSpeed,
     bool? hideSystemStatus,
-    bool? showStatusInfo,
     bool? chapterEntrance,
     int? preDownloadAhead,
     int? preDownloadBehind,
@@ -1317,8 +1368,6 @@ class ReaderPreferences {
     ReaderImageNightMode? imageNightMode,
     double? imageNightDim,
     double? imageMaxHeightRatio,
-    double? statusSideInset,
-    double? statusFontSize,
     double? statusTopOffset,
     String? backgroundImage,
     bool clearBackground = false,
@@ -1329,6 +1378,9 @@ class ReaderPreferences {
     ReaderTextWeight? tipWeight,
     bool? tipItalic,
     bool? tipDivider,
+    bool? showHeader,
+    bool? showFooter,
+    double? tipFontSize,
     List<String>? dockActions,
     EdgeInsets? headerPadding,
     EdgeInsets? footerPadding,
@@ -1377,7 +1429,6 @@ class ReaderPreferences {
     pageEffect: pageEffect ?? this.pageEffect,
     pageSpeed: pageSpeed ?? this.pageSpeed,
     hideSystemStatus: hideSystemStatus ?? this.hideSystemStatus,
-    showStatusInfo: showStatusInfo ?? this.showStatusInfo,
     chapterEntrance: chapterEntrance ?? this.chapterEntrance,
     preDownloadAhead: preDownloadAhead ?? this.preDownloadAhead,
     preDownloadBehind: preDownloadBehind ?? this.preDownloadBehind,
@@ -1404,8 +1455,6 @@ class ReaderPreferences {
     imageNightMode: imageNightMode ?? this.imageNightMode,
     imageNightDim: imageNightDim ?? this.imageNightDim,
     imageMaxHeightRatio: imageMaxHeightRatio ?? this.imageMaxHeightRatio,
-    statusSideInset: statusSideInset ?? this.statusSideInset,
-    statusFontSize: statusFontSize ?? this.statusFontSize,
     statusTopOffset: statusTopOffset ?? this.statusTopOffset,
     backgroundImage: clearBackground
         ? null
@@ -1417,6 +1466,9 @@ class ReaderPreferences {
     tipWeight: tipWeight ?? this.tipWeight,
     tipItalic: tipItalic ?? this.tipItalic,
     tipDivider: tipDivider ?? this.tipDivider,
+    showHeader: showHeader ?? this.showHeader,
+    showFooter: showFooter ?? this.showFooter,
+    tipFontSize: tipFontSize ?? this.tipFontSize,
     dockActions: dockActions ?? this.dockActions,
     headerPadding: headerPadding ?? this.headerPadding,
     footerPadding: footerPadding ?? this.footerPadding,
@@ -1488,18 +1540,18 @@ class ReaderPreferences {
     imageNightDim: imageNightDim,
     imageMaxHeightRatio: imageMaxHeightRatio,
     hideSystemStatus: hideSystemStatus,
-    showStatusInfo: showStatusInfo,
     chapterEntrance: chapterEntrance,
     preDownloadAhead: preDownloadAhead,
     preDownloadBehind: preDownloadBehind,
-    statusSideInset: statusSideInset,
-    statusFontSize: statusFontSize,
     statusTopOffset: statusTopOffset,
     headerTips: headerTips,
     footerTips: footerTips,
     tipWeight: tipWeight,
     tipItalic: tipItalic,
     tipDivider: tipDivider,
+    showHeader: showHeader,
+    showFooter: showFooter,
+    tipFontSize: tipFontSize,
     headerPadding: headerPadding,
     footerPadding: footerPadding,
     dockActions: dockActions,

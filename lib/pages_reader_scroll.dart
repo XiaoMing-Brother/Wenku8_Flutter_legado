@@ -292,8 +292,10 @@ extension _ReaderScrollBuilders on _ReaderPageState {
           // Hidden information and visible controls share this fixed viewport.
           bottom:
               MediaQuery.viewPaddingOf(context).bottom +
-              prefs.footerPadding.bottom +
-              ReaderScrollLocation.extentOf(context) +
+              (prefs.showsFooter
+                  ? prefs.footerPadding.bottom +
+                        ReaderScrollLocation.extentOf(context)
+                  : 0) +
               prefs.marginBottom,
         ),
         child: ClipRect(
@@ -319,10 +321,7 @@ extension _ReaderScrollBuilders on _ReaderPageState {
                               ),
                               child: const ReaderSkeleton(),
                             )
-                          : _scrollFailure(
-                              error,
-                              _reloadContent,
-                            ),
+                          : _scrollFailure(error, _reloadContent),
                     ),
                   ],
                 )
@@ -342,7 +341,6 @@ extension _ReaderScrollBuilders on _ReaderPageState {
                     _layoutWidth,
                     _layoutTextScale,
                     prefs.hideSystemStatus,
-                    prefs.showStatusInfo,
                   ),
                   chapter: _chapter,
                   data: (
@@ -535,8 +533,10 @@ extension _ReaderScrollBuilders on _ReaderPageState {
               headerBase + _headerZoneExtent(context, prefs) + prefs.marginTop,
               prefs.rightMargin + safe.right,
               MediaQuery.viewPaddingOf(context).bottom +
-                  prefs.footerPadding.bottom +
-                  ReaderScrollLocation.extentOf(context) +
+                  (prefs.showsFooter
+                      ? prefs.footerPadding.bottom +
+                            ReaderScrollLocation.extentOf(context)
+                      : 0) +
                   prefs.marginBottom,
             );
             ReaderPagedChapter? adjacent(int direction) {

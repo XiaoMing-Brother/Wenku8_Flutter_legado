@@ -1662,7 +1662,7 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
           );
     final informationStyle = widget.preferences.styleTip(
       TextStyle(
-        fontSize: 13,
+        fontSize: widget.preferences.tipFontSize,
         height: 1.4,
         color: widget.preferences
             .chromeForeground(Theme.of(context).brightness == Brightness.dark)
@@ -1700,67 +1700,67 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
                   ),
                 ),
               ),
-            Positioned(
-              left: padding.left + widget.preferences.headerPadding.left,
-              right: padding.right + widget.preferences.headerPadding.right,
-              top:
-                  (widget.bookTitle == null
-                      ? padding.top
-                      : (widget.preferences.hideSystemStatus
-                            ? widget.preferences.statusTopOffset
-                            : MediaQuery.viewPaddingOf(context).top +
-                                  widget.preferences.statusTopOffset)) +
-                  widget.preferences.headerPadding.top,
-              child: part(
-                information(
-                  ReaderTipStrip(
-                    key: key('reader-custom-header'),
-                    tips: widget.preferences.hasCustomHeaderTips
-                        ? widget.preferences.headerTips
-                        : ReaderPreferences.fixedHeaderTips,
-                    baseContext:
-                        widget.refineTipContext?.call(tipContext) ?? tipContext,
-                    style: informationStyle,
-                    divider: widget.preferences.tipDivider,
-                    slotKeys: [
-                      key('reader-custom-header-left'),
-                      key('reader-custom-header-center'),
-                      key('reader-custom-header-right'),
-                    ],
+            if (widget.preferences.showsHeader)
+              Positioned(
+                left: padding.left + widget.preferences.headerPadding.left,
+                right: padding.right + widget.preferences.headerPadding.right,
+                top:
+                    (widget.bookTitle == null
+                        ? padding.top
+                        : (widget.preferences.hideSystemStatus
+                              ? widget.preferences.statusTopOffset
+                              : MediaQuery.viewPaddingOf(context).top +
+                                    widget.preferences.statusTopOffset)) +
+                    widget.preferences.headerPadding.top,
+                child: part(
+                  information(
+                    ReaderTipStrip(
+                      key: key('reader-custom-header'),
+                      tips: widget.preferences.headerTips,
+                      baseContext:
+                          widget.refineTipContext?.call(tipContext) ??
+                          tipContext,
+                      style: informationStyle,
+                      divider: widget.preferences.tipDivider,
+                      slotKeys: [
+                        key('reader-custom-header-left'),
+                        key('reader-custom-header-center'),
+                        key('reader-custom-header-right'),
+                      ],
+                    ),
+                    interactive: true,
                   ),
-                  interactive: true,
                 ),
               ),
-            ),
-            Positioned(
-              left: padding.left + widget.preferences.footerPadding.left,
-              right: padding.right + widget.preferences.footerPadding.right,
-              bottom:
-                  MediaQuery.viewPaddingOf(context).bottom +
-                  widget.preferences.footerPadding.bottom,
-              child: part(
-                information(
-                  ReaderTipStrip(
-                    key: key('reader-custom-footer'),
-                    tips: widget.preferences.hasCustomFooterTips
-                        ? widget.preferences.footerTips
-                        : ReaderPreferences.fixedFooterTips,
-                    baseContext:
-                        widget.refineTipContext?.call(tipContext) ?? tipContext,
-                    style: informationStyle,
-                    centeredMiddle: true,
-                    divider: widget.preferences.tipDivider,
-                    dividerOnTop: true,
-                    slotKeys: [
-                      key('reader-custom-footer-left'),
-                      key('reader-custom-footer-center'),
-                      key('reader-custom-footer-right'),
-                    ],
+            if (widget.preferences.showsFooter)
+              Positioned(
+                left: padding.left + widget.preferences.footerPadding.left,
+                right: padding.right + widget.preferences.footerPadding.right,
+                bottom:
+                    MediaQuery.viewPaddingOf(context).bottom +
+                    widget.preferences.footerPadding.bottom,
+                child: part(
+                  information(
+                    ReaderTipStrip(
+                      key: key('reader-custom-footer'),
+                      tips: widget.preferences.footerTips,
+                      baseContext:
+                          widget.refineTipContext?.call(tipContext) ??
+                          tipContext,
+                      style: informationStyle,
+                      centeredMiddle: true,
+                      divider: widget.preferences.tipDivider,
+                      dividerOnTop: true,
+                      slotKeys: [
+                        key('reader-custom-footer-left'),
+                        key('reader-custom-footer-center'),
+                        key('reader-custom-footer-right'),
+                      ],
+                    ),
+                    interactive: true,
                   ),
-                  interactive: true,
                 ),
               ),
-            ),
           ],
         ),
       ),

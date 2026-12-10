@@ -39,22 +39,18 @@ extension _ReaderScaffold on _ReaderPageState {
     builder: (context) {
       if (_opening || _paginated) return const SizedBox.shrink();
       final preferences = _readerPreferences;
+      if (footer ? !preferences.showsFooter : !preferences.showsHeader) {
+        return const SizedBox.shrink();
+      }
       final safe = _contentMedia(context).viewPadding;
       final dark = Theme.of(context).brightness == Brightness.dark;
-      final statusInsets = !footer && preferences.hideSystemStatus
-          ? ReaderStatusFooter.horizontalInsetsFor(
-              context,
-              extra: preferences.statusSideInset,
-              fontSize: preferences.statusFontSize,
-            )
-          : EdgeInsets.zero;
+      final tipFontSize = preferences.tipFontSize;
       final headerLine =
-          MediaQuery.textScalerOf(context).scale(preferences.statusFontSize) *
-          1.4;
+          MediaQuery.textScalerOf(context).scale(tipFontSize) * 1.4;
       final tipBase = _tipContext(chapter);
       final tipInfoStyle = preferences.styleTip(
         TextStyle(
-          fontSize: preferences.statusFontSize,
+          fontSize: tipFontSize,
           height: 1.3,
           color: preferences.chromeForeground(dark),
         ),
@@ -84,20 +80,12 @@ extension _ReaderScaffold on _ReaderPageState {
             child: !footer
                 ? Padding(
                     padding: EdgeInsets.only(
-                      left: math.max(
-                        preferences.leftMargin,
-                        statusInsets.left - safe.left,
-                      ),
-                      right: math.max(
-                        preferences.rightMargin,
-                        statusInsets.right - safe.right,
-                      ),
+                      left: preferences.leftMargin,
+                      right: preferences.rightMargin,
                     ),
                     child: ReaderTipStrip(
                       key: const ValueKey('reader-scroll-header-tip'),
-                      tips: preferences.hasCustomHeaderTips
-                          ? preferences.headerTips
-                          : ReaderPreferences.fixedHeaderTips,
+                      tips: preferences.headerTips,
                       baseContext: tipBase,
                       style: tipInfoStyle,
                       divider: preferences.tipDivider,
@@ -105,9 +93,7 @@ extension _ReaderScaffold on _ReaderPageState {
                   )
                 : ReaderTipStrip(
                     key: const ValueKey('reader-scroll-footer-tip'),
-                    tips: preferences.hasCustomFooterTips
-                        ? preferences.footerTips
-                        : ReaderPreferences.fixedFooterTips,
+                    tips: preferences.footerTips,
                     baseContext: tipBase,
                     style: tipInfoStyle,
                     divider: preferences.tipDivider,

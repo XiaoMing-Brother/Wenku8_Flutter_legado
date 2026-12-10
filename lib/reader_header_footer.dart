@@ -116,8 +116,8 @@ ReaderSlotLayout layoutReaderSlots({
 /// 每槽一个 [ReaderTip]，空槽（[ReaderTipValue.none]）不显示文字；文本单行、
 /// 超出省略。宽度规则见 [layoutReaderSlots]。
 ///
-/// 这是渲染原语：由阅读页在 `hasCustomHeaderTips` / `hasCustomFooterTips`
-/// 为真时插入，为假时保持原有状态行，各区互不影响。
+/// 这是渲染原语：由阅读页在 `showsHeader` / `showsFooter` 为真时插入，
+/// 各区互不影响。
 class ReaderInfoStrip extends StatelessWidget {
   const ReaderInfoStrip({
     super.key,

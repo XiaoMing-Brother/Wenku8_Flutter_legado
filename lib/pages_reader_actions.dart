@@ -93,8 +93,6 @@ extension _ReaderActions on _ReaderPageState {
 
   Future<void> _handleReaderAction(ReaderToolAction? action) async {
     switch (action) {
-      case ReaderEnterFocus():
-        _showChrome(false);
       case ReaderSeekProgress(:final fraction):
         await _seekProgress(fraction);
       case ReaderSeekBookProgress(:final chapter, :final fraction):

@@ -25,7 +25,6 @@ import 'glass_choices.dart';
 import 'setting_menu.dart';
 import 'local_books.dart' show isLocalBook;
 import 'reader_languages.dart';
-import 'reader_tip.dart';
 import 'bookmark_categories.dart';
 import 'replace_rules/replace_rule_store.dart';
 import 'replace_rules/replace_rules_page.dart';
@@ -100,10 +99,6 @@ class ReaderSeekBookProgress extends ReaderToolAction {
 class ReaderOpenBookmark extends ReaderToolAction {
   const ReaderOpenBookmark(this.bookmark);
   final ReaderBookmark bookmark;
-}
-
-class ReaderEnterFocus extends ReaderToolAction {
-  const ReaderEnterFocus();
 }
 
 class ReaderOpenFind extends ReaderToolAction {
@@ -832,6 +827,11 @@ class _ReaderToolsState extends State<ReaderTools>
             'bookmarks' => _bookmarks(context),
             'listening' =>
               widget.listeningBuilder?.call(context) ?? const SizedBox.shrink(),
+            'header' => ReaderHeaderFooterConfig(
+              preferences: _readerPreferences,
+              onChanged: _preferences,
+              compact: compact,
+            ),
             'screen' => _settingsItems(
               _behaviorItems(context, 'screen'),
               compact: compact,
@@ -926,25 +926,35 @@ class _ReaderToolsState extends State<ReaderTools>
     ('body', '正文', CupertinoIcons.textformat),
     ('title', '标题', CupertinoIcons.text_alignleft),
     ('page', '页面', CupertinoIcons.rectangle),
+    ('header', '页眉页脚', CupertinoIcons.square_split_2x1),
     ('theme', '主题', CupertinoIcons.paintbrush),
-    ('replace', '净化', CupertinoIcons.slider_horizontal_3),
     ('turn', '翻页', CupertinoIcons.arrow_left_right),
+    ('screen', '屏幕', CupertinoIcons.brightness),
+    ('replace', '净化', CupertinoIcons.slider_horizontal_3),
     ('listening', '听书', CupertinoIcons.headphones),
     ('bookmarks', '书签', CupertinoIcons.bookmark),
+  ];
+
+  static const _categoryGroups = <(String, List<String>)>[
+    ('排版与外观', ['body', 'title', 'page', 'header', 'theme']),
+    ('阅读与内容', ['turn', 'screen', 'replace', 'listening', 'bookmarks']),
   ];
 
   String get _rootTitle =>
       widget.scope == ReaderToolsScope.appearance ? '外观' : '阅读设置';
 
-  List<(String, String, IconData)> get _visibleCategories =>
-      widget.scope == ReaderToolsScope.appearance
-      ? _categories
-            .where(
-              (item) =>
-                  const {'body', 'title', 'page', 'theme'}.contains(item.$1),
-            )
-            .toList()
-      : _categories;
+  List<(String, String, IconData)> get _visibleCategories {
+    const appearance = {'body', 'title', 'page', 'header', 'theme'};
+    final allowed = widget.scope == ReaderToolsScope.appearance
+        ? appearance
+        : null;
+    final byId = {for (final item in _categories) item.$1: item};
+    return [
+      for (final group in _categoryGroups)
+        for (final id in group.$2)
+          if (allowed == null || allowed.contains(id)) ?byId[id],
+    ];
+  }
 
   String _categoryTitle(String id) =>
       _categories.where((item) => item.$1 == id).firstOrNull?.$2 ?? '阅读设置';
@@ -979,11 +989,12 @@ class _ReaderToolsState extends State<ReaderTools>
       'title': p.showTitle
           ? '${p.titleScale.toStringAsFixed(1)} 倍 · ${p.titlePosition.label}'
           : '隐藏章节标题',
-      'page': '页边距 · 状态栏 · 阅读信息',
+      'page': '页边距 · 图片 · 预下载',
+      'header': p.showsHeader || p.showsFooter ? '信息位 · 字号 · 内边距' : '页眉页脚已关闭',
       'theme': _look.label,
       'replace': '替换净化 · 阅读页显示',
       'turn': p.mode.label,
-      'screen': p.hideSystemStatus ? '隐藏状态栏' : '显示状态栏',
+      'screen': p.hideSystemStatus ? '隐藏状态栏 · 亮度' : '显示状态栏 · 亮度',
       'listening': widget.listeningBuilder == null ? '当前不可用' : '语音 · 播放设置',
       'bookmarks': '${widget.state.bookmarksFor(widget.novel.id).length} 个已保存',
     };
@@ -1002,78 +1013,108 @@ class _ReaderToolsState extends State<ReaderTools>
                     minimumCardWidth) {
               columns = columns == 4 ? 2 : 1;
             }
-            return GridView.builder(
-              key: const ValueKey('reader-settings-category-grid'),
-              // The sheet/list already owns its insets. Inheriting the reader's
-              // system padding here leaves a second status-bar-sized gap.
-              padding: EdgeInsets.zero,
-              primary: false,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: categories.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                crossAxisSpacing: 10,
-                mainAxisSpacing: 10,
-                mainAxisExtent: 104 + math.max(0, textScale - 1) * 64,
-              ),
-              itemBuilder: (context, index) {
-                final item = categories[index];
-                final enabled =
-                    item.$1 != 'listening' || widget.listeningBuilder != null;
-                return Builder(
-                  builder: (tileContext) => JellyTapSurface(
-                    key: ValueKey('reader-settings-category-${item.$1}'),
-                    onTap: enabled
-                        ? () => _openCategory(item.$1, tileContext)
-                        : null,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Theme.of(context)
-                            .colorScheme
-                            .surfaceContainerHighest
-                            .withValues(alpha: enabled ? .42 : .22),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                ArchiveIcon(item.$3, size: 20),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: AppText(
-                                    item.$2,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+            final grouped = [
+              for (final group in _categoryGroups)
+                (
+                  group.$1,
+                  [
+                    for (final id in group.$2)
+                      for (final item in categories)
+                        if (item.$1 == id) item,
+                  ],
+                ),
+            ];
+            Widget tile((String, String, IconData) item) {
+              final enabled =
+                  item.$1 != 'listening' || widget.listeningBuilder != null;
+              return Builder(
+                builder: (tileContext) => JellyTapSurface(
+                  key: ValueKey('reader-settings-category-${item.$1}'),
+                  onTap: enabled
+                      ? () => _openCategory(item.$1, tileContext)
+                      : null,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest
+                          .withValues(alpha: enabled ? .42 : .22),
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              ArchiveIcon(item.$3, size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: AppText(
+                                  item.$2,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                              ],
-                            ),
-                            const Spacer(),
-                            AppText(
-                              summaries[item.$1]!,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
                               ),
+                            ],
+                          ),
+                          const Spacer(),
+                          AppText(
+                            summaries[item.$1]!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(
+                                context,
+                              ).colorScheme.onSurfaceVariant,
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                );
-              },
+                ),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final group in grouped)
+                  if (group.$2.isNotEmpty) ...[
+                    ArchiveSection(
+                      title: group.$1,
+                      code: group.$1 == '排版与外观'
+                          ? 'READER / TYPOGRAPHY'
+                          : 'READER / READING',
+                    ),
+                    const SizedBox(height: 8),
+                    GridView.builder(
+                      key: ValueKey(
+                        'reader-settings-category-grid-${group.$1}',
+                      ),
+                      // The sheet/list already owns its insets. Inheriting the
+                      // reader's system padding here leaves a second gap.
+                      padding: EdgeInsets.zero,
+                      primary: false,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: group.$2.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: columns,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
+                        mainAxisExtent: 104 + math.max(0, textScale - 1) * 64,
+                      ),
+                      itemBuilder: (context, index) => tile(group.$2[index]),
+                    ),
+                    const SizedBox(height: 16),
+                  ],
+              ],
             );
           },
         ),
@@ -1135,6 +1176,15 @@ class _ReaderToolsState extends State<ReaderTools>
     required bool compact,
     required String category,
   }) => _settingsItems([
+    if (category == 'body' || category == 'title' || category == 'page')
+      Align(
+        alignment: Alignment.centerRight,
+        child: GlassTextButton(
+          compact: true,
+          onPressed: widget.onReset,
+          child: const AppText('恢复默认排版'),
+        ),
+      ),
     if (category == 'page')
       const ArchiveSection(title: '布局', code: 'READER / LAYOUT'),
     if (category == 'page')
@@ -1154,67 +1204,46 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'page')
-      const ArchiveSection(title: '页眉页脚', code: 'READER / HEADER'),
+      const ArchiveSection(title: '页边距', code: 'READER / MARGIN'),
     if (category == 'page')
-      _adjustment(
-        GlassTextButton(
-          key: const ValueKey('reader-header-footer-entry'),
-          onPressed: () => showJellySheet<void>(
-            context: context,
-            reduceMotion: widget.state.reduceMotion,
-            heightFactor: .9,
-            maxWidth: 720,
-            builder: (_) => ReaderHeaderFooterConfig(
-              preferences: _readerPreferences,
-              onChanged: _preferences,
-            ),
-          ),
-          child: Row(
-            children: [
-              const ArchiveIcon(CupertinoIcons.square_split_2x1, size: 20),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const AppText(
-                      '页边距',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    AppText(
-                      _headerFooterSummary(_readerPreferences),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              AppText(
-                '配置',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(width: 2),
-              const ArchiveIcon(CupertinoIcons.chevron_forward, size: 14),
-            ],
-          ),
+      AppText(
+        '左右边距同时决定页眉页脚信息条的可用宽度；页眉页脚自身的内边距在对应面板单独设置。',
+        style: TextStyle(
+          fontSize: 12,
+          height: 1.6,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
         ),
       ),
     if (category == 'page')
-      const ArchiveSection(title: '图片', code: 'READER / IMAGE'),
+      _marginSlider(
+        const ValueKey('reader-left-margin'),
+        '左边距',
+        _readerPreferences.leftMargin,
+        (value) => _readerPreferences.copyWith(marginLeft: value),
+      ),
+    if (category == 'page')
+      _marginSlider(
+        const ValueKey('reader-right-margin'),
+        '右边距',
+        _readerPreferences.rightMargin,
+        (value) => _readerPreferences.copyWith(marginRight: value),
+      ),
+    if (category == 'page')
+      _marginSlider(
+        const ValueKey('reader-top-margin'),
+        '上边距',
+        _readerPreferences.marginTop,
+        (value) => _readerPreferences.copyWith(marginTop: value),
+      ),
+    if (category == 'page')
+      _marginSlider(
+        const ValueKey('reader-bottom-margin'),
+        '下边距',
+        _readerPreferences.marginBottom,
+        (value) => _readerPreferences.copyWith(marginBottom: value),
+      ),
+    if (category == 'page')
+      const ArchiveSection(title: '插图', code: 'READER / IMAGES'),
     if (category == 'page')
       _adjustment(
         ReaderChoicePicker<ReaderImageTap>(
@@ -1226,6 +1255,56 @@ class _ReaderToolsState extends State<ReaderTools>
               _preferences(_readerPreferences.copyWith(imageTap: tap)),
         ),
       ),
+    if (category == 'page')
+      _adjustment(
+        ReaderChoicePicker<ReaderImageNightMode>(
+          name: 'reader-image-night-mode',
+          label: '夜间插图',
+          value: _readerPreferences.imageNightMode,
+          options: {
+            for (final mode in ReaderImageNightMode.values) mode: mode.label,
+          },
+          onChanged: (mode) =>
+              _preferences(_readerPreferences.copyWith(imageNightMode: mode)),
+        ),
+      ),
+    if (category == 'page' &&
+        _readerPreferences.imageNightMode == ReaderImageNightMode.dim)
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-image-night-dim'),
+          label: '压暗程度',
+          stepper: true,
+          value: _readerPreferences.imageNightDim,
+          min: 0,
+          max: 1,
+          divisions: 10,
+          format: (v) => '${(v * 100).round()}%',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(imageNightDim: v)),
+        ),
+        const ValueKey('reader-image-night-dim'),
+      ),
+    if (category == 'page')
+      _adjustment(
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-image-max-height'),
+          label: '插图最大高度',
+          stepper: true,
+          value: _readerPreferences.imageMaxHeightRatio,
+          min: .3,
+          max: 1,
+          divisions: 14,
+          format: (v) => v >= .999 ? '不限' : '${(v * 100).round()}% 屏高',
+          onCommitted: (v) =>
+              _preferences(_readerPreferences.copyWith(imageMaxHeightRatio: v)),
+        ),
+        const ValueKey('reader-image-max-height'),
+      ),
+    if (category == 'turn')
+      const ArchiveSection(title: '阅读方式', code: 'READER / MODE'),
+    if (category == 'theme')
+      const ArchiveSection(title: '主题与背景', code: 'READER / LOOK'),
     if (category == 'turn' || category == 'theme')
       _adjustment(
         Column(
@@ -1317,6 +1396,8 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'replace')
+      const ArchiveSection(title: '替换净化', code: 'READER / REPLACE'),
+    if (category == 'replace')
       _adjustment(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1383,9 +1464,7 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'body')
-      const ArchiveSection(title: '字体与语言', code: 'READER / FONT'),
-    if (category == 'body' && widget.languages.length > 1)
-      _adjustment(_languageOptions()),
+      const ArchiveSection(title: '字体', code: 'READER / FONT'),
     if (category == 'body')
       _adjustment(
         GlassTextButton(
@@ -1447,13 +1526,6 @@ class _ReaderToolsState extends State<ReaderTools>
       ),
     if (category == 'body')
       _adjustment(
-        LanguageSettingMenu(
-          key: const ValueKey('reader-language'),
-          state: widget.state,
-        ),
-      ),
-    if (category == 'body')
-      _adjustment(
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-font-slider'),
           label: '字体大小',
@@ -1471,7 +1543,33 @@ class _ReaderToolsState extends State<ReaderTools>
         const ValueKey('reader-font-slider'),
       ),
     if (category == 'body')
-      const ArchiveSection(title: '段落与对齐', code: 'READER / PARAGRAPH'),
+      _adjustment(
+        _switch(
+          context,
+          '使用出版方字体',
+          widget.state.readerTypefaceFor(widget.novel.id) ==
+              publisherFontId(widget.novel.id),
+          (v) {
+            final action = widget.onUsePublisherFont?.call(v);
+            action?.whenComplete(() {
+              if (mounted) setState(() {});
+            });
+          },
+        ),
+      ),
+    if (category == 'body')
+      const ArchiveSection(title: '语言', code: 'READER / LANGUAGE'),
+    if (category == 'body' && widget.languages.length > 1)
+      _adjustment(_languageOptions()),
+    if (category == 'body')
+      _adjustment(
+        LanguageSettingMenu(
+          key: const ValueKey('reader-language'),
+          state: widget.state,
+        ),
+      ),
+    if (category == 'body')
+      const ArchiveSection(title: '段落与间距', code: 'READER / PARAGRAPH'),
     if (category == 'body')
       _adjustment(
         ReaderValueSlider(
@@ -1548,6 +1646,8 @@ class _ReaderToolsState extends State<ReaderTools>
         const ValueKey('reader-paragraph-gap-slider'),
       ),
     if (category == 'body')
+      const ArchiveSection(title: '文字样式', code: 'READER / TEXT STYLE'),
+    if (category == 'body')
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1562,20 +1662,6 @@ class _ReaderToolsState extends State<ReaderTools>
               },
               onChanged: (weight) =>
                   _preferences(_readerPreferences.copyWith(textWeight: weight)),
-            ),
-          ),
-          _adjustment(
-            ReaderChoicePicker<ReaderChineseConversion>(
-              name: 'reader-chinese-conversion',
-              label: '简繁显示',
-              value: _readerPreferences.chineseConversion,
-              options: {
-                for (final mode in ReaderChineseConversion.values)
-                  mode: mode.shortLabel,
-              },
-              onChanged: (mode) => _preferences(
-                _readerPreferences.copyWith(chineseConversion: mode),
-              ),
             ),
           ),
           _adjustment(
@@ -1598,6 +1684,20 @@ class _ReaderToolsState extends State<ReaderTools>
                   _preview(const ValueKey('reader-letter-spacing'), v),
             ),
             const ValueKey('reader-letter-spacing'),
+          ),
+          _adjustment(
+            ReaderChoicePicker<ReaderChineseConversion>(
+              name: 'reader-chinese-conversion',
+              label: '简繁显示',
+              value: _readerPreferences.chineseConversion,
+              options: {
+                for (final mode in ReaderChineseConversion.values)
+                  mode: mode.shortLabel,
+              },
+              onChanged: (mode) => _preferences(
+                _readerPreferences.copyWith(chineseConversion: mode),
+              ),
+            ),
           ),
         ],
       ),
@@ -1627,8 +1727,7 @@ class _ReaderToolsState extends State<ReaderTools>
               context,
               '自动重新分段',
               _readerPreferences.reSegment,
-              (v) =>
-                  _preferences(_readerPreferences.copyWith(reSegment: v)),
+              (v) => _preferences(_readerPreferences.copyWith(reSegment: v)),
             ),
             if (_readerPreferences.textShadow) ...[
               ReaderValueSlider(
@@ -1691,6 +1790,8 @@ class _ReaderToolsState extends State<ReaderTools>
         const ValueKey('reader-underline-thickness'),
       ),
     if (category == 'body')
+      const ArchiveSection(title: '缩进与对齐', code: 'READER / INDENT'),
+    if (category == 'body')
       _adjustment(
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-indent-count'),
@@ -1733,18 +1834,6 @@ class _ReaderToolsState extends State<ReaderTools>
                   _readerPreferences.copyWith(avoidWidowsOrphans: v),
                 ),
               ),
-            _switch(
-              context,
-              '使用出版方字体',
-              widget.state.readerTypefaceFor(widget.novel.id) ==
-                  publisherFontId(widget.novel.id),
-              (v) {
-                final action = widget.onUsePublisherFont?.call(v);
-                action?.whenComplete(() {
-                  if (mounted) setState(() {});
-                });
-              },
-            ),
           ],
         ),
       ),
@@ -1784,54 +1873,6 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
         const ValueKey('reader-predownload-behind'),
       ),
-    if (category == 'body')
-      const ArchiveSection(title: '插图', code: 'READER / IMAGES'),
-    if (category == 'body')
-      _adjustment(
-        ReaderChoicePicker<ReaderImageNightMode>(
-          name: 'reader-image-night-mode',
-          label: '夜间插图',
-          value: _readerPreferences.imageNightMode,
-          options: {
-            for (final mode in ReaderImageNightMode.values) mode: mode.label,
-          },
-          onChanged: (mode) =>
-              _preferences(_readerPreferences.copyWith(imageNightMode: mode)),
-        ),
-      ),
-    if (category == 'body' &&
-        _readerPreferences.imageNightMode == ReaderImageNightMode.dim)
-      _adjustment(
-        ReaderValueSlider(
-          sliderKey: const ValueKey('reader-image-night-dim'),
-          label: '压暗程度',
-          stepper: true,
-          value: _readerPreferences.imageNightDim,
-          min: 0,
-          max: 1,
-          divisions: 10,
-          format: (v) => '${(v * 100).round()}%',
-          onCommitted: (v) =>
-              _preferences(_readerPreferences.copyWith(imageNightDim: v)),
-        ),
-        const ValueKey('reader-image-night-dim'),
-      ),
-    if (category == 'body')
-      _adjustment(
-        ReaderValueSlider(
-          sliderKey: const ValueKey('reader-image-max-height'),
-          label: '插图最大高度',
-          stepper: true,
-          value: _readerPreferences.imageMaxHeightRatio,
-          min: .3,
-          max: 1,
-          divisions: 14,
-          format: (v) => v >= .999 ? '不限' : '${(v * 100).round()}% 屏高',
-          onCommitted: (v) =>
-              _preferences(_readerPreferences.copyWith(imageMaxHeightRatio: v)),
-        ),
-        const ValueKey('reader-image-max-height'),
-      ),
     if (category == 'title')
       const ArchiveSection(title: '章节标题', code: 'READER / TITLE'),
     if (category == 'title')
@@ -1851,25 +1892,12 @@ class _ReaderToolsState extends State<ReaderTools>
       ),
     if (category == 'title')
       _adjustment(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _switch(
-              context,
-              '字号跟随正文',
-              _readerPreferences.titleSizeRelative,
-              (v) => _preferences(
-                _readerPreferences.copyWith(titleSizeRelative: v),
-              ),
-            ),
-            _switch(
-              context,
-              '标题分隔线',
-              _readerPreferences.titleDivider,
-              (v) => _preferences(_readerPreferences.copyWith(titleDivider: v)),
-            ),
-          ],
+        _switch(
+          context,
+          '字号跟随正文',
+          _readerPreferences.titleSizeRelative,
+          (v) =>
+              _preferences(_readerPreferences.copyWith(titleSizeRelative: v)),
         ),
       ),
     if (category == 'title' && !_readerPreferences.titleSizeRelative)
@@ -1924,6 +1952,17 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'title')
+      const ArchiveSection(title: '标题间距', code: 'READER / TITLE SPACING'),
+    if (category == 'title')
+      _adjustment(
+        _switch(
+          context,
+          '标题分隔线',
+          _readerPreferences.titleDivider,
+          (v) => _preferences(_readerPreferences.copyWith(titleDivider: v)),
+        ),
+      ),
+    if (category == 'title')
       _adjustment(
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-title-top-spacing'),
@@ -1968,6 +2007,8 @@ class _ReaderToolsState extends State<ReaderTools>
         const ValueKey('reader-title-bottom-spacing'),
       ),
     if (category == 'title')
+      const ArchiveSection(title: '翻页显示', code: 'READER / PAGED TITLE'),
+    if (category == 'title')
       _adjustment(
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1996,19 +2037,7 @@ class _ReaderToolsState extends State<ReaderTools>
         ),
       ),
     if (category == 'turn') ..._behaviorItems(context, 'turn'),
-    if (category == 'page')
-      const ArchiveSection(title: '阅读信息', code: 'READER / STATUS'),
-    if (category == 'page') ..._behaviorItems(context, 'screen'),
-    if (category == 'body' || category == 'title' || category == 'page')
-      _adjustment(
-        Align(
-          alignment: Alignment.centerRight,
-          child: GlassTextButton(
-            onPressed: widget.onReset,
-            child: const AppText('恢复默认排版'),
-          ),
-        ),
-      ),
+    if (category == 'screen') ..._behaviorItems(context, 'screen'),
   ], compact: compact);
 
   Widget _bookmarks(BuildContext context) => AnimatedBuilder(
@@ -2031,7 +2060,7 @@ class _ReaderToolsState extends State<ReaderTools>
               );
       return SizedBox(
         height: marks.isEmpty
-            ? 132
+            ? 208
             : math.min(
                 math.min(480, MediaQuery.sizeOf(context).height * .56),
                 previewHeight,
@@ -2066,9 +2095,13 @@ class _ReaderToolsState extends State<ReaderTools>
             ),
             if (marks.isEmpty)
               const SliverPadding(
-                padding: EdgeInsets.fromLTRB(24, 20, 24, 28),
+                padding: EdgeInsets.fromLTRB(24, 0, 24, 12),
                 sliver: SliverToBoxAdapter(
-                  child: AppText('点右上角＋保存当前位置，或长按正文添加标记与批注。'),
+                  child: ContentNotice(
+                    icon: CupertinoIcons.bookmark,
+                    title: '还没有书签',
+                    message: '点右上角＋保存当前位置，或长按正文添加标记与批注。',
+                  ),
                 ),
               )
             else
@@ -2191,9 +2224,35 @@ class _ReaderToolsState extends State<ReaderTools>
     ],
   );
 
+  Widget _marginSlider(
+    Key key,
+    String label,
+    double value,
+    ReaderPreferences Function(double) apply,
+  ) => _adjustment(
+    ReaderValueSlider(
+      sliderKey: key,
+      label: label,
+      stepper: true,
+      value: value,
+      min: 0,
+      max: 120,
+      divisions: 120,
+      format: (v) => '${v.round()} px',
+      onCommitted: (v) => _preferences(apply(v)),
+    ),
+    key,
+  );
+
   List<Widget> _behaviorItems(BuildContext context, String category) {
     final prefs = _readerPreferences;
+    final hasTurnExtras =
+        category == 'turn' &&
+        (widget.canHandoff ||
+            (isLocalBook(widget.novel.id) && widget.listeningBuilder != null));
     return [
+      if (hasTurnExtras)
+        const ArchiveSection(title: '更多', code: 'READER / MORE'),
       if (category == 'turn' &&
           isLocalBook(widget.novel.id) &&
           widget.listeningBuilder != null)
@@ -2221,6 +2280,8 @@ class _ReaderToolsState extends State<ReaderTools>
           ),
         ),
       if (category == 'screen')
+        const ArchiveSection(title: '状态栏', code: 'READER / STATUS BAR'),
+      if (category == 'screen')
         _adjustment(
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2232,7 +2293,7 @@ class _ReaderToolsState extends State<ReaderTools>
                 (v) => _preferences(prefs.copyWith(hideSystemStatus: v)),
               ),
               const AppText(
-                '章节名始终显示在底部。隐藏系统状态栏后，可单独选择是否显示阅读时间和电量。',
+                '页眉页脚的内容、显示开关和字号在「页眉页脚」中设置。',
                 style: TextStyle(fontSize: 12, height: 1.6),
               ),
               FutureBuilder<bool>(
@@ -2267,110 +2328,9 @@ class _ReaderToolsState extends State<ReaderTools>
             ],
           ),
         ),
-      if (category == 'screen')
-        AnimatedOptionSection(
-          expanded: prefs.hideSystemStatus,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _adjustment(
-                Padding(
-                  key: const ValueKey('reader-status-visibility'),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: _switch(
-                    context,
-                    '显示时间与电量',
-                    prefs.showStatusInfo,
-                    (v) => _preferences(prefs.copyWith(showStatusInfo: v)),
-                  ),
-                ),
-              ),
-              AnimatedOptionSection(
-                expanded: prefs.showStatusInfo,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _adjustment(
-                      ReaderValueSlider(
-                        sliderKey: const ValueKey('reader-status-font-size'),
-                        label: '阅读信息字号',
-                        stepper: true,
-                        value: prefs.statusFontSize,
-                        min: 9,
-                        max: 18,
-                        divisions: 9,
-                        format: (v) => '${v.round()} pt',
-                        onPreview: (v) => _preferences(
-                          prefs.copyWith(statusFontSize: v),
-                          persist: false,
-                        ),
-                        onCommitted: (v) =>
-                            _preferences(prefs.copyWith(statusFontSize: v)),
-                        onInteractionChanged: (v) => _preview(
-                          const ValueKey('reader-status-font-size'),
-                          v,
-                        ),
-                      ),
-                      const ValueKey('reader-status-font-size'),
-                    ),
-                    _adjustment(
-                      ReaderValueSlider(
-                        sliderKey: const ValueKey('reader-status-top-offset'),
-                        label: '阅读信息上下位置',
-                        stepper: true,
-                        value: prefs.statusTopOffset,
-                        min: -8,
-                        max: 24,
-                        divisions: 32,
-                        format: (v) => v == 0
-                            ? '居中'
-                            : '${v > 0 ? '下移' : '上移'} ${v.abs().round()} px',
-                        onPreview: (v) => _preferences(
-                          prefs.copyWith(statusTopOffset: v),
-                          persist: false,
-                        ),
-                        onCommitted: (v) =>
-                            _preferences(prefs.copyWith(statusTopOffset: v)),
-                        onInteractionChanged: (v) => _preview(
-                          const ValueKey('reader-status-top-offset'),
-                          v,
-                        ),
-                      ),
-                      const ValueKey('reader-status-top-offset'),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      if (category == 'screen')
-        AnimatedOptionSection(
-          expanded: prefs.showReaderStatus,
-          child: _adjustment(
-            ReaderValueSlider(
-              sliderKey: const ValueKey('reader-status-inset'),
-              label: '阅读信息左右留边',
-              stepper: true,
-              value: prefs.statusSideInset,
-              min: 0,
-              max: 96,
-              divisions: 48,
-              format: (v) => v == 0 ? '自动' : '+${v.round()} px',
-              onPreview: (v) => _preferences(
-                prefs.copyWith(statusSideInset: v),
-                persist: false,
-              ),
-              onCommitted: (v) =>
-                  _preferences(prefs.copyWith(statusSideInset: v)),
-              onInteractionChanged: (v) =>
-                  _preview(const ValueKey('reader-status-inset'), v),
-            ),
-            const ValueKey('reader-status-inset'),
-          ),
-        ),
       ...[
         if (category == 'screen') ...[
+          const ArchiveSection(title: '阅读状态', code: 'READER / READING STATE'),
           if (LocalPlatform.readerAppearance)
             AnimatedBuilder(
               animation: widget.state.readerBehaviorChanges,
@@ -2394,13 +2354,9 @@ class _ReaderToolsState extends State<ReaderTools>
                 ],
               ),
             ),
-          GlassTextButton(
-            onPressed: () => Navigator.pop(context, const ReaderEnterFocus()),
-            child: const AppText('专注阅读 · 隐藏控件'),
-          ),
-          const Divider(height: 24),
         ],
         if (category == 'turn') ...[
+          const ArchiveSection(title: '章节入场', code: 'READER / CHAPTER MOTION'),
           Row(
             children: [
               const Expanded(child: AppText('章节入场动画')),
@@ -2417,6 +2373,7 @@ class _ReaderToolsState extends State<ReaderTools>
             '只控制打开章节时的额外入场；跨章仍沿用翻页效果。',
             style: TextStyle(fontSize: 12, height: 1.6),
           ),
+          const ArchiveSection(title: '点按与手势', code: 'READER / GESTURE'),
           _switch(
             context,
             '分区点按翻页',
@@ -2545,7 +2502,7 @@ class _ReaderToolsState extends State<ReaderTools>
               prefs.volumePaging,
               (v) => _preferences(prefs.copyWith(volumePaging: v)),
             ),
-          const Divider(height: 24),
+          const ArchiveSection(title: '自动滚动', code: 'READER / AUTO SCROLL'),
           ReaderValueSlider(
             sliderKey: const ValueKey('reader-auto-scroll-speed'),
             label: prefs.mode.paginated ? '自动翻页间隔' : '自动滚动速度',
@@ -2575,9 +2532,9 @@ class _ReaderToolsState extends State<ReaderTools>
             '点按正文、手动滑动或切到后台即可暂停。',
             style: TextStyle(fontSize: 12, height: 1.6),
           ),
-          const Divider(height: 24),
         ],
         if (category == 'screen') ...[
+          const ArchiveSection(title: '亮度', code: 'READER / BRIGHTNESS'),
           if (LocalPlatform.readerAppearance)
             _switch(
               context,
@@ -3023,18 +2980,4 @@ class _ReaderValueSliderState extends State<ReaderValueSlider> {
       ],
     );
   }
-}
-
-/// 页眉页脚入口的副标题：显示六槽当前配置摘要，未配置时提示可自定义。
-String _headerFooterSummary(ReaderPreferences preferences) {
-  String join(List<ReaderTip> tips) => tips
-      .map((tip) => tip.value == ReaderTipValue.none ? '—' : tip.value.label)
-      .join(' · ');
-  if (!preferences.hasCustomHeaderFooter) {
-    return '默认布局，可自定义页眉页脚六槽';
-  }
-  return [
-    if (preferences.hasCustomHeaderTips) '页眉 ${join(preferences.headerTips)}',
-    if (preferences.hasCustomFooterTips) '页脚 ${join(preferences.footerTips)}',
-  ].join('   ');
 }
