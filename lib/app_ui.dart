@@ -518,36 +518,48 @@ class FrostedHeader extends StatelessWidget {
     final highContrast = MediaQuery.highContrastOf(context);
     final flat = UiSkinTokens.of(context).flatGlass;
     final tonal = Theme.of(context).extension<AppTonalColors>();
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final headerFill =
         tonal?.pageStart ?? Theme.of(context).scaffoldBackgroundColor;
+    // 毛玻璃底色：只压住文字可读性，真正的分隔靠模糊与底部羽化。
+    final glassTint = headerFill.withValues(alpha: dark ? .54 : .50);
+    // 极简皮肤的羽化更短，毛玻璃只贴着标题下沿结束，不向正文多盖一截。
+    final feather = flat ? 20.0 : featherHeight;
     final solidHeight = statusHeight + toolbarHeight + extraHeight;
     return SizedBox(
       key: const ValueKey('frosted-navigation-plane'),
-      height: statusHeight + toolbarHeight + extraHeight + featherHeight,
+      height: statusHeight + toolbarHeight + extraHeight + feather,
       child: Stack(
         children: [
-          // 极简皮肤不采样背景：页眉改用实色底板，并在羽化区渐隐到页面底色，
-          // 否则滚动内容会直接穿过标题。
+          // 极简皮肤的页眉是毛玻璃：模糊滚到标题下的内容，再用低透明度底色
+          // 压住文字，最后羽化到页面底色，不再是一整块实白。
           if (flat && opaque) ...[
+            Positioned.fill(
+              child: ProgressiveBlur(
+                maxSigma: math.max(12, appearance.blur * 2),
+                plateauHeight: solidHeight,
+                shadeOpacity: 0,
+              ),
+            ),
             Positioned(
               top: 0,
               left: 0,
               right: 0,
               height: solidHeight,
-              child: IgnorePointer(child: ColoredBox(color: headerFill)),
+              child: IgnorePointer(child: ColoredBox(color: glassTint)),
             ),
             Positioned(
               top: solidHeight,
               left: 0,
               right: 0,
-              height: featherHeight,
+              height: feather,
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [headerFill, headerFill.withValues(alpha: 0)],
+                      colors: [glassTint, glassTint.withValues(alpha: 0)],
                     ),
                   ),
                 ),
@@ -1696,8 +1708,8 @@ class ArchiveFilterChip extends StatelessWidget {
           child: AnimatedContainer(
             duration: reduceMotion ? Duration.zero : NovelMotion.contact,
             curve: NovelMotion.ease,
-            constraints: const BoxConstraints(minHeight: 32),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            constraints: const BoxConstraints(minHeight: 34),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: selected
                   ? scheme.primary.withValues(alpha: dark ? .22 : .10)

@@ -517,7 +517,13 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: featurePadding(context).copyWith(bottom: 0),
+            padding: featurePadding(context).copyWith(
+              top:
+                  MediaQuery.paddingOf(context).top +
+                  FrostedHeader.toolbarHeight +
+                  10,
+              bottom: 0,
+            ),
             sliver: SliverToBoxAdapter(
               child: _headerSection(context, rankings, ranking),
             ),
@@ -674,7 +680,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
           onChanged: _selectSite,
         ),
         if (_site == OfficialSite.fanqie) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 12),
           ArchiveSegmentedControl<bool>(
             values: const [false, true],
             value: _fanqieLibrary,
@@ -687,7 +693,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
           ),
         ],
         if (library) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           _filterRow('频道', [
             for (final channel in fanqieLibraryChannels)
               ArchiveFilterChip(
@@ -697,7 +703,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
                 onPressed: () => _selectFanqieLibraryChannel(channel.gender),
               ),
           ]),
-          const SizedBox(height: 2),
+          const SizedBox(height: 8),
           _filterRow('分类', [
             ArchiveFilterChip(
               key: const ValueKey('fanqie-library-category'),
@@ -713,7 +719,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
             ),
           ]),
         ] else ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           if (catalogPending)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
@@ -733,7 +739,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
                 ),
             ]),
           if (!catalogPending && _categories.isNotEmpty) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: 8),
             _filterRow('分类', [
               for (final category in _categories)
                 ArchiveFilterChip(
@@ -745,6 +751,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
             ]),
           ],
         ],
+        const SizedBox(height: 18),
       ],
     );
   }
@@ -772,7 +779,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
               children: [
                 for (final child in children)
                   Padding(
-                    padding: const EdgeInsets.only(right: 2),
+                    padding: const EdgeInsets.only(right: 4),
                     child: child,
                   ),
                 const SizedBox(width: 8),
