@@ -139,7 +139,7 @@ class _TagWorksPageState extends State<TagWorksPage> {
                     ),
                   if (_feed.items.isEmpty && !_feed.loading)
                     SliverFillRemaining(
-                      hasScrollBody: false,
+                      hasScrollBody: true,
                       child: ContentNotice(
                         icon: CupertinoIcons.book,
                         title: _feed.blockedItemCount > 0

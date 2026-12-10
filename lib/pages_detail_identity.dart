@@ -2,7 +2,6 @@ part of 'pages.dart';
 
 /// 详情页信息区：书籍身份、简介、标签与底部主操作。
 extension _DetailIdentity on _DetailPageState {
-
   Widget _identity(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final scale = MediaQuery.textScalerOf(context).scale(16) / 16;
@@ -235,6 +234,7 @@ extension _DetailIdentity on _DetailPageState {
 
   Widget _sourceLine(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final modern = UiSkinTokens.of(context).modern;
     return Semantics(
       label: '当前书源：$_sourceName',
       child: Row(
@@ -253,11 +253,14 @@ extension _DetailIdentity on _DetailPageState {
           Flexible(
             child: DecoratedBox(
               decoration: BoxDecoration(
-                border: Border.all(
-                  color: colors.outlineVariant.withValues(alpha: .7),
-                  width: .7,
-                ),
-                borderRadius: BorderRadius.circular(3),
+                color: modern ? colors.surfaceContainerHigh : null,
+                border: modern
+                    ? null
+                    : Border.all(
+                        color: colors.outlineVariant.withValues(alpha: .7),
+                        width: .7,
+                      ),
+                borderRadius: BorderRadius.circular(modern ? 8 : 3),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -281,6 +284,7 @@ extension _DetailIdentity on _DetailPageState {
 
   Widget _bookFacts(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final tokens = UiSkinTokens.of(context);
     final update = _updateStamp;
     final latest = _latestChapter;
     final facts = <(String, String)>[
@@ -295,11 +299,15 @@ extension _DetailIdentity on _DetailPageState {
         key: const ValueKey('detail-book-facts'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          border: Border.all(
-            color: colors.outlineVariant.withValues(alpha: .65),
-            width: .7,
-          ),
-          borderRadius: BorderRadius.circular(4),
+          color: tokens.modern ? colors.surface : null,
+          border: tokens.panelBorderWidth > 0
+              ? Border.all(
+                  color: tokens.panelBorder,
+                  width: tokens.panelBorderWidth,
+                )
+              : null,
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
+          boxShadow: tokens.panelShadow,
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -478,13 +486,20 @@ extension _DetailIdentity on _DetailPageState {
             label: '查看标签 $tag 的书籍',
             child: DecoratedBox(
               decoration: BoxDecoration(
-                border: Border.all(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.outlineVariant.withValues(alpha: .7),
-                  width: .7,
+                color: UiSkinTokens.of(context).modern
+                    ? Theme.of(context).colorScheme.surfaceContainerHigh
+                    : null,
+                border: UiSkinTokens.of(context).modern
+                    ? null
+                    : Border.all(
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.outlineVariant.withValues(alpha: .7),
+                        width: .7,
+                      ),
+                borderRadius: BorderRadius.circular(
+                  UiSkinTokens.of(context).modern ? 10 : 3,
                 ),
-                borderRadius: BorderRadius.circular(3),
               ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
@@ -513,18 +528,22 @@ extension _DetailIdentity on _DetailPageState {
     );
     final volume = novel.chapters[index].volumeTitle;
     final ink = Theme.of(context).colorScheme.onSurface;
+    final tokens = UiSkinTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
     return ArchiveRegistration(
       child: Container(
         key: const ValueKey('detail-resume-information'),
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          border: Border.all(
-            color: Theme.of(
-              context,
-            ).colorScheme.outlineVariant.withValues(alpha: .65),
-            width: .7,
-          ),
-          borderRadius: BorderRadius.circular(4),
+          color: tokens.modern ? scheme.surface : null,
+          border: tokens.panelBorderWidth > 0
+              ? Border.all(
+                  color: tokens.panelBorder,
+                  width: tokens.panelBorderWidth,
+                )
+              : null,
+          borderRadius: BorderRadius.circular(tokens.cardRadius),
+          boxShadow: tokens.panelShadow,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -883,6 +902,7 @@ extension _DetailIdentity on _DetailPageState {
           : state.contains(novel.id)
           ? _removeBookFromShelf
           : _toggleShelf,
+      tonal: true,
       onLongPress: isLocalBook(novel.id) ? null : _chooseShelfCategory,
     );
     final geometry = _footerGeometry(context);
@@ -922,6 +942,7 @@ extension _DetailIdentity on _DetailPageState {
     VoidCallback? onLongPress,
     String? semanticLabel,
     bool loading = false,
+    bool tonal = false,
   }) {
     final button = Semantics(
       button: true,
@@ -935,6 +956,7 @@ extension _DetailIdentity on _DetailPageState {
         label: label,
         onPressed: onTap,
         loading: loading,
+        tonal: tonal,
         height: DockLayout.heightOf(context),
         iconSize: DockLayout.iconSize,
         fontSize: DockLayout.labelFontSize,

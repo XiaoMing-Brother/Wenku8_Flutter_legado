@@ -42,6 +42,7 @@ import 'reader_handoff_navigation.dart';
 import 'reader_appearance.dart';
 import 'reader_illustrations.dart';
 import 'app_palette.dart';
+import 'ui_skin.dart';
 import 'book_sources/book_source_repository.dart';
 import 'book_sources/library_sources_repository.dart';
 import 'book_open_monitor.dart';
@@ -58,6 +59,7 @@ Future<void> main() async {
   final binding = WidgetsFlutterBinding.ensureInitialized();
   registerAppLicenses();
   TouchSamplingPolicy(binding);
+  await UiSkinStore.load();
   // Do not hold the first frame while Android is applying window insets.
   unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   final network = NetworkStatus();
@@ -628,6 +630,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
       state.appPalette.source,
       state.appPalette.seed,
       state.systemTonalColors?.signature,
+      UiSkinStore.value,
     );
     if (_themeKey != key) {
       _themeKey = key;
@@ -640,6 +643,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
         fontFamily: state.appFontFamily,
         palette: state.appPalette,
         systemColors: state.systemTonalColors,
+        skin: UiSkinStore.value,
       ),
     );
   }
@@ -685,7 +689,10 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: state.applicationChanges,
+      animation: Listenable.merge([
+        state.applicationChanges,
+        UiSkinStore.changes,
+      ]),
       builder: (context, child) {
         final typefaceChanged = _lastTypeface != state.appFontId;
         _lastTypeface = state.appFontId;
@@ -739,8 +746,12 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                             animation: state.glassChanges,
                             child: child,
                             builder: (context, child) => GlassAppearance(
-                              blur: state.glassBlur,
-                              opacity: state.glassOpacity,
+                              blur: UiSkinTokens.of(context).flatGlass
+                                  ? 0
+                                  : state.glassBlur,
+                              opacity: UiSkinTokens.of(context).flatGlass
+                                  ? 1
+                                  : state.glassOpacity,
                               child: ListeningScope(
                                 controller: listening,
                                 child: LanSyncScope(
@@ -820,7 +831,10 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                         _initialBookInboxSettled(false);
                         content = home;
                       }
-                      return CalligraphySplashGate(state: state, child: content);
+                      return CalligraphySplashGate(
+                        state: state,
+                        child: content,
+                      );
                     },
                   ),
                   settings: settings,

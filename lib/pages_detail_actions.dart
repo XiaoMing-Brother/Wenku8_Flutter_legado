@@ -2,7 +2,6 @@ part of 'pages.dart';
 
 /// 详情页顶部栏与操作菜单：返回、分享、缓存、换源等入口。
 extension _DetailActions on _DetailPageState {
-
   Widget _header(BuildContext context) => ArchiveHeaderBar(
     leading: GlassIconButton(
       icon: CupertinoIcons.back,
@@ -13,10 +12,13 @@ extension _DetailActions on _DetailPageState {
               if (!LibraryWorkspace.close(context)) Navigator.pop(context);
             },
     ),
-    title: ArchiveRouteTitle(
-      title: _displayTitle.trim().isEmpty ? '图书详情' : _displayTitle,
-      code: 'LIBRARY / BOOK DETAIL',
-    ),
+    // 极简皮肤不在页眉重复书名：首屏已有大标题，滚动后由内容自身说明。
+    title: UiSkinTokens.of(context).modern
+        ? const SizedBox.shrink()
+        : ArchiveRouteTitle(
+            title: _displayTitle.trim().isEmpty ? '图书详情' : _displayTitle,
+            code: 'LIBRARY / BOOK DETAIL',
+          ),
     actions: [
       GlassIconButton(
         key: const ValueKey('detail-share-button'),

@@ -534,7 +534,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
             )
           else if (_error != null && _items.isEmpty)
             SliverFillRemaining(
-              hasScrollBody: false,
+              hasScrollBody: true,
               child: ContentNotice(
                 icon: CupertinoIcons.wifi_exclamationmark,
                 title: library ? '书库加载失败' : '榜单加载失败',
@@ -547,7 +547,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
               _fanqieBoards.isEmpty &&
               _fanqieCatalogUnavailable)
             SliverFillRemaining(
-              hasScrollBody: false,
+              hasScrollBody: true,
               child: ContentNotice(
                 icon: CupertinoIcons.wifi_exclamationmark,
                 title: '番茄榜单加载失败',
@@ -557,7 +557,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
             )
           else if (_loaded && _items.isEmpty)
             SliverFillRemaining(
-              hasScrollBody: false,
+              hasScrollBody: true,
               child: ContentNotice(
                 icon: CupertinoIcons.book,
                 title: library ? '书库暂无书籍' : '榜单暂无书籍',
@@ -666,73 +666,54 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _chipRow([
-          for (final site in OfficialSite.values)
-            GlassTextButton(
-              key: ValueKey('official-site-${site.name}'),
-              compact: true,
-              selected: site == _site,
-              onPressed: () => _selectSite(site),
-              child: AppText(site.label),
-            ),
-        ]),
+        ArchiveSegmentedControl<OfficialSite>(
+          values: OfficialSite.values,
+          value: _site,
+          labelOf: (site) => site.label,
+          keyOf: (site) => ValueKey('official-site-${site.name}'),
+          onChanged: _selectSite,
+        ),
         if (_site == OfficialSite.fanqie) ...[
-          const SizedBox(height: 8),
-          _chipRow([
-            GlassTextButton(
-              key: const ValueKey('fanqie-mode-ranking'),
-              compact: true,
-              selected: !_fanqieLibrary,
-              onPressed: () => _selectFanqieMode(library: false),
-              child: const AppText('排行榜'),
+          const SizedBox(height: 10),
+          ArchiveSegmentedControl<bool>(
+            values: const [false, true],
+            value: _fanqieLibrary,
+            compact: true,
+            labelOf: (library) => library ? '分类书库' : '排行榜',
+            keyOf: (library) => ValueKey(
+              library ? 'fanqie-mode-library' : 'fanqie-mode-ranking',
             ),
-            GlassTextButton(
-              key: const ValueKey('fanqie-mode-library'),
-              compact: true,
-              selected: _fanqieLibrary,
-              onPressed: () => _selectFanqieMode(library: true),
-              child: const AppText('分类书库'),
-            ),
-          ]),
+            onChanged: (library) => _selectFanqieMode(library: library),
+          ),
         ],
         if (library) ...[
-          const SizedBox(height: 8),
-          _chipRow([
+          const SizedBox(height: 12),
+          _filterRow('频道', [
             for (final channel in fanqieLibraryChannels)
-              GlassTextButton(
+              ArchiveFilterChip(
                 key: ValueKey('fanqie-library-channel-${channel.gender}'),
-                compact: true,
+                label: channel.name,
                 selected: channel.gender == _fanqieLibraryGender,
                 onPressed: () => _selectFanqieLibraryChannel(channel.gender),
-                child: AppText(channel.name),
               ),
           ]),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              AppText('分类', style: TextStyle(fontSize: 12, color: muted)),
-              const SizedBox(width: 10),
-              GlassTextButton(
-                key: const ValueKey('fanqie-library-category'),
-                compact: true,
-                onPressed: _chooseFanqieLibraryCategory,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AppText(
-                      _fanqieLibraryCategoryId.isEmpty
-                          ? '全部书籍'
-                          : _fanqieLibraryCategoryName,
-                    ),
-                    const SizedBox(width: 4),
-                    const ArchiveIcon(CupertinoIcons.chevron_down, size: 12),
-                  ],
-                ),
+          const SizedBox(height: 2),
+          _filterRow('分类', [
+            ArchiveFilterChip(
+              key: const ValueKey('fanqie-library-category'),
+              label: _fanqieLibraryCategoryId.isEmpty
+                  ? '全部书籍'
+                  : _fanqieLibraryCategoryName,
+              selected: _fanqieLibraryCategoryId.isNotEmpty,
+              trailing: const ArchiveIcon(
+                CupertinoIcons.chevron_down,
+                size: 12,
               ),
-            ],
-          ),
+              onPressed: _chooseFanqieLibraryCategory,
+            ),
+          ]),
         ] else ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           if (catalogPending)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
@@ -741,63 +722,67 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
                 style: TextStyle(fontSize: 12, color: muted),
               ),
             )
-          else
-            _chipRow([
+          else if (rankings.isNotEmpty)
+            _filterRow('榜单', [
               for (final item in rankings)
-                GlassTextButton(
+                ArchiveFilterChip(
                   key: ValueKey('official-rank-${item.id}'),
-                  compact: true,
+                  label: item.title,
                   selected: item.id == ranking?.id,
                   onPressed: () => _selectRanking(item),
-                  child: AppText(item.title),
                 ),
             ]),
           if (!catalogPending && _categories.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(
-                      right: 8,
-                      top: 10,
-                      bottom: 10,
-                    ),
-                    child: AppText(
-                      '分类',
-                      style: TextStyle(fontSize: 12, color: muted),
-                    ),
-                  ),
-                  for (final category in _categories)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: GlassTextButton(
-                        key: ValueKey('official-category-${category.id}'),
-                        compact: true,
-                        selected: category.id == (ranking?.categoryId ?? ''),
-                        onPressed: () => _selectCategory(category),
-                        child: AppText(category.name),
-                      ),
-                    ),
-                ],
-              ),
-            ),
+            const SizedBox(height: 2),
+            _filterRow('分类', [
+              for (final category in _categories)
+                ArchiveFilterChip(
+                  key: ValueKey('official-category-${category.id}'),
+                  label: category.name,
+                  selected: category.id == (ranking?.categoryId ?? ''),
+                  onPressed: () => _selectCategory(category),
+                ),
+            ]),
           ],
         ],
       ],
     );
   }
 
-  Widget _chipRow(List<Widget> children) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
+  Widget _filterRow(String label, List<Widget> children) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return Row(
       children: [
-        for (final child in children)
-          Padding(padding: const EdgeInsets.only(right: 8), child: child),
+        SizedBox(
+          width: 30,
+          child: AppText(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.2,
+              letterSpacing: .3,
+              color: muted,
+            ),
+          ),
+        ),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final child in children)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: child,
+                  ),
+                const SizedBox(width: 8),
+              ],
+            ),
+          ),
+        ),
       ],
-    ),
-  );
+    );
+  }
 
   Widget _footer(BuildContext context) {
     if (_loading && _items.isNotEmpty) {

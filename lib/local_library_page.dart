@@ -787,6 +787,9 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
         listenable: _viewChanges ?? _bookChanges,
         builder: (context) {
           final books = _filteredBooks(organization);
+          // 本地书库完全为空时只保留一个引导空态，不再叠加书架与列表的空状态。
+          final libraryEmpty = widget.books.books.isEmpty;
+          final emptyPage = libraryEmpty && organization != null;
           final featured = organization?.viewMode.hasShelf == true
               ? _featuredBooks(organization, books)
               : const <Novel>[];
@@ -818,252 +821,276 @@ class _LocalLibraryPageState extends State<LocalLibraryPage>
                 grid: grid,
               ),
               slivers: [
-                SliverPadding(
-                  padding: EdgeInsets.fromLTRB(
-                    24,
-                    MediaQuery.paddingOf(context).top +
-                        FrostedHeader.toolbarHeight +
-                        20,
-                    24,
-                    14,
-                  ),
-                  sliver: SliverToBoxAdapter(
-                    // SliverToBoxAdapter does not retain its child's picture
-                    // like SliverList does. Keep the toolbar/labels out of the
-                    // scroll repaint path; glass still resolves its transform
-                    // and live backdrop when the retained layers composite.
-                    child: _localToolbarPaint(
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (mixed)
-                            _shelfToolbar(organization!, featured.length)
-                          else ...[
-                            _collectionToolbar(organization, books.length),
-                            _searchField(),
-                          ],
-                          const SizedBox(height: 14),
-                          if (widget.books.books.isEmpty &&
-                              organization != null) ...[
-                            const SizedBox(
-                              height: 180,
-                              child: ContentNotice(
-                                icon: CupertinoIcons.tray,
-                                title: '还没有本地书籍',
-                                message: '点击右上角菜单导入书籍，导入后可离线阅读。',
-                              ),
-                            ),
-                          ],
-                          if (organization == null)
-                            BookCollectionSkeleton(
-                              rows: 2,
-                              grid: grid,
-                              gridDensity:
-                                  organization?.gridDensity ??
-                                  const BookGridDensity.auto(),
-                              label: _importProgress == null
-                                  ? '正在整理本地书库'
-                                  : '正在导入 ${_importProgress!.$1} / ${_importProgress!.$2} 本',
-                            )
-                          else if (_importing) ...[
-                            AppText(
-                              _importProgress == null
-                                  ? '正在导入书籍'
-                                  : '正在导入 ${_importProgress!.$1} / ${_importProgress!.$2} 本',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            const SizedBox(
-                              height: 8,
-                              child: RefreshProgress(label: '正在导入书籍'),
-                            ),
-                          ],
-                          if ((_error ?? widget.books.seriesError) != null) ...[
-                            AppText(
-                              (_error ?? widget.books.seriesError)!,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                            if (organization == null)
-                              GlassTextButton(
-                                onPressed: _load,
-                                child: const AppText('重试'),
-                              ),
-                          ],
-                          if (organization != null &&
-                              books.isEmpty &&
-                              widget.books.books.isNotEmpty &&
-                              !mixed)
-                            SizedBox(
-                              height: 180,
-                              child: ContentNotice(
-                                icon: CupertinoIcons.search,
-                                title: '没有符合条件的书籍',
-                                message: '换个分类、阅读状态或关键词再试。',
-                                secondaryAction: GlassTextButton(
-                                  onPressed: () =>
-                                      _clearCollectionFilters(organization),
-                                  child: const AppText('清除筛选'),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                if (mixed && featured.isEmpty)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
-                    sliver: SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 180,
-                        child: ContentNotice(
-                          icon: CupertinoIcons.book,
-                          title: '立体书架暂无符合条件的书籍',
-                          message: '调整收藏范围或分类后再试。',
-                          secondaryAction: organization == null
-                              ? null
-                              : GlassTextButton(
-                                  onPressed: () =>
-                                      _clearCollectionFilters(organization),
-                                  child: const AppText('清除筛选'),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                if (shelf)
-                  SliverToBoxAdapter(
+                if (emptyPage)
+                  SliverFillRemaining(
+                    // ContentNotice 自带 LayoutBuilder，不能走 intrinsic 高度。
+                    hasScrollBody: true,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: ArchiveFileCarousel(
-                        key: ValueKey((
-                          'local-shelf',
-                          independent
-                              ? organization!.shelfContent.record
-                              : (
-                                  _collectionCategory(organization!),
-                                  organization.readingFilter,
-                                  organization.sort,
-                                  _search.text,
-                                ),
-                          independent ? _shelfCategory(organization) : null,
-                        )),
-                        books: featured,
-                        repeatFill: organization.shelfPreferences.repeatFill,
-                        library: widget.state,
-                        entry: ReadingEntry.local,
-                        reduceMotion: widget.state.reduceMotion,
-                        animateEntrance: true,
-                        onOpen: _open,
+                      padding: EdgeInsets.fromLTRB(
+                        24,
+                        MediaQuery.paddingOf(context).top +
+                            FrostedHeader.toolbarHeight,
+                        24,
+                        24,
+                      ),
+                      child: const ContentNotice(
+                        icon: CupertinoIcons.tray,
+                        title: '还没有本地书籍',
+                        message: '点击右上角菜单导入书籍，导入后可离线阅读。',
                       ),
                     ),
-                  ),
-                if (mixed)
+                  )
+                else ...[
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      24,
+                      MediaQuery.paddingOf(context).top +
+                          FrostedHeader.toolbarHeight +
+                          20,
+                      24,
+                      14,
+                    ),
                     sliver: SliverToBoxAdapter(
+                      // SliverToBoxAdapter does not retain its child's picture
+                      // like SliverList does. Keep the toolbar/labels out of the
+                      // scroll repaint path; glass still resolves its transform
+                      // and live backdrop when the retained layers composite.
                       child: _localToolbarPaint(
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _collectionToolbar(organization, books.length),
-                            _searchField(),
+                            if (mixed && !libraryEmpty)
+                              _shelfToolbar(organization!, featured.length)
+                            else if (!mixed) ...[
+                              _collectionToolbar(organization, books.length),
+                              _searchField(),
+                            ],
+                            const SizedBox(height: 14),
+                            if (libraryEmpty && organization != null) ...[
+                              const SizedBox(
+                                height: 180,
+                                child: ContentNotice(
+                                  icon: CupertinoIcons.tray,
+                                  title: '还没有本地书籍',
+                                  message: '点击右上角菜单导入书籍，导入后可离线阅读。',
+                                ),
+                              ),
+                            ],
+                            if (organization == null)
+                              BookCollectionSkeleton(
+                                rows: 2,
+                                grid: grid,
+                                gridDensity:
+                                    organization?.gridDensity ??
+                                    const BookGridDensity.auto(),
+                                label: _importProgress == null
+                                    ? '正在整理本地书库'
+                                    : '正在导入 ${_importProgress!.$1} / ${_importProgress!.$2} 本',
+                              )
+                            else if (_importing) ...[
+                              AppText(
+                                _importProgress == null
+                                    ? '正在导入书籍'
+                                    : '正在导入 ${_importProgress!.$1} / ${_importProgress!.$2} 本',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              const SizedBox(
+                                height: 8,
+                                child: RefreshProgress(label: '正在导入书籍'),
+                              ),
+                            ],
+                            if ((_error ?? widget.books.seriesError) !=
+                                null) ...[
+                              AppText(
+                                (_error ?? widget.books.seriesError)!,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                              if (organization == null)
+                                GlassTextButton(
+                                  onPressed: _load,
+                                  child: const AppText('重试'),
+                                ),
+                            ],
+                            if (organization != null &&
+                                books.isEmpty &&
+                                widget.books.books.isNotEmpty &&
+                                !mixed)
+                              SizedBox(
+                                height: 180,
+                                child: ContentNotice(
+                                  icon: CupertinoIcons.search,
+                                  title: '没有符合条件的书籍',
+                                  message: '换个分类、阅读状态或关键词再试。',
+                                  secondaryAction: GlassTextButton(
+                                    onPressed: () =>
+                                        _clearCollectionFilters(organization),
+                                    child: const AppText('清除筛选'),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
                     ),
                   ),
-                if (mixed && books.isEmpty)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
-                    sliver: SliverToBoxAdapter(
-                      child: SizedBox(
-                        height: 180,
-                        child: ContentNotice(
-                          icon: CupertinoIcons.search,
-                          title: '暂无符合条件的书籍',
-                          message: '换个分类、阅读状态或关键词再试。',
-                          secondaryAction: organization == null
-                              ? null
-                              : GlassTextButton(
-                                  onPressed: () =>
-                                      _clearCollectionFilters(organization),
-                                  child: const AppText('清除筛选'),
-                                ),
+                  if (mixed && featured.isEmpty && !libraryEmpty)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+                      sliver: SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 180,
+                          child: ContentNotice(
+                            icon: CupertinoIcons.book,
+                            title: '立体书架暂无符合条件的书籍',
+                            message: '调整收藏范围或分类后再试。',
+                            secondaryAction: organization == null
+                                ? null
+                                : GlassTextButton(
+                                    onPressed: () =>
+                                        _clearCollectionFilters(organization),
+                                    child: const AppText('清除筛选'),
+                                  ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  sliver: BookCollectionSliver(
-                    shareRowGlass: !grid,
-                    grid: grid,
-                    gridDensity:
-                        organization?.gridDensity ??
-                        const BookGridDensity.auto(),
-                    gridBottomInset: widget.showHeader
-                        ? MediaQuery.paddingOf(context).bottom + 32
-                        : DockLayout.scrollPaddingOf(context),
-                    onGridViewport: (v) => _gridViewport.value = v,
-                    itemCount: rows.length,
-                    itemBuilder: (context, index) {
-                      final book = rows[index],
-                          tag = ValueKey('local-cover-${rows[index].id}');
-                      return LoadedContentItem(
-                        key: ValueKey(book.id),
-                        index: index,
-                        placeholder: grid
-                            ? const BookGridSkeleton()
-                            : const BookRowSkeleton(),
-                        child: grid
-                            ? BookGridTile(
-                                key: ValueKey('local-grid-book-${book.id}'),
-                                book: book,
-                                coverHeroTag: tag,
-                                onTap: () => _open(book, tag),
-                                progress: _gridProgress(book),
-                                trailing: GlassMenuAnchor(
-                                  child: Builder(
-                                    builder: (anchor) => GlassIconButton.custom(
-                                      label: '整理 ${book.title}',
-                                      onPressed: () => _bookMenu(anchor, book),
-                                      liveGlass: false,
-                                      transparent: true,
-                                      child: const ArchiveIcon(
-                                        CupertinoIcons.ellipsis,
-                                        size: 18,
+                  if (shelf)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: ArchiveFileCarousel(
+                          key: ValueKey((
+                            'local-shelf',
+                            independent
+                                ? organization!.shelfContent.record
+                                : (
+                                    _collectionCategory(organization!),
+                                    organization.readingFilter,
+                                    organization.sort,
+                                    _search.text,
+                                  ),
+                            independent ? _shelfCategory(organization) : null,
+                          )),
+                          books: featured,
+                          repeatFill: organization.shelfPreferences.repeatFill,
+                          library: widget.state,
+                          entry: ReadingEntry.local,
+                          reduceMotion: widget.state.reduceMotion,
+                          animateEntrance: true,
+                          onOpen: _open,
+                        ),
+                      ),
+                    ),
+                  if (mixed && !libraryEmpty)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 16),
+                      sliver: SliverToBoxAdapter(
+                        child: _localToolbarPaint(
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              _collectionToolbar(organization, books.length),
+                              _searchField(),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (mixed && books.isEmpty && !libraryEmpty)
+                    SliverPadding(
+                      padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+                      sliver: SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 180,
+                          child: ContentNotice(
+                            icon: CupertinoIcons.search,
+                            title: '暂无符合条件的书籍',
+                            message: '换个分类、阅读状态或关键词再试。',
+                            secondaryAction: organization == null
+                                ? null
+                                : GlassTextButton(
+                                    onPressed: () =>
+                                        _clearCollectionFilters(organization),
+                                    child: const AppText('清除筛选'),
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    sliver: BookCollectionSliver(
+                      shareRowGlass: !grid,
+                      grid: grid,
+                      gridDensity:
+                          organization?.gridDensity ??
+                          const BookGridDensity.auto(),
+                      gridBottomInset: widget.showHeader
+                          ? MediaQuery.paddingOf(context).bottom + 32
+                          : DockLayout.scrollPaddingOf(context),
+                      onGridViewport: (v) => _gridViewport.value = v,
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) {
+                        final book = rows[index],
+                            tag = ValueKey('local-cover-${rows[index].id}');
+                        return LoadedContentItem(
+                          key: ValueKey(book.id),
+                          index: index,
+                          placeholder: grid
+                              ? const BookGridSkeleton()
+                              : const BookRowSkeleton(),
+                          child: grid
+                              ? BookGridTile(
+                                  key: ValueKey('local-grid-book-${book.id}'),
+                                  book: book,
+                                  coverHeroTag: tag,
+                                  onTap: () => _open(book, tag),
+                                  progress: _gridProgress(book),
+                                  trailing: GlassMenuAnchor(
+                                    child: Builder(
+                                      builder: (anchor) =>
+                                          GlassIconButton.custom(
+                                            label: '整理 ${book.title}',
+                                            onPressed: () =>
+                                                _bookMenu(anchor, book),
+                                            liveGlass: false,
+                                            transparent: true,
+                                            child: const ArchiveIcon(
+                                              CupertinoIcons.ellipsis,
+                                              size: 18,
+                                            ),
+                                          ),
+                                    ),
+                                  ),
+                                )
+                              : NovelRow(
+                                  novel: book,
+                                  coverHeroTag: tag,
+                                  onTap: () => _open(book, tag),
+                                  trailing: GlassMenuAnchor(
+                                    child: Builder(
+                                      builder: (anchor) => CompactRowMenuButton(
+                                        label: '整理 ${book.title}',
+                                        onPressed: () =>
+                                            _bookMenu(anchor, book),
                                       ),
                                     ),
                                   ),
                                 ),
-                              )
-                            : NovelRow(
-                                novel: book,
-                                coverHeroTag: tag,
-                                onTap: () => _open(book, tag),
-                                trailing: GlassMenuAnchor(
-                                  child: Builder(
-                                    builder: (anchor) => CompactRowMenuButton(
-                                      label: '整理 ${book.title}',
-                                      onPressed: () => _bookMenu(anchor, book),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
-                ),
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: widget.showHeader
-                        ? MediaQuery.paddingOf(context).bottom + 32
-                        : DockLayout.scrollPaddingOf(context),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: widget.showHeader
+                          ? MediaQuery.paddingOf(context).bottom + 32
+                          : DockLayout.scrollPaddingOf(context),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           );

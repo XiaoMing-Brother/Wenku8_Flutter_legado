@@ -10,6 +10,7 @@ import 'library_state.dart';
 import 'palette_image.dart';
 import 'personal_images.dart';
 import 'reader_tools.dart';
+import 'ui_skin.dart';
 
 String paletteHex(Color color) =>
     '#${(color.toARGB32() & 0xffffff).toRadixString(16).padLeft(6, '0').toUpperCase()}';
@@ -152,6 +153,32 @@ class _PaletteSettingsPageState extends State<PaletteSettingsPage>
             child: ListView(
               padding: featurePadding(context),
               children: [
+                const ArchiveSection(
+                  title: '界面风格',
+                  code: 'APPEARANCE / SKIN',
+                  subtitle: '极简现代使用中性底色、圆角卡片与更轻的层级；经典档案保留网格底纹和档案编号。',
+                ),
+                const SizedBox(height: 16),
+                AnimatedBuilder(
+                  animation: UiSkinStore.changes,
+                  builder: (context, _) => Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final skin in UiSkin.values)
+                        GlassTextButton(
+                          key: ValueKey('ui-skin-${skin.name}'),
+                          compact: true,
+                          selected: UiSkinStore.value == skin,
+                          onPressed: () => unawaited(UiSkinStore.set(skin)),
+                          child: AppText(
+                            skin.label,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 28),
                 const ArchiveSection(
                   title: '莫奈配色',
                   code: 'APPEARANCE / TONAL PALETTE',

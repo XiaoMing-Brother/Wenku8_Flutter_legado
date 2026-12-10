@@ -14,6 +14,8 @@ import 'app_window_insets.dart';
 import 'app_search_field.dart';
 import 'setting_menu.dart';
 import 'cover_images.dart';
+import 'cover_ambient.dart';
+import 'ui_skin.dart';
 import 'change_cover_sheet.dart';
 import 'font_settings_page.dart';
 import 'palette_settings_page.dart';
@@ -2265,6 +2267,14 @@ class _ShelfPageState extends State<ShelfPage>
                       onRetry: () =>
                           _offline!.loadCache().catchError((Object _) {}),
                     )
+                  : saved.isEmpty
+                  ? _emptyShelfBody(
+                      context,
+                      hasAny:
+                          all.isNotEmpty ||
+                          state.shelf.isNotEmpty ||
+                          state.shelfSourceFilter != 'all',
+                    )
                   : BookCollectionView.builder(
                       key: const PageStorageKey('shelf'),
                       shareRowGlass: !grid,
@@ -2309,11 +2319,13 @@ class _ShelfPageState extends State<ShelfPage>
                             padding: const EdgeInsets.only(bottom: 24),
                             child: featured.isNotEmpty
                                 ? _preview(featured)
-                                : AppText(
-                                    state.shelf.isEmpty
-                                        ? '书架还空着，点右上角搜索图书加入'
-                                        : '立体书架暂无符合条件的书籍',
-                                    style: const TextStyle(fontSize: 13),
+                                : SizedBox(
+                                    height: 168,
+                                    child: ContentNotice(
+                                      icon: CupertinoIcons.book,
+                                      title: '立体书架暂无符合条件的书籍',
+                                      message: '切换上方分类，或调整筛选后再看。',
+                                    ),
                                   ),
                           );
                         }
@@ -2323,52 +2335,6 @@ class _ShelfPageState extends State<ShelfPage>
                           return Padding(
                             padding: EdgeInsets.only(bottom: 16),
                             child: _lowerShelfToolbar(saved.length),
-                          );
-                        }
-                        if (showCollection &&
-                            saved.isEmpty &&
-                            index == leadingCount) {
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 40),
-                            child: SizedBox(
-                              height: 220,
-                              child: ContentNotice(
-                                icon: CupertinoIcons.book,
-                                title:
-                                    all.isNotEmpty ||
-                                        state.combinedShelf &&
-                                            state.shelfSourceFilter != 'all'
-                                    ? '没有符合条件的书'
-                                    : _cacheOnly
-                                    ? '没有可离线阅读的书'
-                                    : state.shelf.isEmpty
-                                    ? '书架还空着'
-                                    : '没有符合条件的书',
-                                message: _cacheOnly
-                                    ? state.combinedShelf
-                                          ? '已缓存的收藏和本地导入书籍会显示在这里'
-                                          : '已缓存正文的收藏会显示在这里，本地导入请到「本地」阅读'
-                                    : state.combinedShelf && all.isEmpty
-                                    ? '收藏喜欢的书，或点击右上角更多按钮导入书籍'
-                                    : state.shelf.isEmpty
-                                    ? '在发现页收藏喜欢的书'
-                                    : '试试其他关键词或切回全部',
-                                secondaryAction:
-                                    state.shelf.isNotEmpty &&
-                                        (state.shelfFilter != 'all' ||
-                                            state.shelfSourceFilter != 'all')
-                                    ? GlassTextButton(
-                                        onPressed: () => unawaited(
-                                          state.setShelfView(
-                                            filter: 'all',
-                                            source: 'all',
-                                          ),
-                                        ),
-                                        child: const AppText('清除筛选'),
-                                      )
-                                    : null,
-                              ),
-                            ),
                           );
                         }
                         final rowIndex = index - leadingCount;
@@ -3998,6 +3964,10 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         // whole sliver tree on each frame of the IME's inset animation.
         resizeToAvoidBottomInset: false,
         body: Atmosphere(
+          // 极简皮肤用封面主色铺一层很淡的氛围光，经典档案保持网格底。
+          headerBackground: UiSkinTokens.of(context).modern
+              ? CoverAmbientGlow(novel: _coverNovel)
+              : null,
           child: GlassHeaderLayout(
             header: _header(context),
             body: AbsorbPointer(

@@ -7,6 +7,7 @@ import 'glass_palette.dart';
 import 'library_state.dart';
 import 'reader_preferences.dart';
 import 'app_palette.dart';
+import 'ui_skin.dart';
 
 ThemeData readerTheme(
   ThemeData app,
@@ -17,7 +18,12 @@ ThemeData readerTheme(
   final paper = preferences.background(appDark);
   final brightness = ThemeData.estimateBrightnessForColor(paper);
   final dark = brightness == Brightness.dark;
-  final base = novelTheme(brightness, fontFamily: fontFamily);
+  // 阅读器弹层沿用应用当前皮肤：纸张底色保留，编号/分隔线与圆角跟随极简现代。
+  final base = novelTheme(
+    brightness,
+    fontFamily: fontFamily,
+    skin: UiSkinStore.value,
+  );
   // Dim only the article's ink. Sliders, buttons and text selection retain
   // their readable control contrast while a user previews night text levels.
   final ink = preferences.controlForeground(appDark);
@@ -135,6 +141,7 @@ class _ReaderAppearanceState extends State<ReaderAppearance> {
       look.accent,
       look.highlight,
       look.chromeColor,
+      UiSkinStore.value,
     );
     final family = widget.state.readerFontFamilyFor(widget.bookId);
     if (_base?.brightness != widget.appTheme.brightness ||

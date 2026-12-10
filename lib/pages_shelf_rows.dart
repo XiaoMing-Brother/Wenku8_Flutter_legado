@@ -15,7 +15,6 @@ const _shelfRowDisplayOptions = <(String, String, String)>[
 
 /// 书架页列表与宫格行：书行、分类副信息、进度与行显示设置。
 extension _ShelfRows on _ShelfPageState {
-
   Widget _unresolvedRow(int id, {required bool pending, required bool grid}) {
     if (pending) {
       return grid
@@ -236,5 +235,90 @@ extension _ShelfRows on _ShelfPageState {
     if (count <= 0) return null;
     final within = state.positionFor(book.id)?.fraction ?? 0;
     return ((state.chapterForNovel(book) + within) / count).clamp(0.0, 1.0);
+  }
+
+  /// 书架为空或筛选后无结果时占满内容区，避免只剩一行提示或被工具栏切碎。
+  Widget _emptyShelfBody(BuildContext context, {required bool hasAny}) {
+    final filtered = !_cacheOnly && hasAny;
+    final showToolbar = filtered || _standaloneSearch;
+    final top =
+        MediaQuery.paddingOf(context).top + FrostedHeader.toolbarHeight + 20;
+    final bottom = DockLayout.scrollPaddingOf(context);
+    return CustomScrollView(
+      key: const PageStorageKey('shelf-empty'),
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: [
+        if (showToolbar)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(24, top, 24, 0),
+            sliver: SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: _lowerShelfToolbar(0),
+              ),
+            ),
+          ),
+        SliverFillRemaining(
+          // ContentNotice 内部带 LayoutBuilder，不能让 SliverFillRemaining 走
+          // intrinsic 高度计算；这里按滚动体分配剩余高度。
+          hasScrollBody: true,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(24, showToolbar ? 0 : top, 24, bottom),
+            child: _emptyShelfNotice(filtered: filtered),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _emptyShelfNotice({required bool filtered}) {
+    final String title;
+    final String message;
+    if (_cacheOnly) {
+      title = '没有可离线阅读的书';
+      message = state.combinedShelf
+          ? '已缓存的收藏和本地导入书籍会显示在这里。'
+          : '已缓存正文的收藏会显示在这里，本地导入请到「本地」阅读。';
+    } else if (filtered) {
+      title = '没有符合条件的书';
+      message = '换个关键词、分类或阅读状态再试。';
+    } else {
+      title = '书架还空着';
+      message = state.combinedShelf
+          ? '收藏喜欢的书，或点击右上角更多按钮导入书籍。'
+          : '在发现页收藏喜欢的书，或搜索书名加入书架。';
+    }
+    final VoidCallback? action = _cacheOnly
+        ? null
+        : filtered
+        ? () => unawaited(_clearShelfFilters())
+        : _openShelfSearch;
+    return ContentNotice(
+      icon: filtered ? CupertinoIcons.search : CupertinoIcons.book,
+      title: title,
+      message: message,
+      onRetry: action,
+      actionLabel: filtered ? '清除筛选' : '搜索图书',
+    );
+  }
+
+  void _openShelfSearch() {
+    final search = widget.onSearch;
+    if (search != null) {
+      search();
+      return;
+    }
+    _rebuild(() => _standaloneSearch = true);
+  }
+
+  Future<void> _clearShelfFilters() async {
+    _query.clear();
+    try {
+      await state.organization.select(LocalLibraryPreferences.all, shelf: true);
+    } on FormatException {
+      // 「全部」分类始终可用；单次保存失败不影响其它筛选复位。
+    }
+    await state.setShelfView(filter: 'all', source: 'all');
+    if (mounted) _rebuild();
   }
 }

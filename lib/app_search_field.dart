@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_ui.dart';
+import 'ui_skin.dart';
 
 /// One borderless input inside the shared glass plate. Embedded header searches
 /// keep their animated outer plate, rather than nesting a filled Material field.
@@ -110,8 +111,17 @@ class _AppSearchFieldState extends State<AppSearchField> {
         ],
       ),
     );
-    return widget.embedded
-        ? child
-        : LiquidGlass(radius: 24, elevated: false, child: child);
+    if (widget.embedded) return child;
+    final tokens = UiSkinTokens.of(context);
+    if (tokens.modern) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+        ),
+        child: child,
+      );
+    }
+    return LiquidGlass(radius: 24, elevated: false, child: child);
   }
 }

@@ -5,6 +5,7 @@ import 'app_language.dart';
 
 import 'archive_motion.dart';
 import 'library_reflow.dart';
+import 'ui_skin.dart';
 
 /// The archive vocabulary is foreground geometry, not another filter layer.
 /// Codes, rules and registration marks are static and carry no idle ticker.
@@ -54,68 +55,78 @@ class ArchiveMasthead extends StatelessWidget {
   final bool brand;
 
   @override
-  Widget build(BuildContext context) => LibraryReflowPart(
-    child: Row(
-      children: [
-        if (brand) ...[
-          ExcludeSemantics(
-            child: SizedBox(
-              width: 30,
-              height: 34,
-              child: Center(
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(5),
-                  child: Image.asset(
-                    'assets/branding/app-icon.png',
-                    key: const ValueKey('discovery-app-icon'),
-                    width: 30,
-                    height: 30,
-                    fit: BoxFit.contain,
-                    cacheWidth: (30 * MediaQuery.devicePixelRatioOf(context))
-                        .ceil(),
-                    excludeFromSemantics: true,
+  Widget build(BuildContext context) {
+    final tokens = UiSkinTokens.of(context);
+    final modern = tokens.modern;
+    return LibraryReflowPart(
+      child: Row(
+        children: [
+          if (brand) ...[
+            ExcludeSemantics(
+              child: SizedBox(
+                width: 30,
+                height: 34,
+                child: Center(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(5),
+                    child: Image.asset(
+                      'assets/branding/app-icon.png',
+                      key: const ValueKey('discovery-app-icon'),
+                      width: 30,
+                      height: 30,
+                      fit: BoxFit.contain,
+                      cacheWidth: (30 * MediaQuery.devicePixelRatioOf(context))
+                          .ceil(),
+                      excludeFromSemantics: true,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 10),
-        ],
-        Expanded(
-          // Keep the fixed 56 px toolbar usable with large system text, without
-          // shrinking any reading content or enlarging its pinned hitbox plane.
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
+            const SizedBox(width: 10),
+          ],
+          Expanded(
+            // Keep the fixed 56 px toolbar usable with large system text, without
+            // shrinking any reading content or enlarging its pinned hitbox plane.
+            child: Align(
               alignment: Alignment.centerLeft,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Keep the navigation landmark immediately readable; the
-                  // archive address below it performs the terminal assembly.
-                  AppText(
-                    title,
-                    maxLines: 1,
-                    style: const TextStyle(
-                      fontSize: 23,
-                      height: 1.18,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: -.7,
-                      shadows: [],
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Keep the navigation landmark immediately readable; the
+                    // archive address below it performs the terminal assembly.
+                    AppText(
+                      title,
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: modern ? 24 : 23,
+                        height: 1.18,
+                        fontWeight: modern ? FontWeight.w700 : FontWeight.w800,
+                        letterSpacing: modern ? -.5 : -.7,
+                        shadows: [],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 3),
-                  ArchivePart(start: .16, end: .88, child: ArchiveCode(code)),
-                ],
+                    if (tokens.showArchiveCodes) ...[
+                      const SizedBox(height: 3),
+                      ArchivePart(
+                        start: .16,
+                        end: .88,
+                        child: ArchiveCode(code),
+                      ),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }
 
 class ArchiveCode extends StatelessWidget {
@@ -127,18 +138,25 @@ class ArchiveCode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final modern = UiSkinTokens.of(context).modern;
+    final resolvedColor = color ?? (inverse ? scheme.surface : null);
     final label = AppText(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       textScaler: TextScaler.noScaling,
-      style: ArchiveDesign.codeStyle(
-        context,
-        color: color ?? (inverse ? scheme.surface : null),
-      ),
+      style: modern
+          ? TextStyle(
+              fontSize: 10,
+              height: 1.3,
+              letterSpacing: .6,
+              fontWeight: FontWeight.w500,
+              color: resolvedColor ?? scheme.onSurfaceVariant,
+            )
+          : ArchiveDesign.codeStyle(context, color: resolvedColor),
     );
     return ExcludeSemantics(
-      child: inverse
+      child: inverse && !modern
           ? ColoredBox(
               color: scheme.onSurface,
               child: Padding(
@@ -165,85 +183,119 @@ class ArchiveSection extends StatelessWidget {
   final bool centeredTitle;
 
   @override
-  Widget build(BuildContext context) => centeredTitle
-      ? Center(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: AppText(
-              title,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-          ),
-        )
-      : LibraryReflowPart(
+  Widget build(BuildContext context) {
+    if (centeredTitle) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: AppText(title, style: Theme.of(context).textTheme.titleMedium),
+        ),
+      );
+    }
+    final scheme = Theme.of(context).colorScheme;
+    if (UiSkinTokens.of(context).modern) {
+      return LibraryReflowPart(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 2),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  children: [
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: math.max(0, constraints.maxWidth - 17),
-                      ),
-                      child: ArchivePart(
-                        start: .1,
-                        end: .68,
-                        child: ArchiveCode(code),
-                      ),
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: const ArchivePart(
-                        start: 0,
-                        end: .46,
-                        child: ExcludeSemantics(
-                          child: Divider(height: 1, thickness: .6),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    ExcludeSemantics(
-                      child: SizedBox(
-                        width: 3,
-                        height: 3,
-                        child: ColoredBox(
-                          color: Theme.of(context).colorScheme.onSurface,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 7),
-              ArchivePart(
-                start: .16,
-                end: .82,
-                child: AppText(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    height: 1.25,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -.3,
-                  ),
+              AppText(
+                title,
+                style: const TextStyle(
+                  fontSize: 16,
+                  height: 1.3,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -.1,
                 ),
               ),
               if (subtitle.isNotEmpty) ...[
-                const SizedBox(height: 5),
+                const SizedBox(height: 4),
                 AppText(
                   subtitle,
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.5,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
               ],
             ],
           ),
-        );
+        ),
+      );
+    }
+    return LibraryReflowPart(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) => Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.max(0, constraints.maxWidth - 17),
+                  ),
+                  child: ArchivePart(
+                    start: .1,
+                    end: .68,
+                    child: ArchiveCode(code),
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: const ArchivePart(
+                    start: 0,
+                    end: .46,
+                    child: ExcludeSemantics(
+                      child: Divider(height: 1, thickness: .6),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+                ExcludeSemantics(
+                  child: SizedBox(
+                    width: 3,
+                    height: 3,
+                    child: ColoredBox(
+                      color: Theme.of(context).colorScheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 7),
+          ArchivePart(
+            start: .16,
+            end: .82,
+            child: AppText(
+              title,
+              style: const TextStyle(
+                fontSize: 18,
+                height: 1.25,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -.3,
+              ),
+            ),
+          ),
+          if (subtitle.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            AppText(
+              subtitle,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 /// Readable route title plus a restrained archive address below it.
@@ -253,28 +305,36 @@ class ArchiveRouteTitle extends StatelessWidget {
   final String code;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) => FittedBox(
-      fit: BoxFit.scaleDown,
-      child: SizedBox(
-        width: constraints.maxWidth,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppText(
-              title,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-            ),
-            const SizedBox(height: 3),
-            ArchiveCode(code),
-          ],
+  Widget build(BuildContext context) {
+    final tokens = UiSkinTokens.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: SizedBox(
+          width: constraints.maxWidth,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppText(
+                title,
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: tokens.modern ? 16 : 14,
+                ),
+              ),
+              if (tokens.showArchiveCodes) ...[
+                const SizedBox(height: 3),
+                ArchiveCode(code),
+              ],
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class ArchiveRegistration extends StatelessWidget {
@@ -283,13 +343,18 @@ class ArchiveRegistration extends StatelessWidget {
   final double inset;
 
   @override
-  Widget build(BuildContext context) => CustomPaint(
-    foregroundPainter: _RegistrationPainter(
-      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: .5),
-      inset: inset,
-    ),
-    child: child,
-  );
+  Widget build(BuildContext context) =>
+      UiSkinTokens.of(context).showRegistration
+      ? CustomPaint(
+          foregroundPainter: _RegistrationPainter(
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: .5),
+            inset: inset,
+          ),
+          child: child,
+        )
+      : child;
 }
 
 class _RegistrationPainter extends CustomPainter {
