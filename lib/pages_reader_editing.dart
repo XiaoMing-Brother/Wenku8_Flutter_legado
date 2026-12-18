@@ -9,7 +9,7 @@ extension _ReaderEditing on _ReaderPageState {
     final content = _currentContent;
     if (content == null || book.chapters.isEmpty) return;
     if (repository is! OfflineNovelRepository) {
-      showNovelFeedback(context, '本地书籍请到「本地书库」编辑', haptic: HapticCue.error);
+      showNovelFeedback(context, '当前书籍暂不支持正文编辑', haptic: HapticCue.error);
       return;
     }
     final chapter = book.chapters[_chapter];

@@ -565,7 +565,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
     };
     final skippedLocal = ids.length - removable.length;
     if (removable.isEmpty) {
-      showNovelFeedback(context, '本地导入书请到本地书库整理');
+      showNovelFeedback(context, '本地导入书请点开书籍，在「书籍配置」中移除');
       return;
     }
     final cache = _offline?.cache;

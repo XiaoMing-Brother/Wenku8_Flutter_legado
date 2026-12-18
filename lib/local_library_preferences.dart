@@ -35,6 +35,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
   /// 主书架支持的内置分类。
   static const builtinCategories = <String, String>{
     all: '全部书籍',
+    local: '本地',
     finished: '已读完',
     unread: '未读',
     reading: '在读',
@@ -64,7 +65,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
 
   Map<String, String> get mergedShelfCategories => {
     for (final entry in enabledCategories.entries)
-      if (entry.key != local && entry.key != unfiled) entry.key: entry.value,
+      if (entry.key != unfiled) entry.key: entry.value,
   };
 
   bool isLocalCategory(String id) => localCategoryOptions.containsKey(id);
@@ -213,7 +214,9 @@ class LocalLibraryPreferences extends ChangeNotifier {
   /// 「全部书籍」是整体视图，不作为归类目标，因此不在这里列出。
   Map<String, String> get allBookCategories => {
     for (final id in orderedCategories)
-      if (id != all && (isBuiltin(id) || _hasGroup(id))) id: nameOf(id),
+      // 「本地」按来源动态匹配，不能作为手动归类目标。
+      if (id != all && id != local && (isBuiltin(id) || _hasGroup(id)))
+        id: nameOf(id),
   };
 
   bool hasBookCategory(String id) => isBuiltin(id) || _hasGroup(id);
@@ -420,8 +423,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (_legacyLocalReadingFilter(category) case final legacy?) {
       return value.copyWith(category: _localReadingCategory(legacy));
     }
-    if (category == local) return value.copyWith(category: all);
     return isLocalCategory(category) ||
+            category == local ||
             category == unfiled ||
             categoryAuthor(category) != null
         ? value
@@ -923,7 +926,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
     await _replaceOrganization(next);
   }
 
-  /// 隐藏的分组不再出现在书架/本地页的分类选择器里，书籍本身不受影响。
+  /// 隐藏的分组不再出现在书架的分类选择器里，书籍本身不受影响。
   Future<void> setGroupVisible(String id, bool visible) => _organize(() async {
     if (!_hasGroup(id) || isGroupVisible(id) == visible) return;
     if (!visible) {

@@ -14,31 +14,22 @@ class HomeNavigation extends ChangeNotifier {
 
   final LibraryState preferences;
   final NetworkStatus? network;
-  late ({bool localReader, bool cachedShelf, bool combinedShelf}) _value;
+  late ({bool localReader, bool cachedShelf}) _value;
 
-  ({bool localReader, bool cachedShelf, bool combinedShelf}) _read() => (
+  ({bool localReader, bool cachedShelf}) _read() => (
     localReader: preferences.localReaderMode,
     cachedShelf: preferences.adaptWhenOffline && (network?.offline ?? false),
-    combinedShelf: preferences.combinedShelf,
   );
 
   bool get cachedShelf => _value.cachedShelf;
   bool get localReader => _value.localReader;
-  bool get combinedShelf => _value.combinedShelf;
   bool get readableShelfOnly => cachedShelf || localReader;
-  List<int> get tabs {
-    if (localReader) return combinedShelf ? const [1, 3] : const [2, 3];
-    if (combinedShelf) return cachedShelf ? const [1, 3] : const [0, 1, 3];
-    return cachedShelf ? const [1, 2, 3] : const [0, 1, 2, 3];
-  }
 
-  int destination(int current) => tabs.contains(current)
-      ? current
-      : localReader
-      ? combinedShelf
-            ? 1
-            : 2
-      : 1;
+  /// 本地书库作为书架里的「本地」分类展示，不再单独占用一个页面。
+  List<int> get tabs =>
+      localReader || cachedShelf ? const [1, 3] : const [0, 1, 3];
+
+  int destination(int current) => tabs.contains(current) ? current : 1;
 
   void _changed() {
     final next = _read();

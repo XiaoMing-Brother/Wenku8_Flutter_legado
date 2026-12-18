@@ -44,7 +44,7 @@ import 'book_collection_grid.dart';
 import 'book_grid_density.dart';
 import 'book_categories.dart';
 import 'book_group_manager_page.dart';
-import 'book_list_import_page.dart';
+import 'pending_cover_match_page.dart';
 import 'bookshelf_scope.dart';
 import 'book_source_badge.dart';
 import 'book_search.dart';
@@ -58,7 +58,6 @@ import 'book_sources/inline_review.dart';
 import 'book_sources/library_sources_repository.dart';
 import 'book_sources/paragraph_bubble.dart';
 import 'book_sources/paragraph_review_service.dart';
-import 'book_sources/qimao_review_service.dart';
 import 'reader_paragraph_review.dart';
 import 'blocked_tags_controls.dart';
 import 'catalog.dart';
@@ -80,7 +79,6 @@ import 'reading_visual_theme.dart';
 import 'library_toolbar.dart';
 import 'library_workspace.dart';
 import 'library_reflow.dart';
-import 'library_search_repository.dart';
 import 'listening/controller.dart';
 import 'listening/models.dart' show hasSpeechText, ListeningPhase;
 import 'listening/floating_bar.dart';
@@ -91,7 +89,6 @@ import 'local_platform.dart';
 import 'local_books.dart';
 import 'publisher_fonts.dart';
 import 'user_fonts.dart' show followAppFont;
-import 'local_library_page.dart';
 import 'local_library_preferences.dart';
 import 'local_book_editor.dart';
 import 'local_book_importer.dart';
@@ -173,7 +170,6 @@ import 'recent_searches.dart';
 import 'ui_notifiers.dart';
 import 'route_identity.dart';
 import 'feature_pages.dart';
-import 'legacy_import_page.dart';
 
 export 'app_ui.dart' show sectionHeader;
 
@@ -232,16 +228,16 @@ class HomeShellState extends State<HomeShell>
   final _visitedTabs = <int>{};
   static final _scrollPlatforms = TargetPlatform.values.toSet();
   late final _tabScrolls = [
-    for (var i = 0; i < _dockItems.length; i++)
-      ScrollController(debugLabel: 'home-tab-$i'),
+    for (var i = 0; i < 4; i++) ScrollController(debugLabel: 'home-tab-$i'),
   ];
   final _searchScroll = ScrollController(debugLabel: 'home-search');
-  static const _dockItems = [
-    GlassDockItem(CupertinoIcons.house, '发现'),
-    GlassDockItem(CupertinoIcons.book, '书架', symbol: ArchiveSymbol.shelf),
-    GlassDockItem(CupertinoIcons.folder, '本地'),
-    GlassDockItem(CupertinoIcons.person_crop_circle, '我的'),
-  ];
+
+  /// 页面 id 与底栏项一一对应；2 是已移除的本地页，保留空位以免重排页面状态。
+  static const _dockItems = <int, GlassDockItem>{
+    0: GlassDockItem(CupertinoIcons.house, '发现'),
+    1: GlassDockItem(CupertinoIcons.book, '书架', symbol: ArchiveSymbol.shelf),
+    3: GlassDockItem(CupertinoIcons.person_crop_circle, '我的'),
+  };
   late final _searchFeed = NovelFeedController(
     widget.repository,
     search: true,
@@ -270,25 +266,8 @@ class HomeShellState extends State<HomeShell>
     return library == null ? null : () => _openSearchScope(library);
   }
 
-  LocalBookStore? get _localBooks => widget.repository is OfflineNovelRepository
-      ? (widget.repository as OfflineNovelRepository).local
-      : null;
-  late final _localSearch = NovelFeedController(
-    LibrarySearchRepository(
-      source: widget.repository,
-      state: widget.state,
-      local: _localBooks,
-      localOnly: true,
-    ),
-    search: true,
-  )..searchField = BookSearchField.title;
   int _searchScope = 0;
-  NovelFeedController get _activeSearch => switch (_searchScope) {
-    1 => _searchFeed,
-    2 => _localSearch,
-    _ => _searchFeed,
-  };
-  final _localLibrary = LocalLibraryController();
+  NovelFeedController get _activeSearch => _searchFeed;
   final _discoverHeaderKey = GlobalKey<DiscoveryRankingsPageState>();
   final _shelfKey = GlobalKey<_ShelfPageState>();
   List<Widget> _pageWidgets = const [];
@@ -348,12 +327,12 @@ class HomeShellState extends State<HomeShell>
     }
     final discover = DiscoveryRankingsPage(
       key: _discoverHeaderKey,
-      headerKey: _discoverHeaderKey,
       state: widget.state,
       repository: widget.repository,
       showHeader: false,
       compactMainPageControls: true,
       onSearch: _openSearch,
+      scrollController: _tabScrolls[0],
     );
     final shelf = ShelfPage(
       key: _shelfKey,
@@ -370,34 +349,6 @@ class HomeShellState extends State<HomeShell>
       repository: widget.repository,
       showHeader: false,
     );
-    final local = widget.repository is OfflineNovelRepository
-        ? (widget.repository as OfflineNovelRepository).local
-        : null;
-    final localPage = local == null
-        ? null
-        : LocalLibraryPage(
-            books: local,
-            state: widget.state,
-            controller: _localLibrary,
-            showHeader: false,
-            compactMainPageControls: true,
-            onSearch: _openSearch,
-            onOpen: (page, book) => openDetail(
-              page,
-              book,
-              widget.state,
-              widget.repository,
-              entry: ReadingEntry.local,
-            ),
-            onOpenWithCover: (page, book, tag) => openDetail(
-              page,
-              book,
-              widget.state,
-              widget.repository,
-              coverHeroTag: tag,
-              entry: ReadingEntry.local,
-            ),
-          );
     _headers = [
       discover.buildHeader,
       (context) => shelf.buildHeader(
@@ -405,25 +356,18 @@ class HomeShellState extends State<HomeShell>
         onLayoutSettings: () => _shelfKey.currentState?._openShelfSettings(),
         onSelect: () => _shelfKey.currentState?.openBatch(),
       ),
-      localPage?.buildHeader ??
-          (_) => const ArchiveMasthead(title: '本地', code: 'LOCAL / LIBRARY'),
+      (_) => const SizedBox.shrink(),
       settings.buildHeader,
     ];
-    _pageWidgets =
-        [
-              discover,
-              shelf,
-              localPage ?? const Center(child: AppText('当前演示数据源未启用本地书库')),
-              settings,
-            ].indexed
-            .map(
-              (entry) => PrimaryScrollController(
-                controller: _tabScrolls[entry.$1],
-                automaticallyInheritForPlatforms: _scrollPlatforms,
-                child: RepaintBoundary(child: Atmosphere(child: entry.$2)),
-              ),
-            )
-            .toList(growable: false);
+    _pageWidgets = [discover, shelf, const SizedBox.shrink(), settings].indexed
+        .map(
+          (entry) => PrimaryScrollController(
+            controller: _tabScrolls[entry.$1],
+            automaticallyInheritForPlatforms: _scrollPlatforms,
+            child: RepaintBoundary(child: Atmosphere(child: entry.$2)),
+          ),
+        )
+        .toList(growable: false);
   }
 
   void _blockedTagsChanged() {
@@ -470,7 +414,6 @@ class HomeShellState extends State<HomeShell>
   void _cancelSearchRequests() {
     _searchFocusPending = false;
     _searchFeed.cancelScheduledSearch();
-    _localSearch.cancelScheduledSearch();
   }
 
   @override
@@ -485,8 +428,6 @@ class HomeShellState extends State<HomeShell>
     _searchText.dispose();
     _searchFocus.dispose();
     _searchFeed.dispose();
-    _localSearch.dispose();
-    _localLibrary.dispose();
     for (final scroll in _tabScrolls) {
       scroll.dispose();
     }
@@ -568,8 +509,7 @@ class HomeShellState extends State<HomeShell>
   }
 
   void _searchSucceeded() {
-    if (_searchScope == 2 ||
-        _searchFeed.loading ||
+    if (_searchFeed.loading ||
         _searchFeed.error != null ||
         _searchFeed.page < 1) {
       return;
@@ -613,7 +553,6 @@ class HomeShellState extends State<HomeShell>
 
   void _selectTab(int index) {
     if (index == _tab || !_visibleTabs.contains(index)) return;
-    if (index == 2) _localLibrary.refresh?.call();
     FocusManager.instance.primaryFocus?.unfocus();
     final reduceMotion =
         widget.state.reduceMotion || MediaQuery.disableAnimationsOf(context);
@@ -1741,7 +1680,7 @@ class ShelfPage extends StatefulWidget {
     VoidCallback? onSelect,
     required VoidCallback onLayoutSettings,
   }) {
-    final local = state.combinedShelf && repository is OfflineNovelRepository
+    final local = repository is OfflineNovelRepository
         ? (repository as OfflineNovelRepository).local
         : null;
     final searchAction = onSearch ?? search;
@@ -1771,6 +1710,20 @@ class ShelfPage extends StatefulWidget {
       );
     }
 
+    final hasPendingBooks = state.shelf.any(isPendingBook);
+    void openCoverMatch() {
+      unawaited(
+        pushNovelPage<void>(
+          context,
+          PendingCoverMatchPage(
+            state: state,
+            repository: repository,
+          ),
+          reduceMotion: state.reduceMotion,
+        ),
+      );
+    }
+
     return AnimatedBuilder(
       animation: state.navigationChanges,
       builder: (context, _) => Row(
@@ -1789,34 +1742,7 @@ class ShelfPage extends StatefulWidget {
             LocalBookImportButton(
               books: local,
               library: state,
-              onImportBookList: () => pushNovelPage<void>(
-                context,
-                BookListImportPage(state: state, repository: repository),
-                reduceMotion: state.reduceMotion,
-              ),
-              onManage: () => pushNovelPage<void>(
-                context,
-                LocalLibraryPage(
-                  books: local,
-                  state: state,
-                  onOpen: (page, book) => openDetail(
-                    page,
-                    book,
-                    state,
-                    repository,
-                    entry: ReadingEntry.local,
-                  ),
-                  onOpenWithCover: (page, book, tag) => openDetail(
-                    page,
-                    book,
-                    state,
-                    repository,
-                    coverHeroTag: tag,
-                    entry: ReadingEntry.local,
-                  ),
-                ),
-                reduceMotion: state.reduceMotion,
-              ),
+              onMatchCovers: hasPendingBooks ? openCoverMatch : null,
               onCategorize: openCategories,
               onLayoutSettings: onLayoutSettings,
             ),
@@ -1838,19 +1764,27 @@ class ShelfPage extends StatefulWidget {
                           GlassMenuItem(
                             label: '布局设置',
                             icon: CupertinoIcons.slider_horizontal_3,
+                            order: 1,
                             onPressed: () => Navigator.pop(menu, 'layout'),
                           ),
                           GlassMenuItem(
                             label: '分类管理',
                             icon: CupertinoIcons.folder_open,
-                            order: 1,
+                            order: 2,
                             onPressed: () => Navigator.pop(menu, 'categories'),
                           ),
+                          if (hasPendingBooks)
+                            GlassMenuItem(
+                              label: '自动匹配封面',
+                              icon: CupertinoIcons.photo_on_rectangle,
+                              order: 3,
+                              onPressed: () => Navigator.pop(menu, 'covers'),
+                            ),
                           if (onSelect != null)
                             GlassMenuItem(
-                              label: '批量整理书架',
+                              label: '整理书架',
                               icon: CupertinoIcons.checkmark_circle,
-                              order: 2,
+                              order: 4,
                               onPressed: () => Navigator.pop(menu, 'select'),
                             ),
                         ],
@@ -1861,6 +1795,8 @@ class ShelfPage extends StatefulWidget {
                       onLayoutSettings();
                     } else if (action == 'categories') {
                       openCategories();
+                    } else if (action == 'covers') {
+                      openCoverMatch();
                     } else if (action == 'select') {
                       onSelect?.call();
                     }

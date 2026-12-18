@@ -214,12 +214,15 @@ class BookSource {
     if (url is! String || url.trim().isEmpty) {
       throw const FormatException('Legado 订阅源缺少 sourceUrl');
     }
+    // Legado 允许 `地址,{...规则...}` 的写法；引擎按逗号前的地址登记源，
+    // 这里保持同一个 key，登录/分类等按 key 查询才不会落空。
+    final address = url.split(RegExp(r'\s*,\s*(?=\{)')).first.trim();
     return BookSource(
       {
-        'bookSourceUrl': url.trim(),
+        'bookSourceUrl': address,
         'bookSourceName': rssSource['sourceName'] is String
             ? (rssSource['sourceName'] as String).trim()
-            : url.trim(),
+            : address,
         'bookSourceGroup': rssSource['sourceGroup'] is String
             ? (rssSource['sourceGroup'] as String).trim()
             : '',

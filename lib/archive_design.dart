@@ -103,9 +103,9 @@ class ArchiveMasthead extends StatelessWidget {
                       title,
                       maxLines: 1,
                       style: TextStyle(
-                        fontSize: modern ? 24 : 23,
+                        fontSize: modern ? 26 : 23,
                         height: 1.18,
-                        fontWeight: modern ? FontWeight.w700 : FontWeight.w800,
+                        fontWeight: modern ? FontWeight.w600 : FontWeight.w800,
                         letterSpacing: modern ? -.5 : -.7,
                         shadows: [],
                       ),
@@ -139,7 +139,7 @@ class ArchiveCode extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final modern = UiSkinTokens.of(context).modern;
-    final resolvedColor = color ?? (inverse ? scheme.surface : null);
+    final resolvedColor = color ?? (inverse && !modern ? scheme.surface : null);
     final label = AppText(
       text,
       maxLines: 1,

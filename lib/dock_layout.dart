@@ -15,6 +15,17 @@ abstract final class DockLayout {
   static const actionSideInset = 24.0;
   static const edgeShadeOpacity = .085;
   static const topEdgeShadeOpacity = .055;
+  /// 胶囊边界：浅色主题靠极轻投影分层，深色主题投影不可见，改用细描边。
+  static const rimWidth = .75;
+  static const rimWidthDark = 1.0;
+  static const rimAlpha = .075;
+  static const rimAlphaDark = .09;
+  static const rimHighlightAlpha = .5;
+  static const rimHighlightAlphaDark = .2;
+  static const capsuleShadow = [
+    BoxShadow(color: Color(0x0A101828), blurRadius: 2, offset: Offset(0, 1)),
+    BoxShadow(color: Color(0x0D101828), blurRadius: 18, offset: Offset(0, 6)),
+  ];
   static double widthFor(int items) => itemWidth * items + horizontalInset * 2;
   static bool get _ios =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;

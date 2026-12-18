@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
-import 'book_list_import_page.dart';
 import 'bookmark_library_page.dart';
 import 'book_sources/book_sources_page.dart';
 import 'reading_statistics_page.dart';
@@ -122,7 +121,7 @@ class MyPage extends StatelessWidget {
               FeatureEntry(
                 key: const ValueKey('my-subscriptions'),
                 title: '订阅',
-                subtitle: '管理 RSS 和 Atom 订阅源',
+                subtitle: '管理 RSS、Atom 与 Legado 订阅源',
                 icon: CupertinoIcons.antenna_radiowaves_left_right,
                 onTap: () => pushNovelPage<void>(
                   context,
@@ -130,18 +129,6 @@ class MyPage extends StatelessWidget {
                     reduceMotion: state.reduceMotion,
                     repository: repository,
                   ),
-                  reduceMotion: state.reduceMotion,
-                ),
-              ),
-              const SizedBox(height: 14),
-              FeatureEntry(
-                key: const ValueKey('my-import-book-list'),
-                title: '导入书籍列表',
-                subtitle: '支持 Legado / legado_md3 导出的书架 JSON',
-                icon: CupertinoIcons.list_bullet,
-                onTap: () => pushNovelPage<void>(
-                  context,
-                  BookListImportPage(state: state, repository: repository),
                   reduceMotion: state.reduceMotion,
                 ),
               ),

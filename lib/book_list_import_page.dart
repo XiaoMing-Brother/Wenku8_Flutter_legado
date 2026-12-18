@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -10,9 +9,15 @@ import 'app_ui.dart';
 import 'book_documents.dart';
 import 'book_list_import.dart';
 import 'catalog.dart';
+import 'dict_rules/dict_rule_store.dart';
 import 'feature_pages.dart';
+import 'legado_backup_import.dart';
 import 'library_state.dart';
+import 'library_source_access.dart';
 import 'pending_book.dart';
+import 'replace_rules/replace_rule_store.dart';
+import 'subscription_store.dart';
+import 'txt_toc_rules/txt_toc_rule_store.dart';
 
 class BookListImportPage extends StatefulWidget {
   const BookListImportPage({
@@ -35,6 +40,8 @@ class _BookListImportPageState extends State<BookListImportPage> {
   String? _sourceLabel;
   BookListDocument? _preview;
   _BookListImportResult? _result;
+  Uint8List? _backupBytes;
+  List<String> _backupLabels = const [];
 
   Future<void> _chooseFile() async {
     if (_busy || _reading) return;
@@ -45,29 +52,34 @@ class _BookListImportPageState extends State<BookListImportPage> {
       _error = null;
     });
     try {
-      selected = await documents.pickBookSource();
+      selected = await documents.pickBookList();
       if (!mounted || selected == null) return;
       final path = selected.path;
-      if (path == null) throw const FormatException('无法读取所选文件');
+      if (path == null) {
+        throw FormatException(selected.error ?? '无法读取所选文件');
+      }
       final file = File(path);
       final length = await file.length();
       if (length <= 0) throw const FormatException('书籍列表文件为空');
-      if (length > maxBookListBytes) {
-        throw const FormatException('书籍列表超过 16 MB，请分批导入');
-      }
-      final String text;
-      try {
-        text = utf8.decode(await file.readAsBytes());
-      } on FormatException {
-        throw const FormatException('书籍列表不是 UTF-8 编码的 JSON');
-      }
-      _loadText(text, source: selected.name);
+      final bytes = await file.readAsBytes();
+      final text = decodeBookListFile(bytes);
+      final isBackup = isLegadoBackupZip(bytes);
+      _loadText(
+        text,
+        source: selected.name,
+        backupBytes: isBackup ? bytes : null,
+        backupLabels: isBackup
+            ? legadoBackupPresentLabels(bytes)
+            : const <String>[],
+      );
     } on Object catch (error) {
       if (mounted) {
         setState(() {
           _preview = null;
           _sourceLabel = null;
           _result = null;
+          _backupBytes = null;
+          _backupLabels = const [];
           _error = _errorText(error);
         });
       }
@@ -101,6 +113,8 @@ class _BookListImportPageState extends State<BookListImportPage> {
           _preview = null;
           _sourceLabel = null;
           _result = null;
+          _backupBytes = null;
+          _backupLabels = const [];
           _error = _errorText(error);
         });
       }
@@ -109,13 +123,20 @@ class _BookListImportPageState extends State<BookListImportPage> {
     }
   }
 
-  void _loadText(String text, {required String source}) {
+  void _loadText(
+    String text, {
+    required String source,
+    Uint8List? backupBytes,
+    List<String> backupLabels = const [],
+  }) {
     try {
       final preview = parseBookList(text);
       setState(() {
         _preview = preview;
         _sourceLabel = source;
         _result = null;
+        _backupBytes = backupBytes;
+        _backupLabels = backupLabels;
         _error = null;
       });
     } on Object catch (error) {
@@ -123,6 +144,8 @@ class _BookListImportPageState extends State<BookListImportPage> {
         _preview = null;
         _sourceLabel = null;
         _result = null;
+        _backupBytes = null;
+        _backupLabels = const [];
         _error = _errorText(error);
       });
     }
@@ -177,17 +200,41 @@ class _BookListImportPageState extends State<BookListImportPage> {
       final added = pending.isEmpty
           ? 0
           : await widget.state.addPendingShelfBooks(pending);
+      LegadoBackupReport? backup;
+      String? backupError;
+      if (_backupBytes case final bytes?) {
+        try {
+          backup = await importLegadoBackup(
+            bytes: bytes,
+            bookSourceLibrary: bookSourceLibraryOf(widget.repository),
+            replaceRules: ReplaceRuleStore.shared,
+            dictRules: DictRuleStore.shared,
+            txtTocRules: TxtTocRuleStore.shared,
+            organization: widget.state.organization,
+            subscriptions: SubscriptionSourceStore(),
+            searchHistoryImporter: widget.state.mergeRecentSearches,
+          );
+        } on Object catch (error) {
+          backupError = _backupErrorText(error);
+        }
+      }
       if (!mounted) return;
       setState(() {
         _result = _BookListImportResult(
           added: added,
           skipped: skipped,
           total: preview.entries.length,
+          backup: backup,
+          backupError: backupError,
         );
       });
       showNovelFeedback(
         context,
-        added > 0 ? '已加入书架，点开时再匹配书源' : '书单中的书都已在书架',
+        backup != null && backup.total > 0
+            ? '已导入书架和其他备份内容'
+            : added > 0
+            ? '已加入书架，点开时再匹配书源'
+            : '书单中的书都已在书架',
         haptic: HapticCue.selection,
       );
     } on Object catch (error) {
@@ -220,12 +267,19 @@ class _BookListImportPageState extends State<BookListImportPage> {
     return '无法读取书籍列表，请检查文件或剪贴板内容';
   }
 
+  String _backupErrorText(Object error) {
+    if (error is FormatException && error.message.isNotEmpty) {
+      return error.message;
+    }
+    return '其他备份内容导入失败，请稍后重试';
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
     child: ArchiveFeaturePage(
-      title: '导入书籍列表',
-      code: 'MIGRATION / BOOK LIST',
+      title: '导入 Legado 备份',
+      code: 'MIGRATION / LEGADO BACKUP',
       canPop: !_busy,
       child: ListView(
         padding: featurePadding(context),
@@ -235,17 +289,23 @@ class _BookListImportPageState extends State<BookListImportPage> {
             code: 'MIGRATION / INTRODUCTION',
           ),
           const SizedBox(height: 12),
-          const AppText('支持 Legado 导出的完整书架 JSON，也支持 legado_md3 导出的书名、作者和简介列表。'),
+          const AppText(
+            '支持直接选择 Legado 备份 ZIP，也支持完整的 bookshelf.json 或 legado_md3 导出的书名、作者和简介列表。',
+          ),
           const SizedBox(height: 10),
           const AppText(
-            '书单会先全部加入书架并标记为「待匹配」，导入时不联网。点开某一本时再优先使用原书源坐标；没有坐标则按书名、作者自动搜索。',
+            '完整 ZIP 会同时导入书架、书源、替换净化、字典、TXT 目录规则、分类、RSS 订阅源和最近搜索。书目先标记为「待匹配」，导入时不联网；点开后再优先使用原书源坐标，封面可从书架右上角菜单补全。',
+          ),
+          const SizedBox(height: 10),
+          const AppText(
+            '书签、阅读进度、阅读统计、语音接口和阅读界面配置依赖 Legado 内部数据或本机没有对应结构，不会强行写入；导入结果会逐项说明。',
           ),
           const SizedBox(height: 24),
           FeatureEntry(
             key: const ValueKey('book-list-file'),
-            title: '选择 JSON 文件',
+            title: '选择书单或备份',
             icon: CupertinoIcons.folder,
-            subtitle: 'bookshelf.json / books.json',
+            subtitle: 'bookshelf.json / books.json / backup.zip',
             onTap: _busy || _reading ? null : _chooseFile,
           ),
           const SizedBox(height: 14),
@@ -292,6 +352,17 @@ class _BookListImportPageState extends State<BookListImportPage> {
           const SizedBox(height: 6),
           AppText(
             '来源：$source',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (_backupLabels.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          AppText(
+            '完整备份包含：${_backupLabels.join('、')}',
             style: TextStyle(
               fontSize: 12,
               height: 1.4,
@@ -366,16 +437,86 @@ class _BookListImportPageState extends State<BookListImportPage> {
         ),
         const SizedBox(height: 6),
         AppText(
-          result.added > 0 ? '待匹配书籍会在点开时自动搜索书源；也可以从行尾菜单重新匹配。' : '没有新增待匹配书籍。',
+          result.added > 0
+              ? '待匹配书籍会在点开时自动搜索书源；也可以从书架右上角菜单选择「自动匹配封面」。'
+              : '没有新增待匹配书籍。',
           style: TextStyle(
             fontSize: 12,
             height: 1.6,
             color: Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
+        if (result.backup case final backup?) ...[
+          const SizedBox(height: 18),
+          _backupResult(context, backup),
+        ],
+        if (result.backupError case final error?) ...[
+          const SizedBox(height: 14),
+          AppText(
+            error,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.5,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
+        ],
       ],
     ),
   );
+
+  Widget _backupResult(BuildContext context, LegadoBackupReport report) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final skipped = [
+      for (final item in report.skipped)
+        if (!item.toLowerCase().contains('bookshelf.json')) item,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const AppText('其他备份内容', style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        AppText(
+          report.summary,
+          style: TextStyle(fontSize: 12, height: 1.5, color: muted),
+        ),
+        if (skipped.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AppText(
+            '未写入的备份项',
+            style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+          ),
+          const SizedBox(height: 4),
+          for (final item in skipped)
+            AppText(
+              '· $item',
+              style: TextStyle(fontSize: 12, height: 1.5, color: muted),
+            ),
+        ],
+        if (report.failed.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          AppText(
+            '部分条目未导入',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: Theme.of(context).colorScheme.error,
+            ),
+          ),
+          const SizedBox(height: 4),
+          for (final item in report.failed)
+            AppText(
+              '· $item',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.5,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 class _BookListImportResult {
@@ -383,9 +524,13 @@ class _BookListImportResult {
     required this.added,
     required this.skipped,
     required this.total,
+    this.backup,
+    this.backupError,
   });
 
   final int added;
   final int skipped;
   final int total;
+  final LegadoBackupReport? backup;
+  final String? backupError;
 }

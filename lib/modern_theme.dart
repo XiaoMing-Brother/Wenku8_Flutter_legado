@@ -5,27 +5,26 @@ import 'app_palette.dart';
 import 'glass_palette.dart';
 import 'ui_skin.dart';
 
-/// 极简现代皮肤的默认主色：沿用文库的墨绿气质，但提高了一层明度。
-const _modernSeed = Color(0xFF5B7A6D);
+const _modernSeed = Color(0xFF145BDB);
 
-const _lightBackground = Color(0xFFF5F6F8);
+const _lightBackground = Color(0xFFF3F3F3);
 const _lightSurface = Color(0xFFFFFFFF);
 const _lightContainerLow = Color(0xFFFAFBFC);
-const _lightContainer = Color(0xFFF1F3F6);
-const _lightContainerHigh = Color(0xFFEBEDF1);
+const _lightContainer = Color(0xFFEDEDEE);
+const _lightContainerHigh = Color(0xFFE5E5E7);
 const _lightContainerHighest = Color(0xFFE4E7EC);
 const _lightInk = Color(0xFF15171C);
-const _lightMuted = Color(0xFF6B7280);
+const _lightMuted = Color(0xFF646469);
 const _lightOutline = Color(0xFFDDE1E7);
 
-const _darkBackground = Color(0xFF0C0E12);
-const _darkSurface = Color(0xFF15181E);
-const _darkContainerLow = Color(0xFF181C22);
-const _darkContainer = Color(0xFF1C2027);
-const _darkContainerHigh = Color(0xFF232830);
-const _darkContainerHighest = Color(0xFF2A3038);
-const _darkInk = Color(0xFFEDF0F4);
-const _darkMuted = Color(0xFF9AA2AE);
+const _darkBackground = Color(0xFF000000);
+const _darkSurface = Color(0xFF242424);
+const _darkContainerLow = Color(0xFF141415);
+const _darkContainer = Color(0xFF303030);
+const _darkContainerHigh = Color(0xFF373737);
+const _darkContainerHighest = Color(0xFF434343);
+const _darkInk = Color(0xFFF2F2F2);
+const _darkMuted = Color(0xFFADADAF);
 const _darkOutline = Color(0xFF2A2F38);
 
 /// 极简现代皮肤的主题：中性底色、实色卡片、单一强调色。
@@ -52,8 +51,8 @@ ThemeData modernTheme(
       _tonalFor(scheme),
       UiSkinTokens.modern(scheme),
       GlassPalette(
-        // 深色下用高一层的容器色，浮动底栏与圆形图标按钮才不会融进页面。
-        tint: dark ? _darkContainerHigh : _lightSurface,
+        // 玻璃底色保持中性，不直接使用纯白，环境色才不会被盖成实心白片。
+        tint: dark ? GlassSurfaceTokens.darkTint : GlassSurfaceTokens.lightTint,
         thumb: dark ? _darkInk : _lightSurface,
       ),
     ],
@@ -175,6 +174,16 @@ ColorScheme _schemeFor(
     dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
   );
   return base.copyWith(
+    primary: palette.source == AppPaletteSource.custom
+        ? base.primary
+        : dark
+        ? const Color(0xFF8AB5FF)
+        : _modernSeed,
+    onPrimary: palette.source == AppPaletteSource.custom
+        ? base.onPrimary
+        : dark
+        ? const Color(0xFF002C68)
+        : Colors.white,
     surface: dark ? _darkSurface : _lightSurface,
     onSurface: dark ? _darkInk : _lightInk,
     onSurfaceVariant: dark ? _darkMuted : _lightMuted,
@@ -199,8 +208,8 @@ ColorScheme _schemeFor(
 AppTonalColors _tonalFor(ColorScheme scheme) {
   final dark = scheme.brightness == Brightness.dark;
   return AppTonalColors(
-    pageStart: scheme.surfaceContainerLow,
-    pageEnd: scheme.surfaceContainerLow,
+    pageStart: dark ? _darkBackground : _lightBackground,
+    pageEnd: dark ? _darkBackground : _lightBackground,
     milk: scheme.surface,
     darkMilk: scheme.onSurface,
     glassSurface: dark ? _darkContainerHigh : _lightContainer,

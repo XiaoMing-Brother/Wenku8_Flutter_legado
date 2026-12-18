@@ -24,7 +24,7 @@ class DiscoveryRankingsPage extends StatefulWidget {
     required this.onSearch,
     this.showHeader = true,
     this.compactMainPageControls = false,
-    this.headerKey,
+    this.scrollController,
   });
 
   final LibraryState state;
@@ -32,18 +32,29 @@ class DiscoveryRankingsPage extends StatefulWidget {
   final VoidCallback onSearch;
   final bool showHeader;
   final bool compactMainPageControls;
-  final GlobalKey<DiscoveryRankingsPageState>? headerKey;
+  final ScrollController? scrollController;
 
-  Widget buildHeader(BuildContext context) =>
-      headerKey?.currentState?.buildHeader(context) ??
-      const ArchiveMasthead(title: '发现', code: 'DISCOVERY / BOOKS');
+  Widget buildHeader(BuildContext context) => Row(
+    children: [
+      const Expanded(
+        child: ArchiveMasthead(title: '发现', code: 'DISCOVERY / BOOKS'),
+      ),
+      GlassIconButton(
+        key: const ValueKey('discovery-search'),
+        icon: CupertinoIcons.search,
+        label: '搜索书籍',
+        onPressed: onSearch,
+      ),
+    ],
+  );
 
   @override
   State<DiscoveryRankingsPage> createState() => DiscoveryRankingsPageState();
 }
 
 class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
-  final _scrollController = ScrollController();
+  late final _scrollController = widget.scrollController ?? ScrollController();
+  late final _ownsScrollController = widget.scrollController == null;
   OfficialSite _site = OfficialSite.qidian;
   String _rankingId = officialRankings.first.id;
   String _qidianCategoryId = '';
@@ -149,9 +160,8 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
 
   @override
   void dispose() {
-    _scrollController
-      ..removeListener(_onScroll)
-      ..dispose();
+    _scrollController.removeListener(_onScroll);
+    if (_ownsScrollController) _scrollController.dispose();
     super.dispose();
   }
 
@@ -480,24 +490,10 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
     await openInSourceSearch(context, book, widget.state, widget.repository);
   }
 
-  Widget buildHeader(BuildContext context) => Row(
-    children: [
-      const Expanded(
-        child: ArchiveMasthead(title: '发现', code: 'DISCOVERY / BOOKS'),
-      ),
-      GlassIconButton(
-        key: const ValueKey('discovery-search'),
-        icon: CupertinoIcons.search,
-        label: '搜索书籍',
-        onPressed: widget.onSearch,
-      ),
-    ],
-  );
-
   @override
   Widget build(BuildContext context) => GlassHeaderLayout(
     showHeader: widget.showHeader,
-    header: buildHeader(context),
+    header: widget.buildHeader(context),
     body: CompactMainPageControls(
       enabled: widget.compactMainPageControls,
       child: _buildBody(context),

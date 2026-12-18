@@ -140,11 +140,9 @@ class LocalBookImporter extends ChangeNotifier {
 
   Future<void> showMenu(
     BuildContext context, {
-    bool management = false,
     VoidCallback? onSearch,
-    VoidCallback? onManage,
     VoidCallback? onBatch,
-    VoidCallback? onImportBookList,
+    VoidCallback? onMatchCovers,
     VoidCallback? onCategorize,
     VoidCallback? onLayoutSettings,
     BookSync? sync,
@@ -170,26 +168,19 @@ class LocalBookImporter extends ChangeNotifier {
             order: 1,
             onPressed: () => Navigator.pop(menu, 'local'),
           ),
-          if (onImportBookList != null)
+          if (onMatchCovers != null)
             GlassMenuItem(
-              order: 2,
-              label: '导入书籍列表',
-              icon: CupertinoIcons.list_bullet,
-              onPressed: () => Navigator.pop(menu, 'bookList'),
+              order: 3,
+              label: '自动匹配封面',
+              icon: CupertinoIcons.photo_on_rectangle,
+              onPressed: () => Navigator.pop(menu, 'covers'),
             ),
           if (onBatch != null)
             GlassMenuItem(
-              order: 3,
-              label: '批量整理',
+              order: 4,
+              label: '整理书架',
               icon: CupertinoIcons.square_stack,
               onPressed: () => Navigator.pop(menu, 'batch'),
-            ),
-          if (management)
-            GlassMenuItem(
-              order: 4,
-              label: '本地分类与同步',
-              icon: CupertinoIcons.folder,
-              onPressed: () => Navigator.pop(menu, 'manage'),
             ),
           if (onCategorize != null)
             GlassMenuItem(
@@ -213,10 +204,6 @@ class LocalBookImporter extends ChangeNotifier {
       onSearch?.call();
       return;
     }
-    if (action == 'manage') {
-      onManage?.call();
-      return;
-    }
     if (action == 'categories') {
       onCategorize?.call();
       return;
@@ -229,8 +216,8 @@ class LocalBookImporter extends ChangeNotifier {
       onBatch?.call();
       return;
     }
-    if (action == 'bookList') {
-      onImportBookList?.call();
+    if (action == 'covers') {
+      onMatchCovers?.call();
       return;
     }
     await openImportPage(context, sync: sync);
@@ -778,16 +765,14 @@ class LocalBookImportButton extends StatefulWidget {
     required this.books,
     required this.library,
     this.onSearch,
-    this.onManage,
-    this.onImportBookList,
+    this.onMatchCovers,
     this.onCategorize,
     this.onLayoutSettings,
   });
   final LocalBookStore books;
   final LibraryState library;
   final VoidCallback? onSearch;
-  final VoidCallback? onManage;
-  final VoidCallback? onImportBookList;
+  final VoidCallback? onMatchCovers;
   final VoidCallback? onCategorize;
   final VoidCallback? onLayoutSettings;
   @override
@@ -851,10 +836,8 @@ class _LocalBookImportButtonState extends State<LocalBookImportButton>
               ? null
               : () => importer.showMenu(
                   anchor,
-                  management: widget.onManage != null,
                   onSearch: widget.onSearch,
-                  onManage: widget.onManage,
-                  onImportBookList: widget.onImportBookList,
+                  onMatchCovers: widget.onMatchCovers,
                   onCategorize: widget.onCategorize,
                   onLayoutSettings: widget.onLayoutSettings,
                 ),

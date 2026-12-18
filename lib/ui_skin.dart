@@ -49,29 +49,13 @@ class UiSkinTokens extends ThemeExtension<UiSkinTokens> {
 
   factory UiSkinTokens.modern(ColorScheme scheme) => UiSkinTokens(
     skin: UiSkin.modern,
-    cardRadius: 16,
+    cardRadius: 20,
     controlRadius: 14,
     sheetRadius: 28,
     panelBackground: scheme.surface,
-    panelBorder: scheme.brightness == Brightness.dark
-        ? Colors.white.withValues(alpha: .06)
-        : scheme.outlineVariant,
-    // 浅色白卡靠极轻投影分层；深色阴影不可见，改用微描边和面差。
-    panelBorderWidth: scheme.brightness == Brightness.dark ? 1 : 0,
-    panelShadow: scheme.brightness == Brightness.dark
-        ? const []
-        : const [
-            BoxShadow(
-              color: Color(0x0A101828),
-              blurRadius: 2,
-              offset: Offset(0, 1),
-            ),
-            BoxShadow(
-              color: Color(0x0D101828),
-              blurRadius: 24,
-              offset: Offset(0, 8),
-            ),
-          ],
+    panelBorder: scheme.outlineVariant,
+    panelBorderWidth: 0,
+    panelShadow: const [],
     showArchiveCodes: false,
     showRegistration: false,
     flatGlass: true,
@@ -96,6 +80,10 @@ class UiSkinTokens extends ThemeExtension<UiSkinTokens> {
   final bool flatGlass;
 
   bool get modern => skin == UiSkin.modern;
+
+  static Color selectionFill(ColorScheme scheme) => scheme.primary.withValues(
+    alpha: scheme.brightness == Brightness.dark ? .22 : .11,
+  );
 
   static const fallback = UiSkinTokens(
     skin: UiSkin.classic,

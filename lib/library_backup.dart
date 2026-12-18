@@ -246,10 +246,12 @@ Map<String, Object> _validateRecords(Map<String, dynamic> input) {
           }
           if (seen.add(item.trim().toLowerCase())) list.add(item.trim());
         } else if (key == 'directReadingPages') {
-          if (!ReadingEntry.values.any((page) => page.name == item)) {
+          // 旧备份里的「本地页」并入书架页。
+          final page = item == 'local' ? 'shelf' : item;
+          if (!ReadingEntry.values.any((entry) => entry.name == page)) {
             throw const FormatException('直接阅读页面设置有误');
           }
-          if (seen.add(item)) list.add(item);
+          if (seen.add(page)) list.add(page);
         } else {
           final id = int.tryParse(item);
           if (id == null || id <= 0 || id > 0x7fffffff) {

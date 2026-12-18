@@ -129,6 +129,7 @@ class _EdgeInput {
   Set<_EdgeRender> _pair = {};
   void invalidate() => _scene = null;
   BackdropKey? keyFor(_EdgeRender render, ui.SceneBuilder scene) {
+    if (members.length < 2) return null;
     if (!identical(_scene, scene)) {
       _scene = scene;
       _pair = {};

@@ -207,6 +207,7 @@ abstract final class AppControls {
     if (Theme.of(context).extension<AppTonalColors>() case final colors?) {
       return colors.active;
     }
+    if (UiSkinTokens.of(context).modern) return scheme.primary;
     return Color.lerp(
       scheme.onSurface,
       scheme.surface,
@@ -486,30 +487,79 @@ class _ArchiveHeaderLayout extends MultiChildLayoutDelegate {
 
 /// Content may bounce under this header; its controls never join the scroll
 /// viewport's transform or stretching overscroll layer.
-class FrostedHeader extends StatelessWidget {
+class FrostedHeader extends StatefulWidget {
   const FrostedHeader({
     super.key,
     required this.child,
     this.blurBackground = true,
     this.extraHeight = 0,
-    this.opaque = true,
+    this.maskProgress,
   });
 
   static const toolbarHeight = 56.0;
   static const featherHeight = 56.0;
+  static double maskProgressForOffset(double offset) {
+    final travel = ((offset - 8) / 56).clamp(0.0, 1.0).toDouble();
+    return travel * travel * (3 - 2 * travel);
+  }
+
   final Widget child;
   final bool blurBackground;
   final double extraHeight;
+  final double? maskProgress;
 
-  /// 极简皮肤下是否铺实色底板。宿主自行裁切内容时传 false，
-  /// 页眉就能与封面氛围光连续，不会留下横向硬边。
-  final bool opaque;
+  @override
+  State<FrostedHeader> createState() => _FrostedHeaderState();
+}
+
+class _HeaderGlass extends InheritedWidget {
+  const _HeaderGlass(this.progress, {required super.child});
+  final double progress;
+
+  @override
+  bool updateShouldNotify(_HeaderGlass oldWidget) =>
+      progress != oldWidget.progress;
+}
+
+class _FrostedHeaderState extends State<FrostedHeader> {
+  ScrollController? _controller;
+  double _controllerProgress = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = widget.maskProgress == null
+        ? PrimaryScrollController.maybeOf(context)
+        : null;
+    if (identical(next, _controller)) return;
+    _controller?.removeListener(_scrollChanged);
+    _controller = next;
+    _controller?.addListener(_scrollChanged);
+    _controllerProgress = _progressOf(_controller);
+  }
+
+  double _progressOf(ScrollController? controller) =>
+      controller != null && controller.hasClients
+      ? FrostedHeader.maskProgressForOffset(controller.offset)
+      : 0;
+
+  void _scrollChanged() {
+    final next = _progressOf(_controller);
+    if ((next - _controllerProgress).abs() < .002) return;
+    setState(() => _controllerProgress = next);
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_scrollChanged);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final padding = MediaQuery.paddingOf(context);
-    // SafeArea can clear MediaQuery.padding, but the physical status bar still
-    // needs a blurred backdrop. Insets are for controls, not the blur's clip.
+    // 安全区可能清空 padding，但滚动后的遮罩仍需覆盖状态栏高度；
+    // Insets 只约束控件位置，不裁切遮罩。
     final statusHeight = math.max(
       padding.top,
       AppWindowInsets.viewPaddingOf(context).top,
@@ -521,74 +571,106 @@ class FrostedHeader extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final headerFill =
         tonal?.pageStart ?? Theme.of(context).scaffoldBackgroundColor;
+    final maskProgress = (widget.maskProgress ?? _controllerProgress)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    final showGlass = maskProgress > .001;
     // 毛玻璃底色：只压住文字可读性，真正的分隔靠模糊与底部羽化。
-    final glassTint = headerFill.withValues(alpha: dark ? .54 : .50);
-    // 极简皮肤的羽化更短，毛玻璃只贴着标题下沿结束，不向正文多盖一截。
-    final feather = flat ? 20.0 : featherHeight;
-    final solidHeight = statusHeight + toolbarHeight + extraHeight;
+    final glassTint = headerFill.withValues(
+      alpha: (dark ? .42 : .36) * maskProgress,
+    );
+    final feather = flat ? 48.0 : FrostedHeader.featherHeight;
+    final solidHeight =
+        statusHeight + FrostedHeader.toolbarHeight + widget.extraHeight;
+    final maskHeight = solidHeight + feather;
+    final plateauHeight =
+        statusHeight + (FrostedHeader.toolbarHeight + widget.extraHeight) * .36;
     return SizedBox(
       key: const ValueKey('frosted-navigation-plane'),
-      height: statusHeight + toolbarHeight + extraHeight + feather,
+      height:
+          statusHeight +
+          FrostedHeader.toolbarHeight +
+          widget.extraHeight +
+          feather,
       child: Stack(
         children: [
-          // 极简皮肤的页眉是毛玻璃：模糊滚到标题下的内容，再用低透明度底色
-          // 压住文字，最后羽化到页面底色，不再是一整块实白。
-          if (flat && opaque) ...[
-            Positioned.fill(
-              child: ProgressiveBlur(
-                maxSigma: math.max(12, appearance.blur * 2),
-                plateauHeight: solidHeight,
-                shadeOpacity: 0,
+          // 模糊与底色从工具区中段开始同步衰减，避免在页头下沿形成横带。
+          if (flat && !highContrast) ...[
+            if (showGlass)
+              Positioned.fill(
+                child: ProgressiveBlur(
+                  key: const ValueKey('header-progressive-blur'),
+                  maxSigma: appearance.blur * .75 * maskProgress,
+                  plateauHeight: plateauHeight,
+                  shadeOpacity: 0,
+                ),
               ),
-            ),
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              height: solidHeight,
-              child: IgnorePointer(child: ColoredBox(color: glassTint)),
-            ),
-            Positioned(
-              top: solidHeight,
-              left: 0,
-              right: 0,
-              height: feather,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [glassTint, glassTint.withValues(alpha: 0)],
+            if (showGlass)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    key: const ValueKey('header-glass-tint'),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          glassTint,
+                          glassTint,
+                          glassTint.withValues(alpha: glassTint.a * .84375),
+                          glassTint.withValues(alpha: glassTint.a * .5),
+                          glassTint.withValues(alpha: glassTint.a * .15625),
+                          glassTint.withValues(alpha: 0),
+                        ],
+                        stops: [
+                          0,
+                          plateauHeight / maskHeight,
+                          (plateauHeight + (maskHeight - plateauHeight) * .25) /
+                              maskHeight,
+                          (plateauHeight + (maskHeight - plateauHeight) * .5) /
+                              maskHeight,
+                          (plateauHeight + (maskHeight - plateauHeight) * .75) /
+                              maskHeight,
+                          1,
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ] else if (flat)
-            // 透明的极简页眉：不采样、不铺色，由宿主裁掉页眉下方的内容。
-            const SizedBox.shrink()
-          else if (!highContrast && blurBackground)
+          ] else if (!highContrast && widget.blurBackground && showGlass)
             Positioned.fill(
               child: ProgressiveBlur(
-                maxSigma: appearance.blur,
+                key: const ValueKey('header-progressive-blur'),
+                maxSigma: appearance.blur * maskProgress,
                 plateauHeight: statusHeight,
-                shadeOpacity: DockLayout.topEdgeShadeOpacity,
+                shadeOpacity: DockLayout.topEdgeShadeOpacity * maskProgress,
               ),
             ),
-          if (highContrast)
+          if (highContrast && showGlass)
             Positioned.fill(
               child: IgnorePointer(
-                child: ColoredBox(color: Theme.of(context).colorScheme.surface),
+                child: ColoredBox(
+                  key: const ValueKey('header-glass-tint'),
+                  color: Theme.of(
+                    context,
+                  ).colorScheme.surface.withValues(alpha: maskProgress),
+                ),
               ),
             ),
           Positioned(
+            key: const ValueKey('frosted-header-controls'),
             top: statusHeight,
             left: padding.left + 24,
             right: padding.right + 24,
-            height: toolbarHeight + extraHeight,
+            height: FrostedHeader.toolbarHeight + widget.extraHeight,
             child: ControlMaterialScope.chrome(
-              child: NativeGlassGroup(child: GlassForeground(child: child)),
+              child: NativeGlassGroup(
+                child: _HeaderGlass(
+                  maskProgress,
+                  child: GlassForeground(child: widget.child),
+                ),
+              ),
             ),
           ),
         ],
@@ -599,7 +681,7 @@ class FrostedHeader extends StatelessWidget {
 
 /// Reusable pinned navigation plane. The blur paints after the scrollable,
 /// while its feather is pointer-transparent and never covers a button's hitbox.
-class GlassHeaderLayout extends StatelessWidget {
+class GlassHeaderLayout extends StatefulWidget {
   const GlassHeaderLayout({
     super.key,
     required this.body,
@@ -612,39 +694,66 @@ class GlassHeaderLayout extends StatelessWidget {
   final bool showHeader;
 
   @override
-  Widget build(BuildContext context) {
-    if (!showHeader) return body;
-    final flat = UiSkinTokens.of(context).flatGlass;
-    final clipTop =
-        MediaQuery.paddingOf(context).top + FrostedHeader.toolbarHeight;
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: flat
-              ? ClipRect(clipper: _HeaderClip(clipTop), child: body)
-              : body,
-        ),
-        Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          child: FrostedHeader(opaque: !flat, child: header),
-        ),
-      ],
-    );
-  }
+  State<GlassHeaderLayout> createState() => _GlassHeaderLayoutState();
 }
 
-/// 极简页眉透明时，滚到页眉下方的内容直接裁掉，而不是透出文字。
-class _HeaderClip extends CustomClipper<Rect> {
-  const _HeaderClip(this.top);
-  final double top;
+class _GlassHeaderLayoutState extends State<GlassHeaderLayout> {
+  final _maskProgress = ValueNotifier<double>(0);
+
+  void _updateProgress(double pixels) {
+    final next = FrostedHeader.maskProgressForOffset(pixels);
+    if ((next - _maskProgress.value).abs() >= .004) {
+      _maskProgress.value = next;
+    }
+  }
+
+  bool _handleScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      _updateProgress(notification.metrics.pixels);
+    }
+    return false;
+  }
+
+  bool _handleMetrics(ScrollMetricsNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _updateProgress(notification.metrics.pixels);
+      });
+    }
+    return false;
+  }
 
   @override
-  Rect getClip(Size size) => Rect.fromLTRB(0, top, size.width, size.height);
+  void dispose() {
+    _maskProgress.dispose();
+    super.dispose();
+  }
 
   @override
-  bool shouldReclip(_HeaderClip oldClipper) => oldClipper.top != top;
+  Widget build(BuildContext context) {
+    if (!widget.showHeader) return widget.body;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: _handleMetrics,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _handleScroll,
+        child: Stack(
+          children: [
+            Positioned.fill(child: widget.body),
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: ValueListenableBuilder<double>(
+                valueListenable: _maskProgress,
+                builder: (context, progress, _) =>
+                    FrostedHeader(maskProgress: progress, child: widget.header),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// A light scroll-edge treatment below the dock, not another glass plate.
@@ -708,6 +817,36 @@ class NovelAndroidScrollPhysics extends ScrollPhysics {
   double? get dragStartDistanceMotionThreshold => null;
   @override
   double carriedMomentum(double existingVelocity) => 0;
+
+  @override
+  Simulation? createBallisticSimulation(
+    ScrollMetrics position,
+    double velocity,
+  ) {
+    final simulation = super.createBallisticSimulation(position, velocity);
+    if (simulation is! BouncingScrollSimulation ||
+        position.axis != Axis.vertical ||
+        position.outOfRange) {
+      return simulation;
+    }
+    final remaining = velocity > 0
+        ? position.extentAfter
+        : position.extentBefore;
+    const bouncingDrag = .135;
+    final coastDistance = velocity.abs() / -math.log(bouncingDrag);
+    if (remaining <= coastDistance) return simulation;
+
+    final tolerance = simulation.tolerance;
+    const secondsPerPixel = .025;
+    final stopVelocity = tolerance.distance / secondsPerPixel;
+    if (velocity.abs() < stopVelocity) return null;
+    simulation.tolerance = Tolerance(
+      distance: tolerance.distance,
+      time: tolerance.time,
+      velocity: stopVelocity,
+    );
+    return simulation;
+  }
 }
 
 /// Foreground stays crisp; the glass material itself carries the emission.
@@ -741,6 +880,9 @@ class LiquidGlass extends StatefulWidget {
     this.preserveOptics = false,
     this.morph,
     this.transparent = false,
+    this.enabled = true,
+    this.headerProgress,
+    this.overText = false,
   });
 
   final Widget child;
@@ -760,6 +902,9 @@ class LiquidGlass extends StatefulWidget {
   final bool preserveOptics;
   final NativeGlassMorph? morph;
   final bool transparent;
+  final bool enabled;
+  final double? headerProgress;
+  final bool overText;
 
   @override
   State<LiquidGlass> createState() => _LiquidGlassState();
@@ -767,101 +912,182 @@ class LiquidGlass extends StatefulWidget {
 
 class _LiquidGlassState extends State<LiquidGlass> {
   bool _pressed = false;
-  bool _cancelledPress = false;
+  bool _hovered = false;
+  bool _focused = false;
   int _iconActivation = 0;
 
   @override
   Widget build(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final brightness = theme.brightness;
+    final dark = brightness == Brightness.dark;
     // Read only the aspects this material uses: a full MediaQuery.of would
     // rebuild every control on screen for each frame of a keyboard animation.
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final opaque = MediaQuery.highContrastOf(context) && !widget.transparent;
-    final surface = Theme.of(context).colorScheme.surface;
     final appearance = GlassAppearance.of(context);
-    final tintOpacity = widget.tintOpacity ?? appearance.opacity;
+    final overText = widget.overText && UiSkinTokens.of(context).modern;
+    final tintOpacity =
+        widget.tintOpacity ??
+        (overText
+            ? math.max(.88, appearance.opacity)
+            : GlassSurfaceTokens.opacityFor(appearance.opacity));
     final tint =
         widget.tintColor ??
         GlassAppearance.tintOf(context, opacity: tintOpacity);
-    return AnimatedScale(
-      scale: _pressed && !reduceMotion ? .97 : 1,
-      duration: reduceMotion || _cancelledPress
-          ? Duration.zero
-          : _pressed
-          ? NovelMotion.contact
-          : NovelMotion.enter,
-      curve: NovelMotion.settle,
-      child: NativeBackdrop(
-        bypass: widget.transparent,
-        effect: NativeEffect.glass,
-        radius: widget.radius,
-        preserveOptics: widget.preserveOptics,
-        morph: widget.morph,
-        thickness: opaque || widget.transparent ? 0 : widget.thickness,
-        // Small controls transmit the already-frosted live background without
-        // two additional optical-blur passes. Overlays opt into their own
-        // stronger softening; the page's scroll-edge blur remains independent.
-        blur: opaque || widget.transparent ? 0 : widget.blur ?? 0,
-        refractiveIndex: widget.transparent ? 1 : GlassOptics.refractiveIndex,
-        activation: opaque ? 0 : widget.activation,
-        touchPosition: widget.touchPosition,
-        // A low, uniform lift across the entire material. No luminous rim,
-        // outline, mask blur or glyph shadow; refraction remains transparent.
-        emission: opaque || widget.transparent
-            ? 0
-            : (dark ? .024 : .010) *
-                  (1 + .12 * math.max(widget.activation, _pressed ? 1 : 0)),
-        tint: (opaque ? surface : tint).withValues(
-          alpha: widget.transparent
-              ? 0
-              : opaque
-              ? 1
-              : tintOpacity,
-        ),
-        child: Stack(
-          fit: StackFit.passthrough,
-          children: [
-            if (opaque) Positioned.fill(child: ColoredBox(color: surface)),
-            Material(
-              color: Colors.transparent,
-              child: Semantics(
-                button: widget.onTap != null,
-                label: widget.semanticLabel,
-                child: InkWell(
-                  enableFeedback: false,
-                  onTap: widget.onTap == null
-                      ? null
-                      : () {
-                          AppHaptics.play(context, widget.haptic);
-                          setState(() => _iconActivation++);
-                          widget.onTap!();
-                        },
-                  onTapCancel: widget.onTap == null
-                      ? null
-                      : () => _cancelledPress = true,
-                  onHighlightChanged: widget.onTap == null
-                      ? null
-                      : (pressed) => setState(() {
-                          _pressed = pressed;
-                          if (pressed) _cancelledPress = false;
-                        }),
-                  splashFactory: NoSplash.splashFactory,
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.transparent,
-                  hoverColor: Colors.transparent,
-                  child: Padding(
-                    padding: widget.padding,
-                    child: ArchiveIconContact(
-                      pressed: _pressed,
-                      activation: _iconActivation,
-                      child: GlassForeground(child: widget.child),
-                    ),
+    final disabled = !widget.enabled;
+    final progress = widget.headerProgress ?? 1.0;
+    final interactive = widget.onTap != null && !disabled;
+    final resolvedTint = opaque
+        ? disabled
+              ? Color.alphaBlend(
+                  scheme.onSurface.withValues(
+                    alpha: GlassSurfaceTokens.disabledFillAlpha,
                   ),
+                  scheme.surface,
+                )
+              : scheme.surface
+        : (disabled ? scheme.onSurface : tint).withValues(
+            alpha: widget.transparent
+                ? 0
+                : disabled
+                ? GlassSurfaceTokens.disabledFillAlpha
+                : tintOpacity * progress,
+          );
+    final overlay = !interactive
+        ? Colors.transparent
+        : _pressed
+        ? GlassSurfaceTokens.pressedOverlay(brightness)
+        : _focused
+        ? GlassSurfaceTokens.focusedOverlay(scheme)
+        : _hovered
+        ? GlassSurfaceTokens.hoveredOverlay(brightness)
+        : Colors.transparent;
+    final showRim =
+        !widget.transparent &&
+        !disabled &&
+        (_focused || (!opaque && progress > 0));
+    final rimColor = _focused
+        ? scheme.primary.withValues(alpha: dark ? .90 : .75)
+        : widget.headerProgress != null
+        ? Colors.white.withValues(alpha: (dark ? .13 : .90) * progress)
+        : GlassSurfaceTokens.rimColor(brightness, activation: _pressed ? 1 : 0);
+    final rimStroke = _focused ? 1.5 : GlassSurfaceTokens.rimStrokeWidth;
+    final rimFeather = _focused || widget.headerProgress != null
+        ? .15
+        : GlassSurfaceTokens.rimFeather;
+    Widget rimAt(double radius) => CustomPaint(
+      key: const ValueKey('glass-rim'),
+      painter: GlassRimPainter(
+        radius: radius,
+        color: rimColor,
+        strokeWidth: rimStroke,
+        feather: rimFeather,
+        directional: !_focused && widget.headerProgress == null,
+      ),
+    );
+    final morph = widget.morph;
+    final rim = !showRim
+        ? null
+        : morph == null
+        ? rimAt(widget.radius)
+        : AnimatedBuilder(
+            animation: morph.animation,
+            builder: (_, _) =>
+                rimAt(morph.resolve(morph.radius, widget.radius)),
+          );
+    final activation = opaque || widget.transparent || disabled
+        ? 0.0
+        : (widget.activation + (_pressed ? .12 : 0)).clamp(0.0, 1.0).toDouble();
+    return NativeBackdrop(
+      bypass: widget.transparent || progress == 0,
+      effect: NativeEffect.glass,
+      radius: widget.radius,
+      preserveOptics: widget.preserveOptics,
+      morph: widget.morph,
+      thickness: opaque || widget.transparent ? 0 : widget.thickness * progress,
+      // Small controls transmit the already-frosted live background without
+      // two additional optical-blur passes. Overlays opt into their own
+      // stronger softening; the page's scroll-edge blur remains independent.
+      blur: opaque || widget.transparent
+          ? 0
+          : widget.blur ?? (overText ? math.min(9, appearance.blur) : 0),
+      refractiveIndex: widget.transparent ? 1 : GlassOptics.refractiveIndex,
+      activation: activation,
+      touchPosition: widget.touchPosition,
+      emission: opaque || widget.transparent || disabled
+          ? 0
+          : progress *
+                (dark ? .024 : .010) *
+                (1 + .12 * math.max(widget.activation, _pressed ? 1 : 0)),
+      tint: resolvedTint,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          Material(
+            color: Colors.transparent,
+            child: Semantics(
+              button: widget.onTap != null,
+              enabled: interactive || disabled ? widget.enabled : null,
+              label: widget.semanticLabel,
+              child: InkWell(
+                enableFeedback: false,
+                onTap: !interactive
+                    ? null
+                    : () {
+                        AppHaptics.play(context, widget.haptic);
+                        setState(() => _iconActivation++);
+                        widget.onTap!();
+                      },
+                onHover: !interactive
+                    ? null
+                    : (hovered) => setState(() => _hovered = hovered),
+                onFocusChange: !interactive
+                    ? null
+                    : (focused) => setState(() => _focused = focused),
+                onHighlightChanged: !interactive
+                    ? null
+                    : (pressed) => setState(() => _pressed = pressed),
+                splashFactory: NoSplash.splashFactory,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                hoverColor: Colors.transparent,
+                focusColor: Colors.transparent,
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  children: [
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: AnimatedContainer(
+                          key: const ValueKey('glass-state-overlay'),
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : const Duration(milliseconds: 180),
+                          curve: Curves.easeOut,
+                          decoration: BoxDecoration(
+                            color: overlay,
+                            borderRadius: BorderRadius.circular(widget.radius),
+                          ),
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: widget.padding,
+                      child: ArchiveIconContact(
+                        pressed: _pressed,
+                        activation: _iconActivation,
+                        child: GlassForeground(child: widget.child),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-          ],
-        ),
+          ),
+          if (rim != null) Positioned.fill(child: IgnorePointer(child: rim)),
+        ],
       ),
     );
   }
@@ -917,22 +1143,43 @@ class GlassIconButton extends StatelessWidget {
     final compact = compactMainPage || CompactMainPageControls.of(context);
     final geometry = _compactControlGeometry(context);
     final size = compact ? Size(48, geometry.hit) : const Size.square(46);
+    final floating =
+        ControlMaterialScope.isChromeOf(context) &&
+        liveGlass &&
+        !transparent &&
+        UiSkinTokens.of(context).modern &&
+        !MediaQuery.highContrastOf(context);
+    final header = floating
+        ? context.dependOnInheritedWidgetOfExactType<_HeaderGlass>()
+        : null;
+    final progress = header?.progress ?? 1.0;
+    final scaleX = compact
+        ? 40 / 48
+        : floating
+        ? 44 / 46
+        : 1.0;
+    final scaleY = compact ? geometry.scale : scaleX;
+    final back =
+        icon == CupertinoIcons.back || icon == CupertinoIcons.chevron_left;
+    final foreground = onPressed == null
+        ? Theme.of(context).disabledColor
+        : color;
     final content = SizedBox(
       width: size.width,
       height: size.height,
       child: _unscaleCompactContent(
-        compact: compact,
-        scaleX: 40 / 48,
-        scaleY: geometry.scale,
+        compact: compact || floating,
+        scaleX: scaleX,
+        scaleY: scaleY,
         child:
             child ??
-            ArchiveIcon(
-              icon,
-              size: compact ? 20 : 21,
-              color:
-                  color ??
-                  (onPressed == null ? Theme.of(context).disabledColor : null),
-            ),
+            (floating && back
+                ? Icon(CupertinoIcons.chevron_left, size: 26, color: foreground)
+                : ArchiveIcon(
+                    icon,
+                    size: compact ? 20 : 21,
+                    color: foreground,
+                  )),
       ),
     );
     final semanticLabel = appText(context, label);
@@ -944,17 +1191,37 @@ class GlassIconButton extends StatelessWidget {
         triggerMode: TooltipTriggerMode.manual,
         excludeFromSemantics: true,
         child: _scaleCompactFace(
-          compact: compact,
-          scaleX: 40 / 48,
-          scaleY: geometry.scale,
+          compact: compact || floating,
+          scaleX: scaleX,
+          scaleY: scaleY,
           child: liveGlass
-              ? LiquidGlass(
-                  radius: 24,
-                  elevated: false,
-                  semanticLabel: semanticLabel,
-                  onTap: onPressed,
-                  haptic: haptic,
-                  child: content,
+              ? DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    boxShadow: floating && progress > 0 && onPressed != null
+                        ? [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: .085 * progress,
+                              ),
+                              blurRadius: 20,
+                              blurStyle: BlurStyle.outer,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: LiquidGlass(
+                    headerProgress: floating ? progress : null,
+                    overText: floating && header == null,
+                    radius: 24,
+                    elevated: false,
+                    transparent: transparent,
+                    enabled: onPressed != null,
+                    semanticLabel: semanticLabel,
+                    onTap: onPressed,
+                    haptic: haptic,
+                    child: content,
+                  ),
                 )
               : _PaintedIconAction(
                   size: size,
@@ -1003,71 +1270,100 @@ class _PaintedIconActionState extends State<_PaintedIconAction> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final brightness = theme.brightness;
+    final highContrast = MediaQuery.highContrastOf(context);
     final appearance = GlassAppearance.of(context);
+    final enabled = widget.onPressed != null;
+    final opacity = GlassSurfaceTokens.opacityFor(appearance.opacity);
     final fill = widget.transparent
         ? Colors.transparent
-        : MediaQuery.highContrastOf(context)
-        ? Theme.of(context).colorScheme.surface
+        : highContrast
+        ? scheme.surface
+        : !enabled
+        ? scheme.onSurface.withValues(
+            alpha: GlassSurfaceTokens.disabledFillAlpha,
+          )
         : GlassAppearance.tintOf(
             context,
-            opacity: appearance.opacity,
-          ).withValues(alpha: appearance.opacity);
+            opacity: opacity,
+          ).withValues(alpha: opacity);
+    final rim = enabled && !widget.transparent && !highContrast
+        ? GlassRimPainter(
+            radius: widget.size.shortestSide / 2,
+            color: GlassSurfaceTokens.rimColor(brightness),
+          )
+        : null;
     return Semantics(
       label: widget.label,
-      child: DecoratedBox(
-        decoration: ShapeDecoration(color: fill, shape: const CircleBorder()),
-        child: Material(
-          type: MaterialType.transparency,
-          child: IconButton(
-            onPressed: widget.onPressed == null
-                ? null
-                : () {
-                    AppHaptics.play(context, widget.haptic);
-                    setState(() => _iconActivation++);
-                    widget.onPressed!();
-                  },
-            icon: widget.child,
-            iconSize: 21,
-            enableFeedback: false,
-            padding: EdgeInsets.zero,
-            constraints: BoxConstraints.tight(widget.size),
-            visualDensity: VisualDensity.standard,
-            splashColor: Colors.transparent,
-            style:
-                IconButton.styleFrom(
-                  fixedSize: widget.size,
-                  shape: const CircleBorder(),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  animationDuration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : NovelMotion.contact,
-                  splashFactory: NoSplash.splashFactory,
-                ).copyWith(
-                  foregroundBuilder: (context, states, child) =>
-                      ArchiveIconContact(
-                        pressed: states.contains(WidgetState.pressed),
-                        activation: _iconActivation,
-                        child: child!,
-                      ),
-                  overlayColor: const WidgetStatePropertyAll(
-                    Colors.transparent,
-                  ),
-                  backgroundColor: WidgetStateProperty.resolveWith((states) {
-                    if (states.contains(WidgetState.disabled)) {
+      enabled: enabled,
+      child: CustomPaint(
+        foregroundPainter: rim,
+        child: DecoratedBox(
+          decoration: ShapeDecoration(color: fill, shape: const CircleBorder()),
+          child: Material(
+            type: MaterialType.transparency,
+            child: IconButton(
+              onPressed: !enabled
+                  ? null
+                  : () {
+                      AppHaptics.play(context, widget.haptic);
+                      setState(() => _iconActivation++);
+                      widget.onPressed!();
+                    },
+              icon: widget.child,
+              iconSize: 21,
+              enableFeedback: false,
+              padding: EdgeInsets.zero,
+              constraints: BoxConstraints.tight(widget.size),
+              visualDensity: VisualDensity.standard,
+              splashColor: Colors.transparent,
+              style:
+                  IconButton.styleFrom(
+                    fixedSize: widget.size,
+                    shape: const CircleBorder(),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    animationDuration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : NovelMotion.contact,
+                    splashFactory: NoSplash.splashFactory,
+                  ).copyWith(
+                    foregroundBuilder: (context, states, child) =>
+                        ArchiveIconContact(
+                          pressed: states.contains(WidgetState.pressed),
+                          activation: _iconActivation,
+                          child: child!,
+                        ),
+                    overlayColor: const WidgetStatePropertyAll(
+                      Colors.transparent,
+                    ),
+                    side: WidgetStateProperty.resolveWith((states) {
+                      if (!enabled || !states.contains(WidgetState.focused)) {
+                        return BorderSide.none;
+                      }
+                      return BorderSide(
+                        color: scheme.primary.withValues(
+                          alpha: brightness == Brightness.dark ? .90 : .75,
+                        ),
+                        width: 1.5,
+                      );
+                    }),
+                    backgroundColor: WidgetStateProperty.resolveWith((states) {
+                      if (!enabled) return Colors.transparent;
+                      if (states.contains(WidgetState.pressed)) {
+                        return GlassSurfaceTokens.pressedOverlay(brightness);
+                      }
+                      if (states.contains(WidgetState.focused)) {
+                        return GlassSurfaceTokens.focusedOverlay(scheme);
+                      }
+                      if (states.contains(WidgetState.hovered)) {
+                        return GlassSurfaceTokens.hoveredOverlay(brightness);
+                      }
                       return Colors.transparent;
-                    }
-                    final alpha =
-                        states.contains(WidgetState.pressed) ||
-                            states.contains(WidgetState.focused)
-                        ? .08
-                        : states.contains(WidgetState.hovered)
-                        ? .04
-                        : 0.0;
-                    return Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: alpha);
-                  }),
-                ),
+                    }),
+                  ),
+            ),
           ),
         ),
       ),
@@ -1358,20 +1654,19 @@ class GlassPillButton extends StatelessWidget {
       child: _scaleCompactFace(
         compact: compact,
         scaleY: geometry.scale,
-        child: modern
+        child: modern && !tonal
             ? Material(
                 color: action == null
-                    ? scheme.surfaceContainerHighest
-                    : tonal
-                    ? scheme.surfaceContainerHigh
+                    ? scheme.onSurface.withValues(
+                        alpha: GlassSurfaceTokens.disabledFillAlpha,
+                      )
                     : scheme.primary,
                 shape: const StadiumBorder(),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
                   onTap: action,
                   splashFactory: NoSplash.splashFactory,
-                  highlightColor: (tonal ? scheme.onSurface : scheme.onPrimary)
-                      .withValues(alpha: .08),
+                  highlightColor: scheme.onPrimary.withValues(alpha: .14),
                   child: body,
                 ),
               )
@@ -1379,6 +1674,9 @@ class GlassPillButton extends StatelessWidget {
                 radius: height / 2,
                 thickness: 16,
                 elevated: false,
+                blur: math.min(9, GlassAppearance.of(context).blur),
+                tintColor: modern ? scheme.surfaceContainerHigh : null,
+                enabled: action != null,
                 onTap: action,
                 semanticLabel: label,
                 child: body,
@@ -1452,7 +1750,13 @@ class GlassTextButton extends StatelessWidget {
                                         ).extension<AppTonalColors>()?.action
                                       : null) ??
                                   scheme.onSurface)
-                        .withValues(alpha: onPressed == null ? .45 : 1),
+                        .withValues(
+                          alpha: onPressed == null
+                              ? (tokens.modern
+                                    ? GlassSurfaceTokens.disabledLabelAlpha
+                                    : .45)
+                              : 1,
+                        ),
               ),
               child: ArchivePart(
                 start: .24,
@@ -1476,49 +1780,22 @@ class GlassTextButton extends StatelessWidget {
         child: _scaleCompactFace(
           compact: smallFace,
           scaleY: geometry.scale,
-          child: tokens.modern
-              ? Material(
-                  color: isSelected
-                      ? scheme.primary.withValues(
-                          alpha: Theme.of(context).brightness == Brightness.dark
-                              ? .20
-                              : .10,
-                        )
-                      : scheme.surfaceContainer,
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: onPressed == null
-                        ? null
-                        : () {
-                            AppHaptics.play(context, faceHaptic);
-                            onPressed!();
-                          },
-                    splashFactory: NoSplash.splashFactory,
-                    highlightColor: scheme.onSurface.withValues(alpha: .06),
-                    child: content,
-                  ),
-                )
-              : LiquidGlass(
-                  radius: 22,
-                  elevated: false,
-                  tintColor: isSelected
-                      ? Color.lerp(
-                          GlassAppearance.tintOf(
-                            context,
-                            opacity: GlassAppearance.of(context).opacity,
-                          ),
-                          Theme.of(
-                                context,
-                              ).extension<AppTonalColors>()?.action ??
-                              scheme.onSurface,
-                          .10,
-                        )
-                      : null,
-                  onTap: onPressed,
-                  haptic: faceHaptic,
-                  child: content,
-                ),
+          child: LiquidGlass(
+            radius: 22,
+            elevated: false,
+            enabled: onPressed != null,
+            tintColor: isSelected
+                ? scheme.primary
+                : tokens.modern
+                ? scheme.surfaceContainerHigh
+                : null,
+            tintOpacity: isSelected
+                ? UiSkinTokens.selectionFill(scheme).a
+                : null,
+            onTap: onPressed,
+            haptic: faceHaptic,
+            child: content,
+          ),
         ),
       ),
     );
@@ -1570,7 +1847,7 @@ class ArchiveSegmentedControl<T extends Object> extends StatelessWidget {
     // 段高跟随系统字号，避免大字号下标签被底槽裁掉。
     final labelHeight =
         MediaQuery.textScalerOf(context).scale(compact ? 12.5 : 13) * 1.2;
-    final height = math.max(compact ? 34.0 : 38.0, labelHeight + 16);
+    final height = math.max(compact ? 36.0 : 42.0, labelHeight + 16);
     final motion = reduceMotion ? Duration.zero : NovelMotion.enter;
     return Container(
       height: height,
@@ -1602,9 +1879,9 @@ class ArchiveSegmentedControl<T extends Object> extends StatelessWidget {
                         ? null
                         : const [
                             BoxShadow(
-                              color: Color(0x14101828),
-                              blurRadius: 6,
-                              offset: Offset(0, 2),
+                              color: Color(0x10000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 1),
                             ),
                           ],
                   ),
@@ -1690,7 +1967,6 @@ class ArchiveFilterChip extends StatelessWidget {
       );
     }
     final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Semantics(
       button: true,
@@ -1712,9 +1988,9 @@ class ArchiveFilterChip extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: selected
-                  ? scheme.primary.withValues(alpha: dark ? .22 : .10)
+                  ? UiSkinTokens.selectionFill(scheme)
                   : Colors.transparent,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(100),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1818,7 +2094,11 @@ class _ContentPanelState extends State<ContentPanel> {
                 ? null
                 : (pressed) => setState(() => _pressed = pressed),
             splashFactory: NoSplash.splashFactory,
-            highlightColor: Colors.transparent,
+            highlightColor: tokens.modern
+                ? GlassSurfaceTokens.pressedOverlay(
+                    Theme.of(context).brightness,
+                  )
+                : Colors.transparent,
             child: ArchiveIconContact(
               pressed: _pressed,
               activation: _iconActivation,
@@ -2085,39 +2365,10 @@ class _NovelCoverState extends State<NovelCover> {
   }
 
   Widget _visual({bool clip = true, bool recordArrival = true}) {
-    final fallback = Padding(
-      padding: EdgeInsets.all(width * .11),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          AppText(
-            novel.title,
-            // This is printed cover artwork; the adjacent book title still
-            // follows the reader's accessibility text scale.
-            textScaler: TextScaler.noScaling,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: width * .16,
-              height: 1.25,
-            ),
-          ),
-          const SizedBox(height: 8),
-          AppText(
-            novel.author,
-            textScaler: TextScaler.noScaling,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: .75),
-              fontSize: width * .085,
-            ),
-          ),
-        ],
-      ),
+    final fallback = _DefaultNovelCover(
+      novel: novel,
+      width: width,
+      height: height,
     );
     final url = novelCoverUrl(novel);
     final face = url == null || url.isEmpty
@@ -2187,6 +2438,126 @@ class _NovelCoverState extends State<NovelCover> {
                 child: face,
               ),
       ),
+    );
+  }
+}
+
+class _DefaultNovelCover extends StatelessWidget {
+  const _DefaultNovelCover({
+    required this.novel,
+    required this.width,
+    required this.height,
+  });
+
+  final Novel novel;
+  final double width;
+  final double height;
+
+  static const _palettes = <(Color, Color, Color)>[
+    (Color(0xFF183A37), Color(0xFF2D5D57), Color(0xFFE8C88A)),
+    (Color(0xFF26324A), Color(0xFF44566F), Color(0xFFE4C28B)),
+    (Color(0xFF4A2C2A), Color(0xFF7B4B43), Color(0xFFF0D3A3)),
+    (Color(0xFF3C2A4D), Color(0xFF65517A), Color(0xFFE7C6A6)),
+    (Color(0xFF1F3B4D), Color(0xFF396678), Color(0xFFE7C88C)),
+    (Color(0xFF403622), Color(0xFF6B5B37), Color(0xFFF1D9A2)),
+    (Color(0xFF2D4231), Color(0xFF4F6A4C), Color(0xFFE8D5A4)),
+    (Color(0xFF44333A), Color(0xFF6C4E56), Color(0xFFF0CDAA)),
+  ];
+
+  static int _seed(Novel novel) {
+    var hash = 0x811c9dc5;
+    for (final unit in '${novel.title}\u0000${novel.author}'.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = _palettes[_seed(novel) % _palettes.length];
+    final title = novel.title.trim();
+    final initial = title.isEmpty
+        ? '文'
+        : String.fromCharCode(title.runes.first);
+    final light = const Color(0xFFF9F6EF);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [palette.$1, palette.$2],
+            ),
+          ),
+        ),
+        Positioned(
+          top: -width * .13,
+          right: -width * .05,
+          child: ExcludeSemantics(
+            child: AppText(
+              initial,
+              textScaler: TextScaler.noScaling,
+              maxLines: 1,
+              style: TextStyle(
+                color: palette.$3.withValues(alpha: .22),
+                fontSize: width * .74,
+                fontWeight: FontWeight.w800,
+                height: 1,
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: width * .11,
+          top: height * .12,
+          child: Container(
+            width: width * .2,
+            height: 2,
+            color: palette.$3.withValues(alpha: .9),
+          ),
+        ),
+        Positioned(
+          left: width * .11,
+          right: width * .11,
+          bottom: height * .11,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppText(
+                novel.title,
+                // This is printed cover artwork; the adjacent book title still
+                // follows the reader's accessibility text scale.
+                textScaler: TextScaler.noScaling,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: light,
+                  fontWeight: FontWeight.w700,
+                  fontSize: width * .145,
+                  height: 1.25,
+                ),
+              ),
+              if (novel.author.trim().isNotEmpty) ...[
+                SizedBox(height: width * .06),
+                AppText(
+                  novel.author,
+                  textScaler: TextScaler.noScaling,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: light.withValues(alpha: .72),
+                    fontSize: width * .078,
+                    height: 1.2,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -2748,68 +3119,78 @@ class GlassMenuItem extends StatelessWidget {
   final IconData? icon;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    selected: selected,
-    child: JellyTapSurface(
-      onTap: onPressed,
-      haptic: HapticCue.selection,
-      child: GlassForeground(
-        child: ArchivePart(
-          start: .06 + order.clamp(0, 8) * .025,
-          end: .62 + order.clamp(0, 8) * .025,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 52),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: selected
-                  ? Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: .9)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
-            ),
-            child: Row(
-              children: [
-                if (icon != null)
-                  ArchiveIcon(icon, size: 20)
-                else
-                  ExcludeSemantics(
-                    child: SizedBox(
-                      width: 3,
-                      height: 3,
-                      child: ColoredBox(
-                        color: selected
-                            ? Theme.of(context).colorScheme.surface
-                            : Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) {
+    final modern = UiSkinTokens.of(context).modern;
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = selected
+        ? (modern ? scheme.primary : scheme.surface)
+        : scheme.onSurface;
+    return Semantics(
+      selected: selected,
+      child: JellyTapSurface(
+        onTap: onPressed,
+        haptic: HapticCue.selection,
+        child: GlassForeground(
+          child: ArchivePart(
+            start: .06 + order.clamp(0, 8) * .025,
+            end: .62 + order.clamp(0, 8) * .025,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 52),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: selected
+                    ? modern
+                          ? UiSkinTokens.selectionFill(scheme)
+                          : scheme.onSurface.withValues(alpha: .9)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(
+                  modern ? 18 : ArchiveDesign.panelRadius,
+                ),
+              ),
+              child: Row(
+                children: [
+                  if (icon != null)
+                    ArchiveIcon(icon, size: 20, color: foreground)
+                  else if (!modern)
+                    ExcludeSemantics(
+                      child: SizedBox(
+                        width: 3,
+                        height: 3,
+                        child: ColoredBox(
+                          color: selected
+                              ? Theme.of(context).colorScheme.surface
+                              : Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  if (icon != null || !modern)
+                    SizedBox(width: icon == null ? 10 : 14),
+                  Expanded(
+                    child: AppText(
+                      label,
+                      style: TextStyle(
+                        color: foreground,
+                        fontSize: modern ? 15 : 14,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                       ),
                     ),
                   ),
-                SizedBox(width: icon == null ? 10 : 14),
-                Expanded(
-                  child: AppText(
-                    label,
-                    style: TextStyle(
-                      color: selected
-                          ? Theme.of(context).colorScheme.surface
-                          : null,
-                      fontSize: 14,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  if (selected)
+                    ArchiveIcon(
+                      CupertinoIcons.check_mark,
+                      size: 17,
+                      color: foreground,
                     ),
-                  ),
-                ),
-                if (selected)
-                  ArchiveIcon(
-                    CupertinoIcons.check_mark,
-                    size: 17,
-                    color: Theme.of(context).colorScheme.surface,
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _GlassOverlayRoute<T> extends PopupRoute<T>

@@ -284,7 +284,6 @@ extension _DetailIdentity on _DetailPageState {
 
   Widget _bookFacts(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final tokens = UiSkinTokens.of(context);
     final update = _updateStamp;
     final latest = _latestChapter;
     final facts = <(String, String)>[
@@ -295,20 +294,9 @@ extension _DetailIdentity on _DetailPageState {
       if (update != null) ('更新时间', update),
     ];
     return ArchiveRegistration(
-      child: Container(
+      child: ContentPanel(
         key: const ValueKey('detail-book-facts'),
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: tokens.modern ? colors.surface : null,
-          border: tokens.panelBorderWidth > 0
-              ? Border.all(
-                  color: tokens.panelBorder,
-                  width: tokens.panelBorderWidth,
-                )
-              : null,
-          borderRadius: BorderRadius.circular(tokens.cardRadius),
-          boxShadow: tokens.panelShadow,
-        ),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final width = math.max(0.0, (constraints.maxWidth - 14) / 2);
@@ -528,23 +516,10 @@ extension _DetailIdentity on _DetailPageState {
     );
     final volume = novel.chapters[index].volumeTitle;
     final ink = Theme.of(context).colorScheme.onSurface;
-    final tokens = UiSkinTokens.of(context);
-    final scheme = Theme.of(context).colorScheme;
     return ArchiveRegistration(
-      child: Container(
+      child: ContentPanel(
         key: const ValueKey('detail-resume-information'),
         padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: tokens.modern ? scheme.surface : null,
-          border: tokens.panelBorderWidth > 0
-              ? Border.all(
-                  color: tokens.panelBorder,
-                  width: tokens.panelBorderWidth,
-                )
-              : null,
-          borderRadius: BorderRadius.circular(tokens.cardRadius),
-          boxShadow: tokens.panelShadow,
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

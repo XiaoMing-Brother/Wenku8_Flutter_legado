@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -16,10 +16,13 @@ import 'feature_pages.dart';
 import 'local_platform.dart';
 import 'offline_repository.dart';
 import 'book_sources/book_source.dart';
+import 'book_sources/book_sources_page.dart' show showBookSourceLoginSheet;
 import 'book_sources/library_sources_repository.dart';
 import 'subscription_feed.dart';
 import 'book_sources/book_source_transport.dart';
 import 'subscription_import.dart';
+import 'subscription_source.dart';
+import 'subscription_store.dart';
 import 'catalog.dart';
 import 'book_sources/book_source_repository.dart';
 
@@ -38,12 +41,12 @@ class SubscriptionPage extends StatefulWidget {
 }
 
 class _SubscriptionPageState extends State<SubscriptionPage> {
-  static const _key = 'subscription.sources.v1';
   final _search = TextEditingController();
   final _feeds = <Uri, SubscriptionFeed>{};
-  final _definitions = <Uri, Map<String, dynamic>>{};
-  final _preferences = SharedPreferencesAsync();
-  Map<Uri, String>? _sources;
+  final _subscriptionStore = SubscriptionSourceStore();
+  List<SubscriptionSource>? _sources;
+  _SubscriptionFilter _filter = _SubscriptionFilter.all;
+  String? _groupFilter;
   bool _loading = true;
   bool _busy = false;
 
@@ -74,37 +77,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
 
   Future<void> _load() async {
     try {
-      final raw = await _preferences.getString(_key);
-      final decoded = raw == null ? <String, dynamic>{} : jsonDecode(raw);
-      final entries = decoded is Map<String, dynamic>
-          ? decoded
-          : decoded is List
-          ? <String, dynamic>{
-              for (final row in decoded.whereType<Map>())
-                '${row['uri'] ?? ''}': row,
-            }
-          : throw const FormatException('订阅数据格式错误');
+      final sources = await _readSources();
       if (!mounted) return;
-      setState(() {
-        _definitions.clear();
-        _sources = {};
-        for (final entry in entries.entries) {
-          final row = entry.value is Map<String, dynamic>
-              ? entry.value as Map<String, dynamic>
-              : {'uri': entry.key, 'title': entry.value};
-          final address = row['uri'] is String
-              ? row['uri'] as String
-              : entry.key;
-          final uri = subscriptionUri(address);
-          if (uri == null) continue;
-          _sources![uri] = row['title'] is String
-              ? row['title'] as String
-              : uri.host;
-          if (row['legadoSource'] is Map<String, dynamic>) {
-            _definitions[uri] = row['legadoSource'] as Map<String, dynamic>;
-          }
-        }
-      });
+      setState(() => _sources = sources);
     } catch (_) {
       if (mounted) setState(() => _sources = null);
     } finally {
@@ -112,32 +87,11 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     }
   }
 
-  Future<void> _save(
-    Map<Uri, String> next, {
-    Map<Uri, Map<String, dynamic>>? imported,
-  }) async {
-    final definitions = {..._definitions, ...?imported};
-    await _preferences.setString(
-      _key,
-      jsonEncode({
-        for (final entry in next.entries)
-          entry.key.toString(): {
-            'uri': entry.key.toString(),
-            'title': entry.value,
-            'legadoSource': ?definitions[entry.key],
-          },
-      }),
-    );
-    if (mounted) {
-      setState(() {
-        _sources = next;
-        _definitions
-          ..clear()
-          ..addEntries(
-            definitions.entries.where((entry) => next.containsKey(entry.key)),
-          );
-      });
-    }
+  Future<List<SubscriptionSource>> _readSources() => _subscriptionStore.load();
+
+  Future<void> _save(Iterable<SubscriptionSource> next) async {
+    final ordered = await _subscriptionStore.save(next);
+    if (mounted) setState(() => _sources = ordered);
   }
 
   void _feedback(String message) =>
@@ -146,7 +100,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
   Future<void> _add() async {
     if (_busy || _sources == null) return;
     final form = GlobalKey<FormState>();
-    final uri = await showJellySheet<Uri>(
+    final text = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.reduceMotion,
       builder: (sheet) {
@@ -169,20 +123,27 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 const SizedBox(height: 14),
                 TextFormField(
                   decoration: const InputDecoration(
-                    labelText: 'RSS 或 Atom 地址',
+                    labelText: 'RSS 或 Atom 地址 / Legado 订阅源',
                     hintText: 'https://example.com/feed.xml',
                   ),
                   keyboardType: TextInputType.url,
                   autocorrect: false,
                   validator: (value) {
-                    final uri = subscriptionUri(value ?? '');
-                    if (uri == null) return '请输入有效的 HTTP 或 HTTPS 订阅地址';
-                    if (_sources!.containsKey(uri)) return '已添加此订阅源';
+                    final input = (value ?? '').trim();
+                    if (input.startsWith('{') || input.startsWith('[')) {
+                      return null;
+                    }
+                    final source = SubscriptionSource.fromLegado({
+                      'sourceUrl': input,
+                    });
+                    if (source.uri == null) return '请输入有效的 HTTP 或 HTTPS 订阅地址';
+                    if (_sources!.any((item) => item.uri == source.uri)) {
+                      return '已添加此订阅源';
+                    }
                     return null;
                   },
                   onFieldSubmitted: (_) => submit(),
-                  onSaved: (value) =>
-                      Navigator.pop(sheet, subscriptionUri(value!)),
+                  onSaved: (value) => Navigator.pop(sheet, value!.trim()),
                 ),
                 const SizedBox(height: 20),
                 GlassTextButton(
@@ -195,15 +156,31 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         );
       },
     );
-    if (!mounted || uri == null || _busy) return;
+    if (!mounted || text == null || _busy) return;
+    if (text.startsWith('{') || text.startsWith('[')) {
+      await _importText(text);
+      return;
+    }
+    final source = SubscriptionSource.fromLegado({'sourceUrl': text});
+    final uri = source.uri;
+    if (uri == null) return;
     setState(() => _busy = true);
     try {
+      // `地址,{规则}` 是 Legado 的单地址订阅源，不需要再探测 RSS 标题。
+      if (source.usesRuleEngine) {
+        await _save([..._sources!, source]);
+        if (mounted) {
+          setState(_search.clear);
+          _feedback('已添加订阅源');
+        }
+        return;
+      }
       final feed = await fetchSubscriptionFeed(uri);
       if (!mounted) return;
-      await _save({..._sources!, uri: feed.title});
+      await _save([..._sources!, SubscriptionSource.url(uri, feed.title)]);
       if (!mounted) return;
       _feeds[uri] = feed;
-      _search.clear();
+      setState(_search.clear);
       _feedback('已添加订阅源');
     } catch (error) {
       if (mounted) _feedback(_feedError(error, '添加订阅源失败，请检查网络和地址后重试'));
@@ -213,12 +190,11 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
   }
 
   /// 编辑订阅源名称与分组；分组写在 Legado 订阅源的 `sourceGroup` 上。
-  Future<void> _edit(Uri uri, String title) async {
-    if (_busy) return;
-    final config = _definitions[uri];
-    final nameController = TextEditingController(text: title);
+  Future<void> _edit(SubscriptionSource source) async {
+    if (_busy || source.uri == null) return;
+    final nameController = TextEditingController(text: source.title);
     final groupController = TextEditingController(
-      text: config == null ? '' : _groupOf(config),
+      text: source.groups.join(','),
     );
     final result = await showJellySheet<(String, String)>(
       context: context,
@@ -242,18 +218,18 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
             CupertinoTextField(
               key: const ValueKey('subscription-edit-group'),
               controller: groupController,
-              placeholder: '分组（可留空）',
+              placeholder: '分组（多个用逗号分隔）',
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             ),
             const SizedBox(height: 10),
-            _RowDetail(text: uri.toString()),
+            _RowDetail(text: source.address),
             const Spacer(),
             GlassTextButton(
               key: const ValueKey('subscription-edit-save'),
-              onPressed: () => Navigator.pop(
-                sheet,
-                (nameController.text.trim(), groupController.text.trim()),
-              ),
+              onPressed: () => Navigator.pop(sheet, (
+                nameController.text.trim(),
+                groupController.text.trim(),
+              )),
               child: const AppText('保存'),
             ),
           ],
@@ -264,22 +240,33 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     groupController.dispose();
     if (result == null || !mounted) return;
     final (name, group) = result;
-    final sources = _sources;
-    if (sources == null) return;
-    await _save(
-      {...sources, uri: name.isEmpty ? title : name},
-      imported: {
-        if (config != null) uri: {...config, 'sourceGroup': group},
-      },
-    );
+    final groups = group
+        .split(RegExp(r'[,;，；]'))
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty)
+        .toList();
+    await _save([
+      for (final item in _sources!)
+        if (item.uri == source.uri)
+          item.copyWith(
+            title: name.isEmpty ? source.title : name,
+            groups: groups,
+          )
+        else
+          item,
+    ]);
+    _feeds.remove(source.uri);
+    _feedback('已保存订阅源');
   }
 
-  Future<void> _remove(Uri uri, String title) async {
+  Future<void> _remove(SubscriptionSource source) async {
     if (_busy) return;
+    final uri = source.uri;
+    if (uri == null) return;
     final confirmed = await confirmNovelAction(
       context,
       title: '删除订阅源？',
-      message: '「$title」会从本机的订阅列表移除，原网站文章和本机书架会保留。如需再次查看，请重新添加订阅地址。',
+      message: '「${source.title}」会从本机的订阅列表移除，原网站文章和本机书架会保留。如需再次查看，请重新添加订阅地址。',
       confirmLabel: '删除订阅源',
       reduceMotion: widget.reduceMotion,
     );
@@ -295,18 +282,19 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                   is BookSourceRepository);
       if (engineAvailable) {
         try {
-          if (_definitions.containsKey(uri)) {
-            final remote = (widget.repository as OfflineNovelRepository).remote;
-            final transport = remote is LibrarySourcesRepository
-                ? remote.bookSources.transport
-                : (remote as BookSourceRepository).transport;
-            await transport.removeTransientSource(uri.toString());
-          }
+          final remote = (widget.repository as OfflineNovelRepository).remote;
+          final transport = remote is LibrarySourcesRepository
+              ? remote.bookSources.transport
+              : (remote as BookSourceRepository).transport;
+          await transport.removeTransientSource(uri.toString());
         } on Object {
           // 已打开的阅读页会在页面销毁时清理运行态源。
         }
       }
-      await _save({..._sources!}..remove(uri));
+      await _save([
+        for (final item in _sources!)
+          if (item.uri != uri) item,
+      ]);
       _feeds.remove(uri);
       if (mounted) _feedback('已删除订阅源');
     } catch (_) {
@@ -316,56 +304,49 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     }
   }
 
+  Future<void> _toggleEnabled(SubscriptionSource source) async {
+    if (_busy) return;
+    final enabled = !source.enabled;
+    await _save([
+      for (final item in _sources!)
+        if (item.uri == source.uri) item.copyWith(enabled: enabled) else item,
+    ]);
+    _feedback(enabled ? '已启用「${source.title}」' : '已停用「${source.title}」');
+  }
+
+  Future<void> _top(SubscriptionSource source) async {
+    if (_busy) return;
+    await _save([
+      source,
+      for (final item in _sources!)
+        if (item.uri != source.uri) item,
+    ]);
+    _feedback('已置顶「${source.title}」');
+  }
+
   Future<List<({String title, String url})>> _loadCategories(
-    Uri uri,
-    Map<String, dynamic> definition,
-    String title,
+    SubscriptionSource source,
   ) async {
-    final configured = legadoSubscriptionCategories(
-      '${definition['sortUrl'] ?? ''}',
-    );
-    if (configured.isNotEmpty ||
-        '${definition['sortUrl'] ?? ''}'.trim().isEmpty) {
+    final raw = source.raw;
+    final configured = legadoSubscriptionCategories('${raw['sortUrl'] ?? ''}');
+    if (configured.isNotEmpty || '${raw['sortUrl'] ?? ''}'.trim().isEmpty) {
       return configured;
     }
-    if (!LocalPlatform.android || _sourceLibrary == null) {
+    final library = _sourceLibrary;
+    if (!LocalPlatform.android || library == null) {
       _feedback('该订阅源的动态分类需要 Android Legado 引擎');
       return const [];
     }
     try {
-      final library = _sourceLibrary!;
-      final transport = library.transport;
-      await transport.upsertTransientRssSource(definition);
-      final source = BookSource.forRss(definition);
-      final login = await library.loginInfo(source);
-      final auth = login;
-      if (auth.needsWebLogin) {
-        if (auth.hasWebLoginUrl) {
-          final result = await library.webLogin(source, url: auth.loginUrl);
-          if (result == null) return const [];
-        } else {
-          _feedback('该订阅源使用脚本网页登录，请在 Legado 中完成登录');
-          return const [];
-        }
-      } else if (auth.fields.isNotEmpty) {
-        final values = await _loginForm(auth, source);
-        if (values == null) return const [];
-        final result = await library.login(source, values);
-        if (result.needsWebLogin) {
-          if (!result.hasWebLoginUrl) {
-            _feedback('该订阅源需要脚本网页登录，请在 Legado 中完成登录');
-            return const [];
-          }
-          final completed = await library.webLogin(
-            source,
-            url: result.loginUrl,
-          );
-          if (completed == null) return const [];
-        }
+      await library.transport.upsertTransientRssSource(raw);
+      final bookSource = BookSource.forRss(raw);
+      final login = await library.loginInfo(bookSource);
+      if (!login.loggedIn && (login.needsWebLogin || login.fields.isNotEmpty)) {
+        await _showLogin(bookSource);
       }
-      final value = await transport.loadRssCategories(
-        sourceKey: uri.toString(),
-        requestUrl: '${definition['sortUrl']}',
+      final value = await library.transport.loadRssCategories(
+        sourceKey: source.address,
+        requestUrl: '${raw['sortUrl']}',
       );
       if (value.isEmpty) _feedback('订阅源没有返回分类');
       return value;
@@ -379,129 +360,40 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     return _sourceRepository;
   }
 
-  Future<Map<String, String>?> _loginForm(
-    BookSourceLoginState state,
-    BookSource source,
-  ) async {
-    final controllers = <String, TextEditingController>{
-      for (final field in state.fields.where((field) => !field.isButton))
-        field.name: TextEditingController(
-          text: state.values[field.name] ?? field.defaultValue,
-        ),
-    };
+  Future<void> _showLogin(BookSource source) => showBookSourceLoginSheet(
+    context,
+    library: _sourceLibrary!,
+    source: source,
+    reduceMotion: widget.reduceMotion,
+    onFeedback: (message, {error = false}) => _feedback(message),
+  );
+
+  /// 订阅源需要登录时直接复用书源登录弹层（表单/网页登录都支持）。
+  Future<void> _login(SubscriptionSource source) async {
+    if (_busy) return;
+    final library = _sourceLibrary;
+    if (!LocalPlatform.android || library == null) {
+      _feedback('登录订阅源需要 Android Legado 引擎');
+      return;
+    }
+    setState(() => _busy = true);
     try {
-      return await showJellySheet<Map<String, String>>(
-        context: context,
-        reduceMotion: widget.reduceMotion,
-        heightFactor: .82,
-        builder: (sheet) => Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const ArchiveSection(
-                title: '订阅源登录',
-                code: 'SUBSCRIPTIONS / LOGIN',
-              ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: ListView.separated(
-                  itemCount: state.fields.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (_, index) {
-                    final field = state.fields[index];
-                    final controller = controllers[field.name];
-                    if (field.isButton) return const SizedBox.shrink();
-                    if (field.isSelect && field.chars.isNotEmpty) {
-                      return DropdownButtonFormField<String>(
-                        initialValue: field.chars.contains(controller!.text)
-                            ? controller.text
-                            : field.chars.first,
-                        decoration: InputDecoration(labelText: field.title),
-                        items: [
-                          for (final value in field.chars)
-                            DropdownMenuItem(value: value, child: Text(value)),
-                        ],
-                        onChanged: (value) => controller.text = value ?? '',
-                      );
-                    }
-                    if (field.isToggle) {
-                      return StatefulBuilder(
-                        builder: (context, refresh) {
-                          final enabled =
-                              controller!.text == 'true' ||
-                              controller.text == '1';
-                          return SwitchListTile.adaptive(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(field.title),
-                            value: enabled,
-                            onChanged: (value) =>
-                                refresh(() => controller.text = '$value'),
-                          );
-                        },
-                      );
-                    }
-                    return TextField(
-                      controller: controller,
-                      obscureText: field.isPassword,
-                      decoration: InputDecoration(labelText: field.title),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 14),
-              GlassTextButton(
-                onPressed: () async {
-                  final values = {
-                    for (final entry in controllers.entries)
-                      entry.key: entry.value.text,
-                  };
-                  for (final button in state.fields.where(
-                    (field) => field.isButton && field.action.isNotEmpty,
-                  )) {
-                    final action = await _sourceLibrary!.loginAction(
-                      source,
-                      button.action,
-                      values: values,
-                    );
-                    if (action.openUrl.startsWith('http://') ||
-                        action.openUrl.startsWith('https://')) {
-                      final completed = await _sourceLibrary!.webLogin(
-                        source,
-                        url: action.openUrl,
-                      );
-                      if (completed != null && sheet.mounted) {
-                        Navigator.pop(sheet, values);
-                      }
-                    } else if (action.fields.isNotEmpty) {
-                      if (sheet.mounted) Navigator.pop(sheet, action.values);
-                    } else {
-                      values.addAll(action.values);
-                    }
-                  }
-                  if (sheet.mounted) Navigator.pop(sheet, values);
-                },
-                child: const AppText('登录'),
-              ),
-            ],
-          ),
-        ),
-      );
+      await library.transport.upsertTransientRssSource(source.raw);
+      await _showLogin(BookSource.forRss(source.raw));
+    } catch (error) {
+      if (mounted) _feedback(_feedError(error, '登录订阅源失败'));
     } finally {
-      for (final controller in controllers.values) {
-        controller.dispose();
-      }
+      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _openSubscription(Uri uri, String title) async {
+  Future<void> _openSubscription(SubscriptionSource source) async {
     if (_busy) return;
-    final legacy = _definitions[uri];
-    final categories = legacy == null
-        ? const <({String title, String url})>[]
-        : await _loadCategories(uri, legacy, title);
+    final uri = source.uri;
+    if (uri == null) return;
+    final categories = await _loadCategories(source);
     if (!mounted) return;
-    var requestUrl = '${legacy?['sourceUrl'] ?? uri}';
+    var requestUrl = source.address;
     if (categories.length == 1) {
       requestUrl = categories.single.url;
     } else if (categories.isNotEmpty) {
@@ -545,9 +437,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       context,
       _SubscriptionArticlesPage(
         uri: uri,
-        title: title,
+        title: source.title,
         initialFeed: _feeds.remove(uri),
-        legadoSource: legacy,
+        legadoSource: source.raw,
         requestUrl: requestUrl,
         reduceMotion: widget.reduceMotion,
         repository: widget.repository,
@@ -556,9 +448,8 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     );
   }
 
-  Future<void> _importLegado() async {
+  Future<void> _importLocal() async {
     if (_busy || _sources == null) return;
-    setState(() => _busy = true);
     final documents = BookDocuments();
     BookDocumentSelection? selected;
     try {
@@ -577,82 +468,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         throw const FormatException('请选择 UTF-8 编码的订阅源 JSON 文件');
       }
       if (!mounted) return;
-      final result = parseLegadoSubscriptions(text, _sources!.keys);
-      final confirmed = await showJellySheet<bool>(
-        context: context,
-        reduceMotion: widget.reduceMotion,
-        heightFactor: .7,
-        builder: (sheet) => Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const ArchiveSection(
-                title: '导入 Legado 订阅源',
-                code: 'SUBSCRIPTIONS / IMPORT',
-              ),
-              const SizedBox(height: 12),
-              AppText(
-                '${result.sources.length} 个可导入 · ${result.skipped.length} 个跳过',
-              ),
-              const SizedBox(height: 8),
-              const _RowDetail(
-                text: 'Legado 已存储的分组和订阅配置会保存在本机。暂不支持的规则仍会保留，后续兼容时无需重新导入。',
-              ),
-              const SizedBox(height: 14),
-              Expanded(
-                child: ListView.separated(
-                  padding: EdgeInsets.zero,
-                  itemCount: result.sources.length + result.skipped.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (context, index) {
-                    if (index < result.skipped.length) {
-                      final item = result.skipped[index];
-                      return _SubscriptionRow(
-                        title: item.name,
-                        detail: item.reason,
-                      );
-                    }
-                    final source = result.sources.elementAt(
-                      index - result.skipped.length,
-                    );
-                    return _SubscriptionRow(
-                      title: source.title,
-                      detail: source.group.isEmpty
-                          ? source.uri.host
-                          : '${source.group} · ${source.uri.host}',
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 14),
-              GlassTextButton(
-                onPressed: () =>
-                    Navigator.pop(sheet, result.sources.isEmpty ? null : true),
-                child: AppText(
-                  result.sources.isEmpty
-                      ? '关闭'
-                      : '导入 ${result.sources.length} 个订阅源',
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (!mounted || confirmed != true) return;
-      await _save(
-        {
-          ..._sources!,
-          for (final source in result.sources) source.uri: source.title,
-        },
-        imported: {
-          for (final source in result.sources) source.uri: source.config,
-        },
-      );
-      if (mounted) {
-        setState(_search.clear);
-        _feedback('已导入 ${result.sources.length} 个订阅源');
-      }
+      await _importText(text);
     } catch (error) {
       if (mounted) _feedback(_feedError(error, '导入订阅源失败，请重试'));
     } finally {
@@ -663,108 +479,559 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           // 导入结果与文件选择器临时副本的清理无关。
         }
       }
-      if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _importLegadoSource() async {
-    final repository = _sourceRepository;
-    if (_busy || _sources == null || repository == null) return;
-    setState(() => _busy = true);
-    final documents = BookDocuments();
-    BookDocumentSelection? selected;
+  /// 网络导入：接受订阅源 JSON 地址、`sourceUrls` 索引地址或直接粘贴 JSON。
+  Future<void> _importOnline() async {
+    if (_busy || _sources == null) return;
+    final controller = TextEditingController();
+    final form = GlobalKey<FormState>();
     try {
-      selected = await documents.pickBookSource();
-      if (!mounted || selected == null) return;
-      final path = selected.path;
-      if (path == null) throw const FormatException('读取订阅源文件失败');
-      final file = File(path);
-      if (await file.length() > 16 * 1024 * 1024) {
-        throw const FormatException('订阅源文件超过 16 MB，请分批导入');
-      }
-      final text = utf8.decode(await file.readAsBytes());
-      final result = parseLegadoSubscriptions(text, _sources!.keys);
-      if (!mounted || result.sources.isEmpty) {
-        if (mounted) _feedback('文件中没有新的可导入订阅源');
-        return;
-      }
-      final imported = await showJellySheet<bool>(
+      final text = await showJellySheet<String>(
         context: context,
         reduceMotion: widget.reduceMotion,
-        heightFactor: .75,
+        heightFactor: .66,
+        builder: (sheet) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Form(
+            key: form,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ArchiveSection(
+                  title: '网络导入',
+                  code: 'SUBSCRIPTIONS / IMPORT LINK',
+                ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: TextFormField(
+                    controller: controller,
+                    expands: true,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    autocorrect: false,
+                    decoration: const InputDecoration(
+                      labelText: '订阅源地址或 JSON',
+                      hintText: 'https://example.com/rss-sources.json',
+                      alignLabelWithHint: true,
+                    ),
+                    validator: (value) => (value ?? '').trim().isEmpty
+                        ? '请输入订阅源地址或 JSON 内容'
+                        : null,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                GlassTextButton(
+                  onPressed: () {
+                    if (form.currentState!.validate()) {
+                      Navigator.pop(sheet, controller.text.trim());
+                    }
+                  },
+                  child: const AppText('读取订阅源'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (!mounted || text == null) return;
+      await _importText(text);
+    } finally {
+      controller.dispose();
+    }
+  }
+
+  /// 预览并合并 Legado 订阅源；同名源按导入内容更新，保留本机启用状态与排序。
+  Future<void> _importText(String text) async {
+    if (_busy || _sources == null) return;
+    setState(() => _busy = true);
+    final LegadoSubscriptionImport result;
+    try {
+      result = await loadLegadoSubscriptions(text);
+    } catch (error) {
+      if (mounted) {
+        _feedback(_feedError(error, '导入订阅源失败，请重试'));
+        setState(() => _busy = false);
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final known = {for (final source in _sources!) source.uri};
+    final items = [
+      for (final source in result.sources)
+        (source: source, update: known.contains(source.uri)),
+    ];
+    if (items.isEmpty) {
+      _feedback(
+        result.skipped.isEmpty
+            ? '没有可导入的订阅源'
+            : '没有可导入的订阅源：${result.skipped.first.reason}',
+      );
+      return;
+    }
+    final updates = items.where((item) => item.update).length;
+    final confirmed = await showJellySheet<bool>(
+      context: context,
+      reduceMotion: widget.reduceMotion,
+      heightFactor: .76,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(
+              title: '导入 Legado 订阅源',
+              code: 'SUBSCRIPTIONS / IMPORT',
+            ),
+            const SizedBox(height: 12),
+            AppText(
+              '${items.length} 个可导入 · $updates 个更新 · ${result.skipped.length} 个跳过',
+            ),
+            const SizedBox(height: 8),
+            const _RowDetail(text: '已存在的订阅源会更新规则与分组，保留本机的启用状态和排序；视频、音频订阅源会跳过。'),
+            const SizedBox(height: 14),
+            Expanded(
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                itemCount: items.length + result.skipped.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                itemBuilder: (context, index) {
+                  if (index >= items.length) {
+                    final item = result.skipped[index - items.length];
+                    return _SubscriptionRow(
+                      title: item.name,
+                      detail: item.reason,
+                    );
+                  }
+                  final item = items[index];
+                  return _SubscriptionRow(
+                    title: item.source.title,
+                    detail:
+                        '${item.update ? '更新' : '新增'} · ${_detailOf(item.source)}',
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 14),
+            GlassTextButton(
+              onPressed: () => Navigator.pop(sheet, true),
+              child: AppText('导入 ${items.length} 个订阅源'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      final merged = <Uri, SubscriptionSource>{
+        for (final source in _sources!) source.uri!: source,
+      };
+      for (final item in items) {
+        final uri = item.source.uri!;
+        final current = merged[uri];
+        merged[uri] = current == null
+            ? item.source.copyWith(order: merged.length + 1)
+            : item.source.copyWith(
+                enabled: current.enabled,
+                order: current.order,
+              );
+      }
+      final next = merged.values.toList()
+        ..sort((a, b) => a.order.compareTo(b.order));
+      await _save(next);
+      if (!mounted) return;
+      _feeds.clear();
+      setState(_search.clear);
+      _feedback(
+        updates == 0
+            ? '已导入 ${items.length} 个订阅源'
+            : '已导入 ${items.length} 个订阅源，更新 $updates 个',
+      );
+    } catch (error) {
+      if (mounted) _feedback(_feedError(error, '导入订阅源失败，请重试'));
+    }
+  }
+
+  Future<void> _export() async {
+    final sources = _sources;
+    if (sources == null || sources.isEmpty) {
+      _feedback('还没有可导出的订阅源');
+      return;
+    }
+    final text = const JsonEncoder.withIndent(
+      '  ',
+    ).convert([for (final source in sources) source.toJson()]);
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) _feedback('已复制 ${sources.length} 个订阅源 JSON');
+  }
+
+  List<String> get _allGroups {
+    final groups = <String>{};
+    for (final source in _sources ?? const <SubscriptionSource>[]) {
+      groups.addAll(source.groups);
+    }
+    return groups.toList()..sort();
+  }
+
+  List<SubscriptionSource> get _visibleSources {
+    final query = _search.text.trim().toLowerCase();
+    return [
+      for (final source in _sources ?? const <SubscriptionSource>[])
+        if (_matches(source, query)) source,
+    ];
+  }
+
+  bool _matches(SubscriptionSource source, String query) {
+    if (query.isNotEmpty) {
+      final haystack =
+          '${source.title}\n${source.groupLabel}\n${source.address}\n${source.comment}'
+              .toLowerCase();
+      if (!haystack.contains(query)) return false;
+    }
+    if (_groupFilter != null && !source.groups.contains(_groupFilter)) {
+      return false;
+    }
+    return switch (_filter) {
+      _SubscriptionFilter.all => true,
+      _SubscriptionFilter.enabled => source.enabled,
+      _SubscriptionFilter.disabled => !source.enabled,
+      _SubscriptionFilter.login => source.needsLogin,
+      _SubscriptionFilter.ungrouped => source.groups.isEmpty,
+    };
+  }
+
+  String _detailOf(SubscriptionSource source) => [
+    if (source.groupLabel.isNotEmpty) source.groupLabel,
+    source.uri?.host ?? source.address,
+    if (!source.enabled) '已停用',
+    if (source.needsLogin) '需登录',
+  ].join(' · ');
+
+  String _statusText(int visibleCount, {required bool searching}) {
+    if (_busy) return '正在处理订阅源…';
+    final total = _sources?.length ?? 0;
+    final scopes = [
+      if (searching) '搜索结果',
+      if (_filter != _SubscriptionFilter.all) _filter.label,
+      if (_groupFilter != null) '分组：$_groupFilter',
+    ];
+    if (scopes.isEmpty) return '$total 个订阅源';
+    return '$visibleCount/$total 个订阅源 · ${scopes.join(' · ')}';
+  }
+
+  Widget _filterBar(List<String> groups) => SingleChildScrollView(
+    key: const ValueKey('subscription-filter-bar'),
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final filter in const [
+          _SubscriptionFilter.all,
+          _SubscriptionFilter.enabled,
+          _SubscriptionFilter.disabled,
+          _SubscriptionFilter.login,
+        ])
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GlassTextButton(
+              key: ValueKey('subscription-filter-${filter.name}'),
+              compact: true,
+              selected: _filter == filter,
+              onPressed: _busy ? null : () => setState(() => _filter = filter),
+              child: AppText(filter.label),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Container(
+            width: 1,
+            height: 22,
+            color: Theme.of(
+              context,
+            ).colorScheme.outlineVariant.withValues(alpha: .7),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: GlassTextButton(
+            key: const ValueKey('subscription-group-all'),
+            compact: true,
+            selected:
+                _groupFilter == null &&
+                _filter != _SubscriptionFilter.ungrouped,
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _groupFilter = null;
+                    if (_filter == _SubscriptionFilter.ungrouped) {
+                      _filter = _SubscriptionFilter.all;
+                    }
+                  }),
+            child: const AppText('全部分组'),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: GlassTextButton(
+            key: const ValueKey('subscription-group-ungrouped'),
+            compact: true,
+            selected: _filter == _SubscriptionFilter.ungrouped,
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _groupFilter = null;
+                    _filter = _filter == _SubscriptionFilter.ungrouped
+                        ? _SubscriptionFilter.all
+                        : _SubscriptionFilter.ungrouped;
+                  }),
+            child: const AppText('未分组'),
+          ),
+        ),
+        for (final group in groups)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: GlassTextButton(
+              key: ValueKey('subscription-group-$group'),
+              compact: true,
+              selected:
+                  _filter != _SubscriptionFilter.ungrouped &&
+                  _groupFilter == group,
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      if (_filter == _SubscriptionFilter.ungrouped) {
+                        _filter = _SubscriptionFilter.all;
+                      }
+                      _groupFilter = _groupFilter == group ? null : group;
+                    }),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 160),
+                child: AppText(
+                  group,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  void _clearFilters() {
+    setState(() {
+      _search.clear();
+      _filter = _SubscriptionFilter.all;
+      _groupFilter = null;
+    });
+  }
+
+  Future<void> _manageGroups() async {
+    final groups = _allGroups;
+    if (groups.isEmpty) {
+      _feedback('还没有分组');
+      return;
+    }
+    final counts = {
+      for (final group in groups)
+        group: _sources!
+            .where((source) => source.groups.contains(group))
+            .length,
+    };
+    final action = await showJellySheet<({String action, String group})>(
+      context: context,
+      reduceMotion: widget.reduceMotion,
+      heightFactor: .7,
+      builder: (sheet) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ArchiveSection(title: '分组管理', code: 'SUBSCRIPTIONS / GROUPS'),
+            const SizedBox(height: 14),
+            Expanded(
+              child: ListView.separated(
+                padding: EdgeInsets.zero,
+                itemCount: groups.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                itemBuilder: (_, index) {
+                  final group = groups[index];
+                  return ContentPanel(
+                    onTap: () =>
+                        Navigator.pop(sheet, (action: 'rename', group: group)),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              AppText(
+                                group,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              _RowDetail(text: '${counts[group]} 个订阅源'),
+                            ],
+                          ),
+                        ),
+                        GlassMenuAnchor(
+                          child: Builder(
+                            builder: (anchor) => CompactRowMenuButton(
+                              label: '分组操作',
+                              onPressed: () async {
+                                final value = await showGlassMenu<String>(
+                                  context: anchor,
+                                  reduceMotion: widget.reduceMotion,
+                                  builder: (menu) => Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      GlassMenuItem(
+                                        label: '重命名分组',
+                                        icon: CupertinoIcons.pencil,
+                                        onPressed: () =>
+                                            Navigator.pop(menu, 'rename'),
+                                      ),
+                                      GlassMenuItem(
+                                        label: '删除分组',
+                                        icon: CupertinoIcons.delete,
+                                        order: 1,
+                                        onPressed: () =>
+                                            Navigator.pop(menu, 'delete'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (value == null || !sheet.mounted) return;
+                                Navigator.pop(sheet, (
+                                  action: value,
+                                  group: group,
+                                ));
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action.action) {
+      case 'rename':
+        await _renameGroup(action.group);
+      case 'delete':
+        await _deleteGroup(action.group);
+    }
+  }
+
+  Future<void> _renameGroup(String old) async {
+    final controller = TextEditingController(text: old);
+    try {
+      final name = await showJellySheet<String>(
+        context: context,
+        reduceMotion: widget.reduceMotion,
+        heightFactor: .46,
         builder: (sheet) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const ArchiveSection(
-                title: '导入 Legado 配置',
-                code: 'SUBSCRIPTIONS / CONFIGURATION',
+                title: '重命名分组',
+                code: 'SUBSCRIPTIONS / GROUP',
               ),
-              const SizedBox(height: 12),
-              AppText('${result.sources.length} 个新订阅源，原始规则会保存在本机。导入后无需重复选择文件。'),
               const SizedBox(height: 14),
-              Expanded(
-                child: ListView.separated(
-                  itemCount: result.sources.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 14),
-                  itemBuilder: (_, index) {
-                    final source = result.sources[index];
-                    return _SubscriptionRow(
-                      title: source.title,
-                      detail: source.group.isEmpty
-                          ? source.uri.host
-                          : '${source.group} · ${source.uri.host}',
-                    );
-                  },
+              CupertinoTextField(
+                controller: controller,
+                placeholder: '分组名称',
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
                 ),
               ),
-              const SizedBox(height: 14),
+              const Spacer(),
               GlassTextButton(
-                onPressed: () => Navigator.pop(sheet, true),
-                child: AppText('导入 ${result.sources.length} 个订阅源'),
+                onPressed: () => Navigator.pop(sheet, controller.text.trim()),
+                child: const AppText('保存'),
               ),
             ],
           ),
         ),
       );
-      if (!mounted || imported != true) return;
-      final updated = {..._sources!};
-      final definitions = <Uri, Map<String, dynamic>>{};
-      for (final source in result.sources) {
-        updated[source.uri] = source.title;
-        definitions[source.uri] = source.config;
+      if (!mounted || name == null) return;
+      final value = name.trim();
+      if (value.isEmpty || value == old) return;
+      if (_allGroups.contains(value)) {
+        _feedback('已存在同名分组');
+        return;
       }
-      await repository.importSources(text);
-      await _save(updated, imported: definitions);
-      if (mounted) _feedback('已导入订阅配置');
-    } catch (error) {
-      if (mounted) _feedback(_feedError(error, '导入订阅配置失败'));
+      if (_groupFilter == old) setState(() => _groupFilter = value);
+      await _save([
+        for (final source in _sources!)
+          if (source.groups.contains(old))
+            source.copyWith(
+              groups: [
+                for (final group in source.groups)
+                  if (group == old) value else group,
+              ],
+            )
+          else
+            source,
+      ]);
+      _feedback('已重命名分组');
     } finally {
-      if (selected != null) {
-        try {
-          await documents.releaseBooks([selected]);
-        } catch (_) {
-          // 选择器临时文件由文件选择流程负责清理。
-        }
-      }
-      if (mounted) setState(() => _busy = false);
+      controller.dispose();
     }
+  }
+
+  Future<void> _deleteGroup(String group) async {
+    final count = _sources!
+        .where((source) => source.groups.contains(group))
+        .length;
+    final confirmed = await confirmNovelAction(
+      context,
+      title: '删除分组？',
+      message: '「$group」会从 $count 个订阅源移除，订阅源和文章都会保留。',
+      confirmLabel: '删除分组',
+      reduceMotion: widget.reduceMotion,
+    );
+    if (!mounted || !confirmed) return;
+    if (_groupFilter == group) setState(() => _groupFilter = null);
+    await _save([
+      for (final source in _sources!)
+        if (source.groups.contains(group))
+          source.copyWith(
+            groups: [
+              for (final item in source.groups)
+                if (item != group) item,
+            ],
+          )
+        else
+          source,
+    ]);
+    _feedback('已删除分组「$group」');
   }
 
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
     final sources = _sources;
-    final visible =
-        sources?.entries
-            .where(
-              (entry) =>
-                  entry.value.toLowerCase().contains(query) ||
-                  entry.key.host.contains(query),
-            )
-            .toList() ??
-        [];
+    final visible = _visibleSources;
+    final groups = _allGroups;
+    final filtering =
+        query.isNotEmpty ||
+        _filter != _SubscriptionFilter.all ||
+        _groupFilter != null;
     return ArchiveFeaturePage(
       title: '订阅',
       code: 'SUBSCRIPTIONS / SOURCES',
@@ -790,26 +1057,44 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                               onPressed: () => Navigator.pop(menu, 'add'),
                             ),
                             GlassMenuItem(
-                              label: '导入 Legado 订阅源',
-                              icon: CupertinoIcons.folder,
+                              label: '网络导入',
+                              icon: CupertinoIcons.link,
                               order: 1,
-                              onPressed: () => Navigator.pop(menu, 'import'),
+                              onPressed: () => Navigator.pop(menu, 'online'),
                             ),
                             GlassMenuItem(
-                              label: '导入 Legado 配置',
-                              icon: CupertinoIcons.square_arrow_down,
+                              label: '本地导入',
+                              icon: CupertinoIcons.folder,
                               order: 2,
-                              onPressed: () =>
-                                  Navigator.pop(menu, 'source-import'),
+                              onPressed: () => Navigator.pop(menu, 'local'),
+                            ),
+                            GlassMenuItem(
+                              label: '导出全部订阅源',
+                              icon: CupertinoIcons.square_arrow_up,
+                              order: 3,
+                              onPressed: () => Navigator.pop(menu, 'export'),
+                            ),
+                            GlassMenuItem(
+                              label: '分组管理',
+                              icon: CupertinoIcons.folder_badge_plus,
+                              order: 4,
+                              onPressed: () => Navigator.pop(menu, 'groups'),
                             ),
                           ],
                         ),
                       );
                       if (!mounted) return;
-                      if (action == 'add') await _add();
-                      if (action == 'import') await _importLegado();
-                      if (action == 'source-import') {
-                        await _importLegadoSource();
+                      switch (action) {
+                        case 'add':
+                          await _add();
+                        case 'online':
+                          await _importOnline();
+                        case 'local':
+                          await _importLocal();
+                        case 'export':
+                          await _export();
+                        case 'groups':
+                          await _manageGroups();
                       }
                     },
             ),
@@ -824,11 +1109,15 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
             if (sources != null) ...[
               AppSearchField(
                 controller: _search,
-                hint: '搜索订阅源',
+                hint: '搜索名称、地址或分组',
                 onChanged: (_) => setState(() {}),
               ),
-              const SizedBox(height: 12),
-              _RowDetail(text: _busy ? '正在处理订阅源…' : '${visible.length} 个订阅源'),
+              const SizedBox(height: 10),
+              _filterBar(groups),
+              const SizedBox(height: 6),
+              _RowDetail(
+                text: _statusText(visible.length, searching: query.isNotEmpty),
+              ),
               const SizedBox(height: 14),
             ],
             Expanded(
@@ -845,32 +1134,31 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                     )
                   : visible.isEmpty
                   ? ContentNotice(
-                      icon: query.isEmpty
-                          ? CupertinoIcons.antenna_radiowaves_left_right
-                          : CupertinoIcons.search,
-                      title: query.isEmpty ? '还没有订阅源' : '未找到订阅源',
-                      message: query.isEmpty
-                          ? '添加 RSS 或 Atom 地址后即可查看文章。'
-                          : null,
-                      actionLabel: query.isEmpty ? '添加订阅源' : '清除搜索',
-                      onRetry: query.isEmpty
-                          ? (_busy ? null : _add)
-                          : () => setState(_search.clear),
+                      icon: filtering
+                          ? CupertinoIcons.search
+                          : CupertinoIcons.antenna_radiowaves_left_right,
+                      title: filtering ? '未找到订阅源' : '还没有订阅源',
+                      message: filtering
+                          ? null
+                          : '添加 RSS 或 Atom 地址，或从 Legado 导入订阅源 JSON。',
+                      actionLabel: filtering ? '清除筛选' : '添加订阅源',
+                      onRetry: filtering
+                          ? _clearFilters
+                          : (_busy ? null : _add),
                     )
                   : ListView.separated(
                       padding: EdgeInsets.zero,
                       itemCount: visible.length,
                       separatorBuilder: (_, _) => const SizedBox(height: 14),
                       itemBuilder: (context, index) {
-                        final MapEntry(key: uri, value: title) = visible[index];
+                        final source = visible[index];
+                        final isTop =
+                            _sources!.isNotEmpty &&
+                            _sources!.first.uri == source.uri;
                         return _SubscriptionRow(
-                          title: title,
-                          detail:
-                              _definitions[uri] == null ||
-                                  _groupOf(_definitions[uri]!).isEmpty
-                              ? uri.host
-                              : '${_groupOf(_definitions[uri]!)} · ${uri.host}',
-                          onTap: () => _openSubscription(uri, title),
+                          title: source.title,
+                          detail: _detailOf(source),
+                          onTap: () => _openSubscription(source),
                           trailing: _busy
                               ? null
                               : GlassMenuAnchor(
@@ -878,41 +1166,89 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                                     builder: (anchor) => CompactRowMenuButton(
                                       label: '订阅源操作',
                                       onPressed: () async {
-                                        final action = await showGlassMenu<
-                                          String
-                                        >(
-                                          context: anchor,
-                                          reduceMotion: widget.reduceMotion,
-                                          builder: (menu) => Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              GlassMenuItem(
-                                                label: '编辑名称与分组',
-                                                icon: CupertinoIcons.pencil,
-                                                onPressed: () => Navigator.pop(
-                                                  menu,
-                                                  'edit',
-                                                ),
+                                        final action =
+                                            await showGlassMenu<String>(
+                                              context: anchor,
+                                              reduceMotion: widget.reduceMotion,
+                                              builder: (menu) => Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                children: [
+                                                  if (!isTop)
+                                                    GlassMenuItem(
+                                                      label: '置顶',
+                                                      icon: CupertinoIcons
+                                                          .arrow_up_to_line,
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                            menu,
+                                                            'top',
+                                                          ),
+                                                    ),
+                                                  GlassMenuItem(
+                                                    label: '编辑名称与分组',
+                                                    icon: CupertinoIcons.pencil,
+                                                    order: 1,
+                                                    onPressed: () =>
+                                                        Navigator.pop(
+                                                          menu,
+                                                          'edit',
+                                                        ),
+                                                  ),
+                                                  if (source.needsLogin)
+                                                    GlassMenuItem(
+                                                      label: '登录订阅源',
+                                                      icon: CupertinoIcons
+                                                          .person_crop_circle,
+                                                      order: 2,
+                                                      onPressed: () =>
+                                                          Navigator.pop(
+                                                            menu,
+                                                            'login',
+                                                          ),
+                                                    ),
+                                                  GlassMenuItem(
+                                                    order: 3,
+                                                    label: source.enabled
+                                                        ? '停用订阅源'
+                                                        : '启用订阅源',
+                                                    icon: source.enabled
+                                                        ? CupertinoIcons
+                                                              .pause_fill
+                                                        : CupertinoIcons
+                                                              .play_circle,
+                                                    onPressed: () =>
+                                                        Navigator.pop(
+                                                          menu,
+                                                          'toggle',
+                                                        ),
+                                                  ),
+                                                  GlassMenuItem(
+                                                    order: 4,
+                                                    label: '删除订阅源',
+                                                    icon: CupertinoIcons.delete,
+                                                    onPressed: () =>
+                                                        Navigator.pop(
+                                                          menu,
+                                                          'remove',
+                                                        ),
+                                                  ),
+                                                ],
                                               ),
-                                              GlassMenuItem(
-                                                order: 1,
-                                                label: '删除订阅源',
-                                                icon: CupertinoIcons.delete,
-                                                onPressed: () => Navigator.pop(
-                                                  menu,
-                                                  'remove',
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        );
+                                            );
                                         if (!mounted) return;
-                                        if (action == 'edit') {
-                                          await _edit(uri, title);
-                                        } else if (action == 'remove') {
-                                          await _remove(uri, title);
+                                        switch (action) {
+                                          case 'top':
+                                            await _top(source);
+                                          case 'edit':
+                                            await _edit(source);
+                                          case 'login':
+                                            await _login(source);
+                                          case 'toggle':
+                                            await _toggleEnabled(source);
+                                          case 'remove':
+                                            await _remove(source);
                                         }
                                       },
                                     ),
@@ -927,6 +1263,17 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       ),
     );
   }
+}
+
+enum _SubscriptionFilter {
+  all('全部状态'),
+  enabled('已启用'),
+  disabled('已停用'),
+  login('需要登录'),
+  ungrouped('未分组');
+
+  const _SubscriptionFilter(this.label);
+  final String label;
 }
 
 class _SubscriptionArticlesPage extends StatefulWidget {
@@ -962,9 +1309,13 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
   String? _error;
   bool _loading = false;
   BookSourceTransport? _activeTransport;
-  bool get _legacy =>
+  bool get _needsEngine =>
       widget.legadoSource != null &&
       usesLegadoSubscriptionEngine(widget.legadoSource!);
+
+  /// Android 上所有订阅源都交给 Legado 引擎，请求头、Cookie、编码和 JS 规则
+  /// 都和 Legado 保持一致；其他平台只在没有规则时退回内置 RSS 解析。
+  bool get _useEngine => LocalPlatform.android && widget.legadoSource != null;
 
   BookSourceTransport get _transport {
     final repository = widget.repository;
@@ -1006,66 +1357,25 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
       _error = null;
     });
     try {
-      if (_legacy) {
-        if (!LocalPlatform.android) {
-          throw const FormatException('此订阅源使用 Legado 规则，请在 Android 上打开');
-        }
-        final config = widget.legadoSource!;
-        final transport = _transport;
-        _activeTransport = transport;
+      if (_useEngine) {
         try {
-          await transport.upsertTransientRssSource(config);
+          await _loadEngine(page, requestUrl, more: more);
+          return;
         } on Object {
-          // 原生请求仍直接使用导入的 RSS 配置执行。
+          if (_needsEngine) rethrow;
+          // 原生引擎不可用时，普通 RSS 仍用内置解析兜底。
         }
-        final response = await transport.loadRssArticles(
-          sourceKey: widget.uri.toString(),
-          requestUrl: requestUrl,
-          rule: config,
-          page: page,
-        );
-        final received = <SubscriptionArticle>[
-          for (final value in response['articles'] as List? ?? const [])
-            if (value is Map)
-              (
-                title: '${value['title'] ?? '未命名文章'}',
-                summary: '${value['summary'] ?? ''}',
-                image: '${value['image'] ?? ''}',
-                published: '${value['published'] ?? ''}',
-                link: _articleUri(value['link']),
-              ),
-        ];
-        if (!mounted) return;
-        setState(() {
-          if (!more) _visited.clear();
-          _visited.add(requestUrl);
-          final seen = more ? _articles.toSet() : <SubscriptionArticle>{};
-          final added = received.where(seen.add).toList();
-          _articles = [
-            ...(more ? _articles : <SubscriptionArticle>[]),
-            ...added,
-          ];
-          final next = response['nextPage'] as String?;
-          final numbered =
-              '${config['ruleNextPage'] ?? ''}'.trim().toUpperCase() == 'PAGE';
-          _nextPage =
-              added.isNotEmpty &&
-                  next != null &&
-                  (numbered || !_visited.contains(next))
-              ? next
-              : null;
-          _page = page;
-          _feed = (title: widget.title, articles: _articles);
-        });
-      } else {
-        final feed = await fetchSubscriptionFeed(widget.uri);
-        if (!mounted) return;
-        setState(() {
-          _feed = feed;
-          _articles = feed.articles;
-          _nextPage = null;
-        });
       }
+      if (_needsEngine) {
+        throw const FormatException('此订阅源使用 Legado 规则，请在 Android 上打开');
+      }
+      final feed = await fetchSubscriptionFeed(widget.uri);
+      if (!mounted) return;
+      setState(() {
+        _feed = feed;
+        _articles = feed.articles;
+        _nextPage = null;
+      });
     } catch (error) {
       if (!mounted) return;
       final message = _feedError(error, '加载失败，请检查网络后重试');
@@ -1078,15 +1388,64 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
     }
   }
 
+  Future<void> _loadEngine(
+    int page,
+    String requestUrl, {
+    required bool more,
+  }) async {
+    final config = widget.legadoSource!;
+    final transport = _transport;
+    _activeTransport = transport;
+    try {
+      await transport.upsertTransientRssSource(config);
+    } on Object {
+      // 原生请求仍直接使用导入的 RSS 配置执行。
+    }
+    final response = await transport.loadRssArticles(
+      sourceKey: widget.uri.toString(),
+      requestUrl: requestUrl,
+      rule: config,
+      page: page,
+    );
+    final received = <SubscriptionArticle>[
+      for (final value in response['articles'] as List? ?? const [])
+        if (value is Map)
+          (
+            title: '${value['title'] ?? '未命名文章'}',
+            summary: '${value['summary'] ?? ''}',
+            image: '${value['image'] ?? ''}',
+            published: '${value['published'] ?? ''}',
+            link: _articleUri(value['link']),
+          ),
+    ];
+    if (!mounted) return;
+    setState(() {
+      if (!more) _visited.clear();
+      _visited.add(requestUrl);
+      final seen = more ? _articles.toSet() : <SubscriptionArticle>{};
+      final added = received.where(seen.add).toList();
+      _articles = [...(more ? _articles : <SubscriptionArticle>[]), ...added];
+      final next = response['nextPage'] as String?;
+      final numbered =
+          '${config['ruleNextPage'] ?? ''}'.trim().toUpperCase() == 'PAGE';
+      _nextPage =
+          added.isNotEmpty &&
+              next != null &&
+              (numbered || !_visited.contains(next))
+          ? next
+          : null;
+      _page = page;
+      _feed = (title: widget.title, articles: _articles);
+    });
+  }
+
   Future<void> _open(SubscriptionArticle article) async {
     final link = article.link;
     if (link == null || _opening) return;
     _opening = true;
     try {
       final config = widget.legadoSource;
-      if (_legacy &&
-          LocalPlatform.android &&
-          '${config?['ruleContent'] ?? ''}'.trim().isNotEmpty) {
+      if (_useEngine && '${config?['ruleContent'] ?? ''}'.trim().isNotEmpty) {
         final response = await _transport.loadRssArticleContent(
           sourceKey: widget.uri.toString(),
           url: link.toString(),
@@ -1211,7 +1570,7 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
                       },
                     ),
             ),
-            if (_legacy && _nextPage != null) ...[
+            if (_useEngine && _nextPage != null) ...[
               const SizedBox(height: 14),
               GlassTextButton(
                 onPressed: _loading ? null : () => _loadArticles(more: true),
@@ -1315,10 +1674,6 @@ class _SubscriptionRow extends StatelessWidget {
     ),
   );
 }
-
-String _groupOf(Map<String, dynamic> source) => source['sourceGroup'] is String
-    ? (source['sourceGroup'] as String).trim()
-    : '';
 
 class _RowDetail extends StatelessWidget {
   const _RowDetail({required this.text});

@@ -421,8 +421,11 @@ class _PaletteSwatch extends StatelessWidget {
             children: [
               Container(
                 height: 46,
+                clipBehavior: Clip.antiAlias,
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(
+                    UiSkinTokens.of(context).controlRadius,
+                  ),
                   border: Border.all(
                     color: selected
                         ? Theme.of(context).colorScheme.primary
@@ -505,7 +508,9 @@ class _SeedEditorState extends State<_SeedEditor> {
         height: 52,
         decoration: BoxDecoration(
           color: _hsv.toColor(),
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(
+            UiSkinTokens.of(context).controlRadius,
+          ),
         ),
       ),
       const SizedBox(height: 14),
@@ -520,7 +525,9 @@ class _SeedEditorState extends State<_SeedEditor> {
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.circular(
+            UiSkinTokens.of(context).controlRadius,
+          ),
         ),
         onChanged: (text) {
           final c = parsePaletteHex(text);

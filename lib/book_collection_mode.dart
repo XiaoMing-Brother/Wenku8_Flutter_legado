@@ -48,19 +48,18 @@ enum BookCollectionMode {
 
 enum AppStartPage {
   discovery,
-  shelf,
-  local;
+  shelf;
 
   String get label => switch (this) {
     discovery => '发现',
     shelf => '书架',
-    local => '本地',
   };
 
   static AppStartPage? tryParse(Object? value) => switch (value) {
     'discovery' => discovery,
     'shelf' => shelf,
-    'local' => local,
+    // 本地书库已并入书架，旧设置的「本地」启动页回落到书架。
+    'local' => shelf,
     _ => null,
   };
 

@@ -126,6 +126,7 @@ export default class HarmonyDocumentsPlugin implements FlutterPlugin, MethodCall
       }
       case 'pickBooks':
       case 'pickBookSource':
+      case 'pickBookList':
       case 'pickDictionaryFiles':
       case 'pickBook':
       case 'pickTextReference':
@@ -135,6 +136,7 @@ export default class HarmonyDocumentsPlugin implements FlutterPlugin, MethodCall
         const options = new picker.DocumentSelectOptions();
         options.maxSelectNumber = call.method === 'pickDictionaryFiles' ? 64 : call.method === 'pickBooks' ? 500 : 1;
         if (call.method === 'pickBookSource') { options.fileSuffixFilters = ['书源|.json,.txt']; }
+        if (call.method === 'pickBookList') { options.fileSuffixFilters = ['书单或备份|.json,.txt,.zip']; }
         if (call.method === 'pickFont') { options.fileSuffixFilters = ['字体|.ttf,.otf,.ttc']; }
         if (call.method === 'pickDictionaryFiles') {
           options.fileSuffixFilters = ['词典|.mdx,.mdd,.mobi,.ifo,.idx,.gz,.dict,.dz,.syn,.zip'];
@@ -321,7 +323,10 @@ export default class HarmonyDocumentsPlugin implements FlutterPlugin, MethodCall
     if (kind === 'pickBookSource' && !/\.(json|txt)$/i.test(name)) {
       throw new Error('请选择书源 JSON 文件');
     }
-    const maximum = kind === 'pickDictionaryFiles' ? 512 * 1024 * 1024 : kind === 'pickImage' ? 20 * 1024 * 1024 : kind === 'pickFont' ? 32 * 1024 * 1024 : kind === 'pickBookSource' ? 128 * 1024 * 1024 : bookByteLimit(name);
+    if (kind === 'pickBookList' && !/\.(json|txt|zip)$/i.test(name)) {
+      throw new Error('请选择 JSON 书单或 Legado 备份 ZIP');
+    }
+    const maximum = kind === 'pickDictionaryFiles' ? 512 * 1024 * 1024 : kind === 'pickImage' ? 20 * 1024 * 1024 : kind === 'pickFont' ? 32 * 1024 * 1024 : (kind === 'pickBookSource' || kind === 'pickBookList') ? 128 * 1024 * 1024 : bookByteLimit(name);
     const input = await fs.open(uri, fs.OpenMode.READ_ONLY);
     let output: string | null = null;
     try {

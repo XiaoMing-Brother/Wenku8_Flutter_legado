@@ -49,23 +49,14 @@ extension _HomeWorkspace on HomeShellState {
                                   state: widget.state,
                                   repository: widget.repository,
                                   onOpenBook: _dismissSearchKeyboard,
-                                  allowBlockedTags: _searchScope != 2,
-                                  showSources:
-                                      _searchScope == 1 &&
-                                      widget.state.combinedShelf,
+                                  allowBlockedTags: true,
+                                  showSources: _searchScope == 1,
                                   allowShelfQuickAdd: _searchScope == 1,
-                                  onRecall: _searchScope != 2
-                                      ? _recallSearch
-                                      : null,
-                                  sourceScopeLabel: _searchScope != 2
-                                      ? _searchScopeLabel
-                                      : null,
-                                  onOpenSourceScope: _searchScope != 2
-                                      ? _openSearchScopeAction
-                                      : null,
+                                  onRecall: _recallSearch,
+                                  sourceScopeLabel: _searchScopeLabel,
+                                  onOpenSourceScope: _openSearchScopeAction,
                                   emptyQueryTitle: switch (_searchScope) {
                                     1 => '搜索并加入书架',
-                                    2 => '本地书籍',
                                     _ => '你可能会喜欢',
                                   },
                                 ),
@@ -212,7 +203,7 @@ extension _HomeWorkspace on HomeShellState {
                             _scrollTabToTop(_visibleTabs[slot]),
                         items: [
                           for (final page in _visibleTabs)
-                            HomeShellState._dockItems[page],
+                            HomeShellState._dockItems[page]!,
                         ],
                       ),
                     ),

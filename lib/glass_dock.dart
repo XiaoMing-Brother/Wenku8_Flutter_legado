@@ -357,6 +357,9 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
     builder: (context, child) {
       final compact = DockLayout.compactOf(context);
       final height = DockLayout.heightOf(context);
+      final scheme = Theme.of(context).colorScheme;
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final highContrast = MediaQuery.highContrastOf(context);
       final progress = NovelMotion.ease.transform(_membership.value);
       final width = _membership.isCompleted
           ? widget.items.length * widget.itemWidth + _edge * 2
@@ -380,20 +383,41 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
               children: [
                 Positioned.fill(
                   child: IgnorePointer(
-                    child: LiquidGlass(
-                      key: const ValueKey('dock-fluid-surface'),
-                      radius: height / 2,
-                      thickness: 16 + pressure * 2,
-                      activation: pressure,
-                      touchPosition:
-                          (_position.value.clamp(
-                                0.0,
-                                (widget.items.length - 1).toDouble(),
-                              ) +
-                              .5) /
-                          widget.items.length,
-                      elevated: false,
-                      child: const SizedBox.expand(),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(height / 2),
+                        boxShadow: dark || highContrast
+                            ? const []
+                            : DockLayout.capsuleShadow,
+                      ),
+                      child: LiquidGlass(
+                        key: const ValueKey('dock-fluid-surface'),
+                        radius: height / 2,
+                        thickness: 16 + pressure * 2,
+                        activation: pressure,
+                        touchPosition:
+                            (_position.value.clamp(
+                                  0.0,
+                                  (widget.items.length - 1).toDouble(),
+                                ) +
+                                .5) /
+                            widget.items.length,
+                        elevated: false,
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      key: const ValueKey('dock-fluid-rim'),
+                      painter: _DockRimPainter(
+                        radius: height / 2,
+                        scheme: scheme,
+                        dark: dark,
+                        highContrast: highContrast,
+                      ),
                     ),
                   ),
                 ),
@@ -586,4 +610,65 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       ),
     );
   }
+}
+
+/// 玻璃本身不画外缘，胶囊与浅色页面明度接近时边界会消失；这里补一道
+/// 随胶囊形变的细描边，顶部再用白色渐变高光模拟折射而不是贴纸边框。
+class _DockRimPainter extends CustomPainter {
+  const _DockRimPainter({
+    required this.radius,
+    required this.scheme,
+    required this.dark,
+    required this.highContrast,
+  });
+
+  final double radius;
+  final ColorScheme scheme;
+  final bool dark;
+  final bool highContrast;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = (Offset.zero & size).deflate(.5);
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = dark || highContrast
+            ? DockLayout.rimWidthDark
+            : DockLayout.rimWidth
+        ..color = highContrast
+            ? scheme.onSurface.withValues(alpha: .4)
+            : dark
+            ? Colors.white.withValues(alpha: DockLayout.rimAlphaDark)
+            : scheme.onSurface.withValues(alpha: DockLayout.rimAlpha),
+    );
+    canvas.drawRRect(
+      rrect.deflate(.6),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .8
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white.withValues(
+              alpha: dark
+                  ? DockLayout.rimHighlightAlphaDark
+                  : DockLayout.rimHighlightAlpha,
+            ),
+            Colors.white.withValues(alpha: 0),
+          ],
+          stops: const [0, .6],
+        ).createShader(rect),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_DockRimPainter oldDelegate) =>
+      oldDelegate.radius != radius ||
+      oldDelegate.scheme != scheme ||
+      oldDelegate.dark != dark ||
+      oldDelegate.highContrast != highContrast;
 }

@@ -401,36 +401,60 @@ class ArchiveIcon extends Icon {
     final rtl =
         (textDirection ?? Directionality.of(context)) == TextDirection.rtl;
     final directional = icon?.matchTextDirection ?? _directional(glyph);
+    final paintColor = tint.withValues(alpha: tint.a * opacity);
+    final selected = active || icon == CupertinoIcons.book_fill;
+    final contrast = MediaQuery.highContrastOf(context);
+    final Widget face;
+    if (!animate) {
+      // 静态行尾图标直接绘制最终帧，避免滚动时反复创建控制器和路由监听。
+      final pose = _IconPose.of(glyph, selected);
+      face = CustomPaint(
+        size: Size.square(extent),
+        painter: _ArchiveGlyphPainter(
+          from: pose,
+          to: pose,
+          change: kAlwaysCompleteAnimation,
+          contact: kAlwaysDismissedAnimation,
+          gesture: kAlwaysCompleteAnimation,
+          gestureStart: 0,
+          gestureSpan: 1,
+          origin: ArchiveIconGesture.rest,
+          color: paintColor,
+          contrast: contrast,
+          mirrored: rtl && directional,
+          blendMode: blendMode ?? BlendMode.srcOver,
+        ),
+      );
+    } else {
+      face = _ArchiveGlyph(
+        symbol: glyph,
+        color: paintColor,
+        active: selected,
+        pressed: ArchiveIconContact.of(context),
+        ambient: ambient,
+        trigger: (trigger, ArchiveIconContact.activationOf(context)),
+        pageAnimation:
+            ArchiveMotionScope.maybeOf(context)?.animation ??
+            ModalRoute.of(context)?.animation,
+        visible:
+            TickerMode.valuesOf(context).enabled &&
+            ModalRoute.isCurrentOf(context) != false,
+        still:
+            PerformanceScope.reduceMotionOf(context) ||
+            !PerformanceScope.of(context).animatedIcons ||
+            !TickerMode.valuesOf(context).enabled,
+        contrast: contrast,
+        mirrored: rtl && directional,
+        blendMode: blendMode ?? BlendMode.srcOver,
+        size: extent,
+      );
+    }
     return Semantics(
       label: semanticLabel,
       child: ExcludeSemantics(
         child: SizedBox.square(
           dimension: extent,
-          child: Center(
-            child: _ArchiveGlyph(
-              symbol: glyph,
-              color: tint.withValues(alpha: tint.a * opacity),
-              active: active || icon == CupertinoIcons.book_fill,
-              pressed: ArchiveIconContact.of(context),
-              ambient: ambient,
-              trigger: (trigger, ArchiveIconContact.activationOf(context)),
-              pageAnimation:
-                  ArchiveMotionScope.maybeOf(context)?.animation ??
-                  ModalRoute.of(context)?.animation,
-              visible:
-                  TickerMode.valuesOf(context).enabled &&
-                  ModalRoute.isCurrentOf(context) != false,
-              still:
-                  !animate ||
-                  PerformanceScope.reduceMotionOf(context) ||
-                  !PerformanceScope.of(context).animatedIcons ||
-                  !TickerMode.valuesOf(context).enabled,
-              contrast: MediaQuery.highContrastOf(context),
-              mirrored: rtl && directional,
-              blendMode: blendMode ?? BlendMode.srcOver,
-              size: extent,
-            ),
-          ),
+          child: Center(child: face),
         ),
       ),
     );
@@ -526,6 +550,7 @@ class _ArchiveGlyphState extends State<_ArchiveGlyph>
   bool _foreground = true;
   bool _finishVisibleGesture = false;
   int _entryTicket = 0;
+  bool _firstMount = true;
   double _gestureStart = 0;
   double _gestureSpan = 1;
   AnimationStatus? _pageStatus;
@@ -573,6 +598,19 @@ class _ArchiveGlyphState extends State<_ArchiveGlyph>
     _foreground = state == null || state == AppLifecycleState.resumed;
     WidgetsBinding.instance.addObserver(this);
     _listenToPage(widget.pageAnimation);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_firstMount) return;
+    _firstMount = false;
+    if (_still || !widget.visible) return;
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position != null && position.isScrollingNotifier.value) {
+      _scrolledPositions[position] = true;
+      return;
+    }
     _queueEntrance(fromMount: true);
   }
 
@@ -856,12 +894,12 @@ class _ArchiveGlyphPainter extends CustomPainter {
     required this.gestureStart,
     required this.gestureSpan,
     required this.origin,
-    required Listenable repaint,
+    super.repaint,
     required this.color,
     required this.contrast,
     required this.mirrored,
     required this.blendMode,
-  }) : super(repaint: repaint);
+  });
   final _IconPose from, to;
   final Animation<double> change, contact, gesture;
   final double gestureStart, gestureSpan;

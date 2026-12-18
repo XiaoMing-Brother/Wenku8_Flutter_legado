@@ -1664,9 +1664,9 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
       TextStyle(
         fontSize: widget.preferences.tipFontSize,
         height: 1.4,
-        color: widget.preferences
-            .chromeForeground(Theme.of(context).brightness == Brightness.dark)
-            .withValues(alpha: .72),
+        color: widget.preferences.chromeForeground(
+          Theme.of(context).brightness == Brightness.dark,
+        ),
       ),
     );
     final tipContext = ReaderTipContext(

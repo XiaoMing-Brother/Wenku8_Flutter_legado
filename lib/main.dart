@@ -13,6 +13,7 @@ import 'app_window_insets.dart';
 import 'app_licenses.dart';
 import 'app_repository.dart';
 import 'calligraphy_splash.dart';
+import 'calligraphy_splash_policy.dart';
 import 'catalog.dart';
 import 'legacy_wenku_repository.dart';
 import 'library_state.dart';
@@ -223,12 +224,18 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
   bool _startupReadingConsumed = false;
   bool _startupInboxReady = false, _startupUpdatesReady = false;
   bool _startupReadingQueued = false;
+  late bool _splashDone;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     state.settingsChanges.addListener(_orientationChanged);
     _orientationChanged();
+    _splashDone = !shouldShowCalligraphySplash(
+      enabled: state.calligraphySplashEnabled,
+      oncePerDay: state.calligraphySplashOncePerDay,
+      lastShownDay: state.calligraphySplashLastShownDay,
+    );
     _startupReadingConsumed = !state.openRecentOnLaunch;
     _updateNavigation.addListener(_queueStartupReading);
     updates?.addListener(_queueStartupReading);
@@ -416,7 +423,12 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
   }
 
   void _queueStartupReading() {
-    if (!mounted || _startupReadingConsumed || _startupReadingQueued) return;
+    if (!mounted ||
+        !_splashDone ||
+        _startupReadingConsumed ||
+        _startupReadingQueued) {
+      return;
+    }
     if (_updateNavigation.hasPageBeyondRoot) {
       _startupReadingConsumed = true;
       return;
@@ -461,6 +473,12 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
       );
     });
     WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _splashFinished() {
+    if (_splashDone || !mounted) return;
+    setState(() => _splashDone = true);
+    _queueStartupReading();
   }
 
   bool? _portraitApplied;
@@ -746,12 +764,8 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                             animation: state.glassChanges,
                             child: child,
                             builder: (context, child) => GlassAppearance(
-                              blur: UiSkinTokens.of(context).flatGlass
-                                  ? 0
-                                  : state.glassBlur,
-                              opacity: UiSkinTokens.of(context).flatGlass
-                                  ? 1
-                                  : state.glassOpacity,
+                              blur: state.glassBlur,
+                              opacity: state.glassOpacity,
                               child: ListeningScope(
                                 controller: listening,
                                 child: LanSyncScope(
@@ -763,7 +777,11 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                                       onContinue: _continueNearbyBook,
                                       reduceMotion: state.effectiveReduceMotion,
                                       noticeWrapper: _nearbyNotice,
-                                      child: child!,
+                                      child: CalligraphySplashGate(
+                                        state: state,
+                                        onFinished: _splashFinished,
+                                        child: child!,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -783,6 +801,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                           updates: updates!,
                           navigation: _updateNavigation,
                           promptsEnabled:
+                              _splashDone &&
                               _startupWidgetReady &&
                               _activeWidgetConfiguration == null &&
                               !_returningFromWidgetConfiguration,
@@ -831,10 +850,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
                         _initialBookInboxSettled(false);
                         content = home;
                       }
-                      return CalligraphySplashGate(
-                        state: state,
-                        child: content,
-                      );
+                      return content;
                     },
                   ),
                   settings: settings,

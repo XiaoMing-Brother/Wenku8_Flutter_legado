@@ -16,6 +16,7 @@ import 'local_platform.dart';
 import 'reader_preferences.dart';
 import 'chinese_conversion.dart';
 import 'reader_appearance.dart';
+import 'ui_skin.dart';
 import 'reader_theme_picker.dart';
 import 'reader_theme_shelf.dart';
 import 'reader_theme_presets.dart';
@@ -187,6 +188,7 @@ class _ReaderChapterProgressState extends State<ReaderChapterProgress> {
               valueListenable: _preview,
               builder: (context, value, _) => LiquidGlass(
                 key: const ValueKey('reader-progress-drag-hint'),
+                overText: true,
                 radius: 24,
                 blur: GlassAppearance.of(context).blur,
                 padding: const EdgeInsets.symmetric(
@@ -227,6 +229,7 @@ class _ReaderChapterProgressState extends State<ReaderChapterProgress> {
               link: _hintLink,
               child: LiquidGlass(
                 radius: 24,
+                overText: true,
                 padding: const EdgeInsets.symmetric(horizontal: 6),
                 child: Row(
                   children: [
@@ -1025,6 +1028,9 @@ class _ReaderToolsState extends State<ReaderTools>
                 ),
             ];
             Widget tile((String, String, IconData) item) {
+              final scheme = Theme.of(context).colorScheme;
+              final tokens = UiSkinTokens.of(context);
+              final dark = scheme.brightness == Brightness.dark;
               final enabled =
                   item.$1 != 'listening' || widget.listeningBuilder != null;
               return Builder(
@@ -1035,11 +1041,19 @@ class _ReaderToolsState extends State<ReaderTools>
                       : null,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .surfaceContainerHighest
-                          .withValues(alpha: enabled ? .42 : .22),
-                      borderRadius: BorderRadius.circular(18),
+                      color: tokens.modern
+                          ? Color.alphaBlend(
+                              scheme.onSurface.withValues(
+                                alpha: dark ? .085 : .055,
+                              ),
+                              tokens.panelBackground,
+                            ).withValues(alpha: enabled ? 1 : .5)
+                          : scheme.surfaceContainerHighest.withValues(
+                              alpha: enabled ? .42 : .22,
+                            ),
+                      borderRadius: BorderRadius.circular(
+                        tokens.modern ? tokens.cardRadius : 18,
+                      ),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -1048,7 +1062,13 @@ class _ReaderToolsState extends State<ReaderTools>
                         children: [
                           Row(
                             children: [
-                              ArchiveIcon(item.$3, size: 20),
+                              ArchiveIcon(
+                                item.$3,
+                                size: 20,
+                                color: tokens.modern && enabled
+                                    ? scheme.primary
+                                    : null,
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: AppText(

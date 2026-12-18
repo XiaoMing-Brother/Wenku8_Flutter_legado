@@ -1155,6 +1155,15 @@ class _NativeBackdropRender extends RenderProxyBox {
       double.infinity,
     );
     final halo = 3 * math.sqrt(residual);
+    final verticalHalo = cull
+        ? scrollEdgeVerticalHalo(
+            rect: physical,
+            viewportHeight: viewport.height,
+            plateau: config.plateau * scale,
+            fromBottom: config.fromBottom,
+            halo: halo,
+          )
+        : halo;
     for (final (shader, axis, stage) in [
       if (prefilter > 0) ...[
         (prefilterHorizontal, 0.0, 0.0),
@@ -1177,8 +1186,8 @@ class _NativeBackdropRender extends RenderProxyBox {
         ..setFloat(
           15,
           stage == 0
-              ? halo + (axis == 0 ? 3 * prefilter : 0) + 2
-              : (axis == 0 ? halo : 0) + 2,
+              ? verticalHalo + (axis == 0 ? 3 * prefilter : 0) + 2
+              : (axis == 0 ? verticalHalo : 0) + 2,
         )
         ..setFloat(16, cull ? 1 : 0)
         ..setFloat(17, optimized ? 1 : 0);

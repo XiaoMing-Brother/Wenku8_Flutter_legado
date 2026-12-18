@@ -26,6 +26,7 @@ extension _DetailActions on _DetailPageState {
         label: '分享书籍',
         onPressed: _shareBook,
       ),
+      const SizedBox(width: 6),
       if (_sourceSwitching || _refreshing)
         GlassIconButton.custom(
           key: const ValueKey('detail-busy'),

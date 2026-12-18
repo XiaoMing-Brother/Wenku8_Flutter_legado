@@ -31,6 +31,7 @@ class AppSearchField extends StatefulWidget {
 }
 
 class _AppSearchFieldState extends State<AppSearchField> {
+  bool _focused = false;
   TextEditingController? _owned;
   TextEditingController get _text =>
       widget.controller ?? (_owned ??= TextEditingController());
@@ -114,12 +115,36 @@ class _AppSearchFieldState extends State<AppSearchField> {
     if (widget.embedded) return child;
     final tokens = UiSkinTokens.of(context);
     if (tokens.modern) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainer,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
+      final scheme = Theme.of(context).colorScheme;
+      final dark = scheme.brightness == Brightness.dark;
+      final contrast = MediaQuery.highContrastOf(context);
+      return Focus(
+        canRequestFocus: false,
+        onFocusChange: (focused) => setState(() => _focused = focused),
+        child: AnimatedContainer(
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : NovelMotion.contact,
+          decoration: ShapeDecoration(
+            color: _focused || contrast
+                ? scheme.surface
+                : scheme.onSurface.withValues(alpha: dark ? .14 : .055),
+            shape: const StadiumBorder(),
+          ),
+          foregroundDecoration: ShapeDecoration(
+            shape: StadiumBorder(
+              side: BorderSide(
+                width: 1.5,
+                color: _focused
+                    ? scheme.primary
+                    : contrast
+                    ? scheme.outline
+                    : Colors.transparent,
+              ),
+            ),
+          ),
+          child: child,
         ),
-        child: child,
       );
     }
     return LiquidGlass(radius: 24, elevated: false, child: child);

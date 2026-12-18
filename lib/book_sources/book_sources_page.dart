@@ -1777,7 +1777,9 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           : expanded
           ? action?.withValues(alpha: .55)
           : null,
-      borderWidth: selected ? 1.2 : .7,
+      // 普通行沿用 ContentPanel 的皮肤默认描边，与「我的」页等列表保持一致；
+      // 只有选中/展开时才对边框加粗或染色。
+      borderWidth: selected ? 1.2 : expanded ? .7 : null,
       backgroundColor: selected
           ? action?.withValues(alpha: .045)
           : expanded

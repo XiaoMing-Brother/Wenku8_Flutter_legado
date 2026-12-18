@@ -1,8 +1,12 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
 
 import 'book_sources/book_source_reference.dart';
 
 const int maxBookListBytes = 16 * 1024 * 1024;
+const int maxBookListBackupBytes = 64 * 1024 * 1024;
 const int maxBookListChars = maxBookListBytes;
 const int maxBookListEntries = 5000;
 
@@ -38,6 +42,57 @@ class BookListDocument {
   final List<BookListEntry> entries;
   final int ignored;
   final bool hasSourceCoordinates;
+}
+
+bool _isZip(List<int> bytes) {
+  if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B) return false;
+  return (bytes[2] == 0x03 && bytes[3] == 0x04) ||
+      (bytes[2] == 0x05 && bytes[3] == 0x06) ||
+      (bytes[2] == 0x07 && bytes[3] == 0x08);
+}
+
+bool isLegadoBackupZip(List<int> bytes) => _isZip(bytes);
+
+/// 支持直接读取 Legado 备份 zip 里的 bookshelf.json。
+String decodeBookListFile(Uint8List bytes) {
+  if (!_isZip(bytes)) {
+    if (bytes.length > maxBookListBytes) {
+      throw const FormatException('书籍列表超过 16 MB，请分批导入');
+    }
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      throw const FormatException('书籍列表不是 UTF-8 编码的 JSON');
+    }
+  }
+  if (bytes.length > maxBookListBackupBytes) {
+    throw const FormatException('备份文件超过 64 MB，请解压后单独导入 bookshelf.json');
+  }
+  final Archive archive;
+  try {
+    archive = ZipDecoder().decodeBytes(bytes, verify: true);
+  } on Object {
+    throw const FormatException('无法读取 Legado 备份文件');
+  }
+  ArchiveFile? bookshelf;
+  for (final file in archive.files) {
+    if (!file.isFile) continue;
+    if (file.name.split('/').last.toLowerCase() == 'bookshelf.json') {
+      bookshelf = file;
+      break;
+    }
+  }
+  if (bookshelf == null) {
+    throw const FormatException('备份里没有找到 bookshelf.json');
+  }
+  if (bookshelf.size > maxBookListBytes) {
+    throw const FormatException('备份中的书籍列表超过 16 MB，请分批导入');
+  }
+  try {
+    return utf8.decode(bookshelf.content);
+  } on FormatException {
+    throw const FormatException('备份中的 bookshelf.json 不是 UTF-8 编码');
+  }
 }
 
 /// Accepts the full bookshelf array exported by Legado and the compact

@@ -24,12 +24,10 @@ extension _HomeSearch on HomeShellState {
                   child: ArchiveMasthead(
                     title: switch (_searchScope) {
                       1 => '书架',
-                      2 => '本地',
                       _ => '发现',
                     },
                     code: switch (_searchScope) {
                       1 => 'LIBRARY / BOOKSHELF',
-                      2 => 'LOCAL / LIBRARY',
                       _ => 'DISCOVERY / BOOKS',
                     },
                   ),
@@ -101,24 +99,23 @@ extension _HomeSearch on HomeShellState {
           },
         ),
       ),
-      if (_searchScope != 2)
-        if (_bookSourceLibrary case final library?)
-          SizedBox(
-            width: 44,
-            height: 46,
-            child: ArchiveIconButton(
-              key: const ValueKey('search-source-scope'),
-              tooltip: '搜索范围：${library.searchScopeLabel}',
-              onPressed: () => _openSearchScope(library),
-              icon: ArchiveIcon(
-                CupertinoIcons.line_horizontal_3_decrease,
-                size: 18,
-                color: library.searchScope.isAll
-                    ? null
-                    : Theme.of(context).extension<AppTonalColors>()?.action,
-              ),
+      if (_bookSourceLibrary case final library?)
+        SizedBox(
+          width: 44,
+          height: 46,
+          child: ArchiveIconButton(
+            key: const ValueKey('search-source-scope'),
+            tooltip: '搜索范围：${library.searchScopeLabel}',
+            onPressed: () => _openSearchScope(library),
+            icon: ArchiveIcon(
+              CupertinoIcons.line_horizontal_3_decrease,
+              size: 18,
+              color: library.searchScope.isAll
+                  ? null
+                  : Theme.of(context).extension<AppTonalColors>()?.action,
             ),
           ),
+        ),
       SizedBox(
         width: 46,
         height: 46,

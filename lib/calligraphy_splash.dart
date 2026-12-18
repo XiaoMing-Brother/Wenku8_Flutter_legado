@@ -49,7 +49,10 @@ class CalligraphySplashScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CalligraphySplashPalette.of(context);
     final columns = calligraphySplashColumns(text);
-    final totalChars = columns.fold<int>(0, (sum, column) => sum + column.length);
+    final totalChars = columns.fold<int>(
+      0,
+      (sum, column) => sum + column.length,
+    );
     final fontSize = switch (totalChars) {
       > 32 => 22.0,
       > 20 => 26.0,
@@ -360,10 +363,12 @@ class CalligraphySplashGate extends StatefulWidget {
     super.key,
     required this.state,
     required this.child,
+    this.onFinished,
   });
 
   final LibraryState state;
   final Widget child;
+  final VoidCallback? onFinished;
 
   @override
   State<CalligraphySplashGate> createState() => _CalligraphySplashGateState();
@@ -384,6 +389,11 @@ class _CalligraphySplashGateState extends State<CalligraphySplashGate> {
     if (_show && state.calligraphySplashOncePerDay) {
       unawaited(state.markCalligraphySplashShown());
     }
+    if (!_show) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onFinished?.call();
+      });
+    }
   }
 
   @override
@@ -396,6 +406,7 @@ class _CalligraphySplashGateState extends State<CalligraphySplashGate> {
           reduceMotion: widget.state.effectiveReduceMotion,
           onFinished: () {
             if (mounted) setState(() => _show = false);
+            widget.onFinished?.call();
           },
         ),
     ],

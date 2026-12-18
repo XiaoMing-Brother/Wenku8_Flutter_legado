@@ -1,6 +1,24 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+/// 渐变模糊纵向采样所需的额外范围，单位为物理像素。
+double scrollEdgeVerticalHalo({
+  required ui.Rect rect,
+  required double viewportHeight,
+  required double plateau,
+  required bool fromBottom,
+  required double halo,
+}) {
+  if (rect.top < 0 || rect.bottom > viewportHeight || rect.height < 2.5) {
+    return halo;
+  }
+  // 着色器在屏幕边缘夹取坐标。另一侧的采样半径至多为 halo * depth²，
+  // 因此最远采样点出现在渐变区的两个端点之一。
+  final edgeSpace = fromBottom ? viewportHeight - rect.bottom : rect.top;
+  final feather = rect.height - plateau.clamp(0.0, rect.height);
+  return math.min(halo, math.max(edgeSpace, halo - feather));
+}
+
 final _samplingCache = GlassSamplingBudgetCache(
   enabled: const bool.fromEnvironment('GLASS_HALO_CACHE', defaultValue: true),
 );

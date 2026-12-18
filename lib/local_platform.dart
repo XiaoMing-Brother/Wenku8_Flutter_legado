@@ -30,8 +30,6 @@ abstract final class LocalPlatform {
       false;
   static Future<String?> importBackup() =>
       channel.invokeMethod<String>('importBackup');
-  static Future<Map<Object?, Object?>?> importLegacyData() =>
-      channel.invokeMapMethod<Object?, Object?>('importLegacyData');
   static Future<void> shareText(String text) =>
       channel.invokeMethod<void>('shareText', {'text': text});
   static Future<bool> saveBookImage(

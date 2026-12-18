@@ -585,7 +585,6 @@ class LibraryState extends ChangeNotifier {
         _prefs.get('calligraphySplashOncePerDay') == true;
     final splashShownDay = _prefs.get('calligraphySplashLastShownDay');
     _calligraphySplashLastShownDay = splashShownDay is int ? splashShownDay : 0;
-    _combinedShelf = _prefs.get('combinedShelf') == true;
     _blockedTags = BlockedTags.fromRecord(
       _prefs.get(BlockedTags.preferenceKey),
     );
@@ -828,7 +827,6 @@ class LibraryState extends ChangeNotifier {
   bool _calligraphySplashEnabled = true;
   bool _calligraphySplashOncePerDay = false;
   int _calligraphySplashLastShownDay = 0;
-  bool _combinedShelf = false;
   ReaderPreferences _readerPreferences = ReaderPreferences.initial();
   final _bookReaderStyles = <int, ReaderBookStyle>{};
   int _metadataEncodes = 0;
@@ -1023,7 +1021,9 @@ class LibraryState extends ChangeNotifier {
       Set.unmodifiable(_directReadingPages);
   bool directReadingOn(ReadingEntry page) =>
       directReading && _directReadingPages.contains(page);
-  bool get combinedShelf => _combinedShelf;
+
+  /// 本地书库已并入书架（「本地」分类），不再单独提供开关。
+  bool get combinedShelf => true;
   List<String> get recentSearches => List.unmodifiable(_recentSearches);
   String get shelfSort => _shelfSort;
   String get shelfFilter => _shelfFilter;
@@ -1288,6 +1288,37 @@ class LibraryState extends ChangeNotifier {
     });
   }
 
+  /// 合并外部备份的最近搜索：保留本机已有顺序，只补充尚未记录的词条。
+  Future<int> mergeRecentSearches(Iterable<String> values) async {
+    final candidates = values.toList();
+    if (_restoreBarrier case final barrier?) {
+      await barrier.future;
+      return mergeRecentSearches(candidates);
+    }
+    var written = 0;
+    await _queuePositionWrite(() async {
+      final seen = _recentSearches.map((query) => query.toLowerCase()).toSet();
+      final incoming = <String>[];
+      for (final value in candidates) {
+        final query = value.trim();
+        if (_recentSearches.length + incoming.length >= 12) break;
+        if (!validSearchHistory(query) || !seen.add(query.toLowerCase())) {
+          continue;
+        }
+        incoming.add(query);
+      }
+      if (incoming.isEmpty) return;
+      final next = [..._recentSearches, ...incoming]
+          .take(12)
+          .toList(growable: false);
+      await writeLibraryPreference(_prefs, 'recentSearches', next);
+      _recentSearches = next;
+      written = incoming.length;
+      if (!_disposed) _searchChanges.notifyListeners();
+    });
+    return written;
+  }
+
   Future<void> clearRecentSearches() {
     if (_restoreBarrier case final barrier?) {
       return barrier.future.then((_) => clearRecentSearches());
@@ -1516,34 +1547,27 @@ class LibraryState extends ChangeNotifier {
   Future<void> setNavigationMode({
     bool? adaptWhenOffline,
     bool? localReaderMode,
-    bool? combinedShelf,
   }) async {
     if (_restoreBarrier case final barrier?) {
       return barrier.future.then(
         (_) => setNavigationMode(
           adaptWhenOffline: adaptWhenOffline,
           localReaderMode: localReaderMode,
-          combinedShelf: combinedShelf,
         ),
       );
     }
     await _queuePositionWrite(() async {
       final offline = adaptWhenOffline ?? _adaptWhenOffline;
       final local = localReaderMode ?? _localReaderMode;
-      final combined = combinedShelf ?? _combinedShelf;
-      if (offline == _adaptWhenOffline &&
-          local == _localReaderMode &&
-          combined == _combinedShelf) {
+      if (offline == _adaptWhenOffline && local == _localReaderMode) {
         return;
       }
       await _commitLibraryRecords({
         'adaptWhenOffline': offline,
         'localReaderMode': local,
-        'combinedShelf': combined,
       });
       _adaptWhenOffline = offline;
       _localReaderMode = local;
-      _combinedShelf = combined;
       if (!_disposed) {
         _navigationChanges.notifyListeners();
         _shelfViewChanges.notifyListeners();
@@ -2616,6 +2640,34 @@ class LibraryState extends ChangeNotifier {
     return added;
   }
 
+  /// 为待匹配书籍补全封面和来源坐标，不改变它在书架中的身份与位置。
+  Future<bool> updatePendingShelfBook(PendingBook book) async {
+    if (!isPendingBook(book.id) ||
+        !_pendingBooks.containsKey(book.id) ||
+        !_shelf.contains(book.id)) {
+      return false;
+    }
+    if (_restoreBarrier case final barrier?) {
+      await barrier.future;
+      return updatePendingShelfBook(book);
+    }
+    var updated = false;
+    await _queuePositionWrite(() async {
+      if (!_pendingBooks.containsKey(book.id) || !_shelf.contains(book.id)) {
+        return;
+      }
+      final merged = {..._pendingBooks, book.id: book};
+      final record = encodePendingBooks(merged.values);
+      await _commitLibraryRecords({pendingBooksPreferenceKey: record});
+      _pendingBooks[book.id] = book;
+      _known[book.id] = book.toNovel();
+      _shelfRevisions[book.id] = shelfRevision(book.id) + 1;
+      updated = true;
+      if (!_disposed) notifyListeners();
+    });
+    return updated;
+  }
+
   /// Replaces one pending shelf row with the readable book chosen by the user.
   /// The original shelf position, timestamp and category are preserved.
   Future<void> replacePendingShelfBook(PendingBook pending, Novel novel) async {
@@ -3673,7 +3725,8 @@ class LibraryState extends ChangeNotifier {
       for (final page in ReadingEntry.values)
         if (_directReadingPages.contains(page)) page.name,
     ],
-    'combinedShelf': _combinedShelf,
+    // 保留该字段供旧版本恢复时仍按合并书架展示。
+    'combinedShelf': true,
     'localTxtEncoding': organization.encoding,
     if (_prefs.containsKey(LocalImportOptions.preferenceKey))
       LocalImportOptions.preferenceKey: organization.importOptions.encode(),
@@ -4212,9 +4265,6 @@ class LibraryState extends ChangeNotifier {
             _directReadingEnabled =
                 records['directReading'] == true &&
                 _directReadingPages.isNotEmpty;
-          }
-          if (records['combinedShelf'] case final bool value) {
-            _combinedShelf = value;
           }
         }
         if (!_disposed) {

@@ -42,6 +42,7 @@ extension _ReaderControls on _ReaderPageState {
                       maxLines: 1,
                       style: TextStyle(
                         fontSize: DockLayout.labelFontSize,
+                        fontWeight: FontWeight.w500,
                         color: onPressed == null
                             ? Theme.of(context).disabledColor
                             : null,
@@ -198,6 +199,7 @@ extension _ReaderControls on _ReaderPageState {
                         key: _readerDockKey,
                         child: LiquidGlass(
                           key: const ValueKey('reader-liquid-dock'),
+                          overText: true,
                           radius: DockLayout.heightOf(context) / 2,
                           thickness: 16,
                           padding: const EdgeInsets.symmetric(

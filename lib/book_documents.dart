@@ -349,6 +349,19 @@ class BookDocuments {
           );
   }
 
+  /// Picks a Legado bookshelf JSON/TXT document or a full backup ZIP.
+  Future<BookDocumentSelection?> pickBookList() async {
+    final value = await channel.invokeMapMethod<String, dynamic>(
+      'pickBookList',
+    );
+    return value == null
+        ? null
+        : BookDocumentSelection(
+            name: value['name'] as String,
+            path: value['path'] as String,
+          );
+  }
+
   Future<BookDocumentSelection?> pickOriginalReference() async {
     final value = await channel.invokeMapMethod<String, dynamic>(
       'pickOriginalReference',

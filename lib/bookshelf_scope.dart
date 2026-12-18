@@ -1,6 +1,7 @@
 import 'library_state.dart';
 import 'offline_repository.dart';
 import 'local_library_preferences.dart';
+import 'book_identity.dart';
 import 'catalog.dart';
 import 'pending_book.dart';
 
@@ -41,6 +42,7 @@ bool bookshelfMatchesCategory(
   String? category,
 }) {
   final selected = category ?? state.organization.shelfSelected;
+  if (selected == LocalLibraryPreferences.local) return isLocalBook(id);
   if (LocalLibraryPreferences.categoryTag(selected) case final tag?) {
     return state.bookOverrides.tagsOf(id).contains(tag);
   }

@@ -59,7 +59,6 @@ android/app/src/main/kotlin/org/mewx/wenku8_flutter/GalleryImageCommit.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/HighRefreshRateController.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanDiscoveryPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanReadingConfigPlugin.kt
-android/app/src/main/kotlin/org/mewx/wenku8_flutter/LegacyRecordFolder.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LinkedTextFile.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/ListeningEnhancementPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LocalEnginePlugins.kt
@@ -168,9 +167,11 @@ android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
 android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
 android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 android/app/src/main/res/raw/listening_keep.xml
+android/app/src/main/res/values-night/launch_background.xml
 android/app/src/main/res/values-night/styles.xml
 android/app/src/main/res/values-v26/reading_widget_typography.xml
 android/app/src/main/res/values/archive_icon.xml
+android/app/src/main/res/values/launch_background.xml
 android/app/src/main/res/values/reading_widget_typography.xml
 android/app/src/main/res/values/reading_widgets.xml
 android/app/src/main/res/values/styles.xml
@@ -593,8 +594,6 @@ lib/lan_reading_page.dart
 lib/lan_reading_sync.dart
 lib/lan_transfer_cipher.dart
 lib/legacy_cover.dart
-lib/legacy_import_page.dart
-lib/legacy_import.dart
 lib/legacy_transport.dart
 lib/legacy_wenku_repository.dart
 lib/legado_backup_export.dart
@@ -719,6 +718,7 @@ lib/palette_image.dart
 lib/palette_platform.dart
 lib/palette_settings_page.dart
 lib/pending_book.dart
+lib/pending_cover_match_page.dart
 lib/performance_preferences.dart
 lib/personal_covers.dart
 lib/personal_images.dart
@@ -881,6 +881,8 @@ lib/src/rust/frb_generated.io.dart
 lib/subscription_feed.dart
 lib/subscription_import.dart
 lib/subscription_page.dart
+lib/subscription_source.dart
+lib/subscription_store.dart
 lib/tag_catalogue.dart
 lib/tag_works_page.dart
 lib/touch_sampling.dart

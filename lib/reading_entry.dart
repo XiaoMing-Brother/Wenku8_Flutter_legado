@@ -1,7 +1,6 @@
 enum ReadingEntry {
   discovery('发现页'),
-  shelf('书架页'),
-  local('本地页');
+  shelf('书架页');
 
   const ReadingEntry(this.label);
   final String label;
@@ -10,7 +9,10 @@ enum ReadingEntry {
       value is List
       ? {
           for (final entry in values)
-            if (value.contains(entry.name)) entry,
+            if (value.contains(entry.name) ||
+                // 本地页已并入书架，旧偏好按书架直读处理。
+                entry == ReadingEntry.shelf && value.contains('local'))
+              entry,
         }
       : legacy
       ? values.toSet()

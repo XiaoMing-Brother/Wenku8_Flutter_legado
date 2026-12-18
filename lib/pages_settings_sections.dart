@@ -127,22 +127,10 @@ extension _SettingsSections on SettingsPage {
           const Divider(height: 22),
           _toggleSetting(
             context,
-            keyName: 'settings-combined-shelf',
-            icon: CupertinoIcons.square_stack,
-            title: '合并书架',
-            description: '收藏与本地书统一显示在书架，试读缓存不加入',
-            value: state.combinedShelf,
-            onChanged: (value) => state.setNavigationMode(combinedShelf: value),
-          ),
-          const Divider(height: 22),
-          _toggleSetting(
-            context,
             keyName: 'settings-adapt-offline',
             icon: CupertinoIcons.wifi_slash,
             title: '离线适配',
-            description: state.combinedShelf
-                ? '断网后隐藏发现，书架保留已缓存的收藏和本地书籍'
-                : '断网后隐藏发现，书架只显示已缓存的收藏',
+            description: '断网后隐藏发现，书架保留已缓存的收藏和本地书籍',
             value: state.adaptWhenOffline,
             onChanged: (value) =>
                 state.setNavigationMode(adaptWhenOffline: value),
@@ -153,7 +141,7 @@ extension _SettingsSections on SettingsPage {
             keyName: 'settings-local-reader-mode',
             icon: CupertinoIcons.book,
             title: '阅读器模式',
-            description: state.combinedShelf ? '只显示离线可读的合并书架和我的' : '只显示本地和我的',
+            description: '只显示离线可读的书架和我的',
             value: state.localReaderMode,
             onChanged: (value) =>
                 state.setNavigationMode(localReaderMode: value),
@@ -472,7 +460,7 @@ extension _SettingsSections on SettingsPage {
       key: const ValueKey('settings-backup'),
       onTap: () => pushNovelPage<void>(
         context,
-        LibraryBackupPage(state: state),
+        LibraryBackupPage(state: state, repository: repository),
         reduceMotion: state.reduceMotion,
       ),
       child: const Row(
@@ -490,18 +478,6 @@ extension _SettingsSections on SettingsPage {
       ),
     ),
     if (LocalPlatform.android) ...[
-      const SizedBox(height: 14),
-      FeatureEntry(
-        key: const ValueKey('settings-legacy-import'),
-        title: '导入旧版文库记录',
-        icon: CupertinoIcons.folder_badge_plus,
-        subtitle: '预览后合并，保留较新的阅读进度',
-        onTap: () => pushNovelPage<void>(
-          context,
-          LegacyImportPage(state: state),
-          reduceMotion: state.reduceMotion,
-        ),
-      ),
       const SizedBox(height: 14),
       FeatureEntry(
         title: '清理插图缓存',

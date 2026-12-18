@@ -2,12 +2,15 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 
+import 'book_sources/book_source_library.dart';
 import 'book_sources/book_source_store.dart';
 import 'book_shelf_content_preferences.dart';
 import 'dict_rules/dict_rule.dart';
 import 'dict_rules/dict_rule_store.dart';
 import 'local_library_preferences.dart';
 import 'replace_rules/replace_rule_store.dart';
+import 'subscription_import.dart';
+import 'subscription_store.dart';
 import 'txt_toc_rules/txt_toc_rule_store.dart';
 
 /// 一个 Legado 备份 zip 的导入结果。
@@ -31,12 +34,12 @@ class LegadoBackupReport {
 
   /// 面向用户的摘要，可直接放进反馈条或报告页。
   String get summary {
-    if (total == 0 && failed.isEmpty) return '备份里没有可导入的规则';
+    if (total == 0 && failed.isEmpty) return '备份里没有可自动导入的内容';
     final parts = [
       for (final entry in imported.entries)
         if (entry.value > 0) '${entry.key} ${entry.value} 条',
     ];
-    final text = parts.isEmpty ? '未写入新的规则' : '已导入 ${parts.join('、')}';
+    final text = parts.isEmpty ? '未写入新的内容' : '已导入 ${parts.join('、')}';
     return failed.isEmpty ? text : '$text；${failed.length} 条被跳过';
   }
 }
@@ -48,19 +51,26 @@ const legadoBackupFiles = <String, String>{
   'dictRule.json': '字典规则',
   'txtTocRule.json': 'TXT 目录规则',
   'bookGroup.json': '分组',
+  'rssSources.json': '订阅源',
+  'searchHistory.json': '搜索历史',
 };
 
 /// 备份里存在但暂不导入的文件名与原因。
 const _unsupportedBackupFiles = <String, String>{
-  'bookshelf.json': '书目与阅读进度需要按书源重新匹配，暂不导入',
+  'bookshelf.json': '书目与阅读进度由书单入口单独处理',
   'bookmark.json': '书签依赖书目匹配，暂不导入',
   'bookMarking.json': '划线依赖书目匹配，暂不导入',
   'readRecord.json': '阅读记录依赖书目匹配，暂不导入',
   'readRecordDetail.json': '阅读记录明细依赖书目匹配，暂不导入',
   'readRecordSession.json': '阅读时段依赖书目匹配，暂不导入',
   'bookSeries.json': '系列信息依赖书目匹配，暂不导入',
-  'rssSources.json': '订阅源请在订阅页导入',
   'rssStar.json': '订阅收藏依赖订阅源匹配，暂不导入',
+  'bubble.json': '段评气泡包尚未提供兼容的存储位置，暂不导入',
+  'config.xml': 'Legado 应用设置与本机设置结构不同，暂不覆盖',
+  'readConfig.json': 'Legado 阅读界面配置与本机阅读样式结构不同，暂不覆盖',
+  'shareReadConfig.json': 'Legado 分享阅读配置与本机设置结构不同，暂不覆盖',
+  'themeConfig.json': 'Legado 主题配置与本机主题结构不同，暂不覆盖',
+  'coverRule.json': 'Legado 封面规则与本机封面来源不同，暂不覆盖',
   'httpTTS.json': '在线语音接口不在此备份导入范围',
   'httpTtsVoices.json': '在线音色不在此备份导入范围',
   'highlightRule.json': '高亮规则尚未在阅读器实现',
@@ -69,7 +79,6 @@ const _unsupportedBackupFiles = <String, String>{
   'homepageModules.json': '首页模块不在此备份导入范围',
   'homepageCustomSets.json': '首页自定义不在此备份导入范围',
   'keyboardAssists.json': '键盘辅助不在此备份导入范围',
-  'searchHistory.json': '搜索历史不在此备份导入范围',
   'servers.json': 'Web 服务配置不在此备份导入范围',
   'sourceSub.json': '订阅索引不在此备份导入范围',
 };
@@ -91,17 +100,30 @@ Map<String, ArchiveFile> legadoBackupEntries(List<int> bytes) {
   return entries;
 }
 
-/// 把 Legado 备份 zip 里能安全映射的部分导入到本机规则库。
+/// 备份预览只列出本入口会处理的类别，具体条数与失败原因在导入后报告。
+List<String> legadoBackupPresentLabels(List<int> bytes) {
+  final entries = legadoBackupEntries(bytes);
+  return [
+    if (entries.containsKey('bookshelf.json')) '书架',
+    for (final entry in legadoBackupFiles.entries)
+      if (entries.containsKey(entry.key.toLowerCase())) entry.value,
+  ];
+}
+
+/// 把 Legado 备份 zip 里能安全映射的部分导入到本机对应库。
 ///
-/// 只处理规则类数据（书源、净化、字典、TXT 目录）；书目、进度、书签等依赖
+/// 规则、分组和订阅源会直接写入；书目由书单入口处理，进度、书签等依赖具体
 /// 书源匹配的数据会出现在报告的 [LegadoBackupReport.skipped] 里。
 Future<LegadoBackupReport> importLegadoBackup({
   required List<int> bytes,
-  required BookSourceStore bookSources,
+  BookSourceStore? bookSources,
+  BookSourceLibrary? bookSourceLibrary,
   required ReplaceRuleStore replaceRules,
   required DictRuleStore dictRules,
   required TxtTocRuleStore txtTocRules,
   LocalLibraryPreferences? organization,
+  SubscriptionSourceStore? subscriptions,
+  Future<int> Function(Iterable<String>)? searchHistoryImporter,
 }) async {
   final Map<String, ArchiveFile> entries;
   try {
@@ -112,8 +134,9 @@ Future<LegadoBackupReport> importLegadoBackup({
   final supportedNames = {
     for (final name in legadoBackupFiles.keys) name.toLowerCase(),
   };
-  if (!entries.keys.any(supportedNames.contains)) {
-    throw const FormatException('备份里没有找到 Legado 规则文件');
+  final knownNames = {...supportedNames, ..._unsupportedLower.keys};
+  if (!entries.keys.any(knownNames.contains)) {
+    throw const FormatException('备份里没有找到可识别的 Legado 文件');
   }
   final imported = <String, int>{};
   final skipped = <String>[];
@@ -124,14 +147,20 @@ Future<LegadoBackupReport> importLegadoBackup({
 
   final bookSourceFile = entries['booksource.json'];
   if (bookSourceFile != null) {
-    try {
-      final result = await bookSources.importText(textOf(bookSourceFile));
-      imported[legadoBackupFiles['bookSource.json']!] = result.total;
-      if (result.skipped > 0) {
-        failed.add('书源 ${result.skipped} 条格式不符，已跳过');
+    final importer =
+        bookSources?.importText ?? bookSourceLibrary?.importSources;
+    if (importer == null) {
+      skipped.add('bookSource.json：当前没有可写入的书源库');
+    } else {
+      try {
+        final result = await importer(textOf(bookSourceFile));
+        imported[legadoBackupFiles['bookSource.json']!] = result.total;
+        if (result.skipped > 0) {
+          failed.add('书源 ${result.skipped} 条格式不符，已跳过');
+        }
+      } on FormatException catch (error) {
+        failed.add('书源导入失败：${error.message}');
       }
-    } on FormatException catch (error) {
-      failed.add('书源导入失败：${error.message}');
     }
   }
 
@@ -199,16 +228,107 @@ Future<LegadoBackupReport> importLegadoBackup({
     }
   }
 
+  final rssFile = entries['rsssources.json'];
+  if (rssFile != null) {
+    try {
+      final parsed = parseLegadoSubscriptions(textOf(rssFile));
+      if (parsed.remoteUrls.isNotEmpty) {
+        failed.add('订阅源使用远程索引，无法从离线备份导入');
+      }
+      if (parsed.sources.isNotEmpty) {
+        if (subscriptions == null) {
+          skipped.add('rssSources.json：当前没有可写入的订阅源库');
+        } else {
+          final result = await subscriptions.importSources(parsed.sources);
+          imported[legadoBackupFiles['rssSources.json']!] = result.total;
+        }
+      }
+      if (parsed.skipped.isNotEmpty) {
+        final first = parsed.skipped.first;
+        failed.add(
+          '订阅源 ${parsed.skipped.length} 条被跳过'
+          '（${first.name}：${first.reason}）',
+        );
+      }
+    } on FormatException catch (error) {
+      failed.add('订阅源导入失败：${error.message}');
+    }
+  }
+
+  final searchFile = entries['searchhistory.json'];
+  if (searchFile != null) {
+    if (searchHistoryImporter == null) {
+      skipped.add('searchHistory.json：当前没有可写入的搜索历史库');
+    } else {
+      try {
+        final written = await searchHistoryImporter(
+          parseLegadoSearchHistory(textOf(searchFile)),
+        );
+        imported[legadoBackupFiles['searchHistory.json']!] = written;
+      } on FormatException catch (error) {
+        failed.add('搜索历史导入失败：${error.message}');
+      }
+    }
+  }
+
   for (final entry in entries.entries) {
     if (supportedNames.contains(entry.key)) continue;
     final reason = _unsupportedLower[entry.key];
-    if (reason != null) skipped.add('${entry.key}：$reason');
+    if (reason != null) {
+      skipped.add('${entry.value.name}：$reason');
+    } else {
+      skipped.add('${entry.value.name}：暂不支持该备份项');
+    }
   }
   return LegadoBackupReport(
     imported: Map.unmodifiable(imported),
     skipped: List.unmodifiable(skipped),
     failed: List.unmodifiable(failed),
   );
+}
+
+/// 解析 `searchHistory.json`，按最后使用时间从新到旧去重。
+List<String> parseLegadoSearchHistory(String text) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text.trim().replaceFirst('\uFEFF', ''));
+  } on FormatException {
+    throw const FormatException('搜索历史不是有效的 JSON');
+  }
+  final List<Object?> values;
+  if (decoded is List) {
+    values = decoded;
+  } else if (decoded is Map) {
+    final nested =
+        decoded['searchHistory'] ?? decoded['keywords'] ?? decoded['data'];
+    values = nested is List ? nested : [decoded];
+  } else {
+    throw const FormatException('搜索历史格式有误');
+  }
+  final rows = <({String word, int lastUseTime})>[];
+  final seen = <String>{};
+  for (final value in values) {
+    final String word;
+    final int lastUseTime;
+    if (value is String) {
+      word = value.trim();
+      lastUseTime = 0;
+    } else if (value is Map) {
+      word = '${value['word'] ?? value['keyword'] ?? value['query'] ?? ''}'
+          .trim();
+      lastUseTime = value['lastUseTime'] is num
+          ? (value['lastUseTime'] as num).toInt()
+          : 0;
+    } else {
+      continue;
+    }
+    if (word.isEmpty || word.length > 120 || !seen.add(word.toLowerCase())) {
+      continue;
+    }
+    rows.add((word: word, lastUseTime: lastUseTime));
+  }
+  rows.sort((a, b) => b.lastUseTime.compareTo(a.lastUseTime));
+  return List.unmodifiable(rows.map((row) => row.word));
 }
 
 /// 解析 `dictRule.json`：Legado 写成数组，也允许包一层 `dictRules`。

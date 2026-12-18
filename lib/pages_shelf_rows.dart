@@ -276,17 +276,13 @@ extension _ShelfRows on _ShelfPageState {
     final String message;
     if (_cacheOnly) {
       title = '没有可离线阅读的书';
-      message = state.combinedShelf
-          ? '已缓存的收藏和本地导入书籍会显示在这里。'
-          : '已缓存正文的收藏会显示在这里，本地导入请到「本地」阅读。';
+      message = '已缓存的收藏和本地导入书籍会显示在这里。';
     } else if (filtered) {
       title = '没有符合条件的书';
       message = '换个关键词、分类或阅读状态再试。';
     } else {
       title = '书架还空着';
-      message = state.combinedShelf
-          ? '收藏喜欢的书，或点击右上角更多按钮导入书籍。'
-          : '在发现页收藏喜欢的书，或搜索书名加入书架。';
+      message = '收藏喜欢的书，或点击右上角更多按钮导入书籍。';
     }
     final VoidCallback? action = _cacheOnly
         ? null

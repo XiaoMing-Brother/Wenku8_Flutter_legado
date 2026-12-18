@@ -30,15 +30,20 @@ ThemeData readerTheme(
   final night = preferences.usesNight(appDark);
   final look = preferences.lookFor(night);
   final themeAccent = look.theme?.accentFor(night);
-  final accent = look.accent ?? themeAccent ?? ink;
+  final modern = base.extension<UiSkinTokens>()!.modern;
+  final controls = appDark == dark ? app.colorScheme : base.colorScheme;
+  final accent =
+      look.accent ?? themeAccent ?? (modern ? controls.primary : ink);
   Color raised(double amount) => Color.lerp(paper, ink, amount)!;
   final scheme = base.colorScheme.copyWith(
     surface: paper,
     onSurface: ink,
-    onSurfaceVariant: raised(.64),
+    onSurfaceVariant: raised(modern ? .76 : .64),
     primary: accent,
     onPrimary: look.accent == null && themeAccent == null
-        ? paper
+        ? modern
+              ? controls.onPrimary
+              : paper
         : ThemeData.estimateBrightnessForColor(accent) == Brightness.dark
         ? Colors.white
         : Colors.black,
@@ -81,10 +86,18 @@ ThemeData readerTheme(
         (extension) =>
             extension is! GlassPalette && extension is! AppTonalColors,
       ),
-      GlassPalette(
-        tint: dark ? raised(.10) : Color.lerp(paper, Colors.white, .24)!,
-        thumb: Color.lerp(paper, Colors.white, dark ? .90 : .62)!,
-      ),
+      if (modern)
+        GlassPalette(
+          tint: dark
+              ? GlassSurfaceTokens.darkTint
+              : GlassSurfaceTokens.lightTint,
+          thumb: Colors.white,
+        )
+      else
+        GlassPalette(
+          tint: dark ? raised(.10) : Color.lerp(paper, Colors.white, .24)!,
+          thumb: Color.lerp(paper, Colors.white, dark ? .90 : .62)!,
+        ),
     ],
   );
 }
@@ -144,7 +157,7 @@ class _ReaderAppearanceState extends State<ReaderAppearance> {
       UiSkinStore.value,
     );
     final family = widget.state.readerFontFamilyFor(widget.bookId);
-    if (_base?.brightness != widget.appTheme.brightness ||
+    if (_base?.colorScheme != widget.appTheme.colorScheme ||
         _paper != paper ||
         _themeSelection != themeSelection ||
         _family != family) {

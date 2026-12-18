@@ -4,14 +4,21 @@ import 'package:flutter/services.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'book_list_import_page.dart';
+import 'catalog.dart';
 import 'feature_pages.dart';
 import 'library_backup.dart';
 import 'library_state.dart';
 import 'local_platform.dart';
 
 class LibraryBackupPage extends StatefulWidget {
-  const LibraryBackupPage({super.key, required this.state});
+  const LibraryBackupPage({
+    super.key,
+    required this.state,
+    required this.repository,
+  });
   final LibraryState state;
+  final NovelRepository? repository;
   @override
   State<LibraryBackupPage> createState() => _LibraryBackupPageState();
 }
@@ -177,6 +184,31 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
                 style: TextStyle(height: 1.6),
               ),
             ),
+            if (widget.repository case final repository?) ...[
+              const SizedBox(height: 24),
+              const ArchiveSection(
+                title: '从 Legado 迁移',
+                code: 'MIGRATION / LEGADO',
+              ),
+              const SizedBox(height: 12),
+              FeatureEntry(
+                key: const ValueKey('backup-legado-import'),
+                title: '导入 Legado 备份',
+                icon: CupertinoIcons.arrow_down_doc,
+                subtitle:
+                    'backup.zip / bookshelf.json，同时导入书源、净化、字典、分类和订阅源',
+                onTap: _busy == null
+                    ? () => pushNovelPage<void>(
+                        context,
+                        BookListImportPage(
+                          state: widget.state,
+                          repository: repository,
+                        ),
+                        reduceMotion: widget.state.reduceMotion,
+                      )
+                    : null,
+              ),
+            ],
             if (_busy != null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),

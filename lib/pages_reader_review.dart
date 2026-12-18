@@ -145,9 +145,31 @@ extension _ReaderReviewActions on _ReaderPageState {
     ],
   );
 
+  /// 官方直读来源不参与段评，段评只由书源是否支持决定。
+  bool get _officialSource =>
+      OfficialBookService.isOfficialKey(_sourceBook.source?.sourceKey ?? '');
+
+  BookSource? _reviewBookSource() {
+    final sourceKey = _sourceBook.source?.sourceKey;
+    if (sourceKey == null ||
+        sourceKey.isEmpty ||
+        OfficialBookService.isOfficialKey(sourceKey)) {
+      return null;
+    }
+    final repository = widget.repository;
+    if (repository is! OfflineNovelRepository) return null;
+    for (final source
+        in repository.bookSources?.sources ?? const <BookSource>[]) {
+      if (source.key == sourceKey) return source;
+    }
+    return null;
+  }
+
   int _paragraphReviewCount(int chapter, int index, ReaderContent content) {
+    if (_officialSource) return 0;
     final inline = content.reviews[index];
     if (inline != null) return inline.count == 0 ? -2 : inline.count ?? -1;
+    if (_reviewBookSource()?.hasReviewRule != true) return 0;
     if (chapter < 0 || chapter >= _sourceBook.chapters.length) return 0;
     final chapterId = _sourceBook.chapters[chapter].id;
     if (_reviewDemo && chapter == _chapter) {
@@ -180,64 +202,22 @@ extension _ReaderReviewActions on _ReaderPageState {
   Future<void> _autoFetchReviews(int chapterIndex) async {
     if (!mounted || chapterIndex != _chapter) return;
     if (chapterIndex < 0 || chapterIndex >= _sourceBook.chapters.length) return;
+    final sourceKey = _sourceBook.source?.sourceKey;
+    if (sourceKey == null ||
+        sourceKey.isEmpty ||
+        OfficialBookService.isOfficialKey(sourceKey)) {
+      return;
+    }
+    final match = _reviewBookSource();
+    // 段评依赖书源：只有书源配置了段评规则（ruleReview）才抓取。
+    if (match == null || !match.hasReviewRule) return;
     final chapter = _sourceBook.chapters[chapterIndex];
     final cached = ChapterReviewCache.shared.lookup(
       widget.novel.id,
       chapter.id,
     );
-    final sourceKey = widget.novel.source?.sourceKey;
     if (cached != null) return;
-    if (sourceKey == OfficialBookService.sourceKey(OfficialSite.fanqie)) {
-      final paragraphs = _currentContent?.paragraphs ?? const <String>[];
-      final bookUrl = widget.novel.source?.bookUrl ?? '';
-      final chapterUrl = chapter.sourceUrl ?? '';
-      if (paragraphs.isEmpty || bookUrl.isEmpty || chapterUrl.isEmpty) return;
-      if (!_reviewsRequested.add(chapter.id)) return;
-      final data = await FanqieReviewService().fetch(
-        bookId: widget.novel.id,
-        chapterId: chapter.id,
-        bookUrl: bookUrl,
-        chapterUrl: chapterUrl,
-        paragraphs: paragraphs,
-        loadComments: false,
-      );
-      if (data != null && chapterIndex == _chapter) {
-        _bumpReviewRevision();
-      }
-      return;
-    }
-    if (sourceKey == OfficialBookService.sourceKey(OfficialSite.qimao)) {
-      final paragraphs = _currentContent?.paragraphs ?? const <String>[];
-      final bookUrl = widget.novel.source?.bookUrl ?? '';
-      final chapterUrl = chapter.sourceUrl ?? '';
-      if (paragraphs.isEmpty || bookUrl.isEmpty || chapterUrl.isEmpty) return;
-      if (!_reviewsRequested.add(chapter.id)) return;
-      final data = await QimaoReviewService().fetch(
-        bookId: widget.novel.id,
-        chapterId: chapter.id,
-        bookUrl: bookUrl,
-        chapterUrl: chapterUrl,
-        paragraphs: paragraphs,
-        loadComments: false,
-      );
-      if (data != null && chapterIndex == _chapter) {
-        _bumpReviewRevision();
-      }
-      return;
-    }
-    final repository = widget.repository;
-    if (repository is! OfflineNovelRepository || sourceKey == null) return;
-    final library = repository.bookSources;
-    BookSource? match;
-    for (final source in library?.sources ?? const <BookSource>[]) {
-      if (source.key == sourceKey) {
-        match = source;
-        break;
-      }
-    }
-    // 段评依赖书源：只有书源配置了段评规则（ruleReview）才抓取。
-    if (match == null || !match.hasReviewRule) return;
-    final bookUrl = widget.novel.source?.bookUrl ?? '';
+    final bookUrl = _sourceBook.source?.bookUrl ?? '';
     final chapterUrl = chapter.sourceUrl ?? '';
     if (bookUrl.isEmpty || chapterUrl.isEmpty) return;
     if (!_reviewsRequested.add(chapter.id)) return;
@@ -283,6 +263,12 @@ extension _ReaderReviewActions on _ReaderPageState {
     InlineReview? inline,
     int? sourceChapter,
   }) async {
+    final sourceKey = _sourceBook.source?.sourceKey;
+    if (sourceKey == null ||
+        sourceKey.isEmpty ||
+        OfficialBookService.isOfficialKey(sourceKey)) {
+      return;
+    }
     if (_sourceBook.chapters.isEmpty) return;
     final index = (sourceChapter ?? _chapter).clamp(
       0,
@@ -297,34 +283,14 @@ extension _ReaderReviewActions on _ReaderPageState {
             true)) {
       ChapterReviewCache.shared.put(widget.novel.id, _demoReviews(chapter.id));
     }
-    var supports = true;
-    BookSource? match;
-    final repository = widget.repository;
-    final sourceKey = widget.novel.source?.sourceKey;
-    final officialQimao =
-        sourceKey == OfficialBookService.sourceKey(OfficialSite.qimao);
-    final officialFanqie =
-        sourceKey == OfficialBookService.sourceKey(OfficialSite.fanqie);
-    if (repository is OfflineNovelRepository && sourceKey != null) {
-      final library = repository.bookSources;
-      for (final source in library?.sources ?? const <BookSource>[]) {
-        if (source.key == sourceKey) {
-          match = source;
-          break;
-        }
-      }
-      supports =
-          officialQimao || officialFanqie || (match?.hasReviewRule ?? false);
-    }
-    final bookUrl = widget.novel.source?.bookUrl ?? '';
+    final match = _reviewBookSource();
+    final supports = match?.hasReviewRule ?? false;
+    final bookUrl = _sourceBook.source?.bookUrl ?? '';
     final chapterUrl = chapter.sourceUrl ?? '';
     // 书源自己的点击脚本优先：Legado 直接执行 `click`/`pclick`/`js`，
     // 由 java.startBrowser/openUrl 打开段评页；这里只把目标地址带回来。
     final inlineAction = inline?.action.trim() ?? '';
-    if (inlineAction.isNotEmpty &&
-        sourceKey != null &&
-        sourceKey.isNotEmpty &&
-        chapterUrl.isNotEmpty) {
+    if (inlineAction.isNotEmpty && chapterUrl.isNotEmpty) {
       BookSourceImageAction result;
       try {
         result = await const BookSourceTransport().imageAction(
@@ -369,18 +335,14 @@ extension _ReaderReviewActions on _ReaderPageState {
       return;
     }
     Future<ChapterReviewData?> Function()? loader;
-    var providerLabel = '官方';
-    if (inline != null && (officialFanqie || inline.webPlatform == 'fq')) {
-      supports = true;
+    var providerLabel = '书源';
+    if (inline != null && inline.webPlatform == 'fq') {
       providerLabel = '番茄';
       loader = () => FanqieReviewService().fetchInline(inline, chapter.id);
     } else if (inline != null) {
       // 第三方内嵌气泡本身就是一个网页入口；动作没有返回可打开的地址时，
       // 只有书源配置了 ruleReview 才能按规则取段评，不能误走番茄接口。
-      if (!supports ||
-          sourceKey == null ||
-          bookUrl.isEmpty ||
-          chapterUrl.isEmpty) {
+      if (!supports || bookUrl.isEmpty || chapterUrl.isEmpty) {
         showNovelFeedback(context, '当前书源的段评地址无法打开');
         return;
       }
@@ -394,40 +356,7 @@ extension _ReaderReviewActions on _ReaderPageState {
         chapterUrl: chapterUrl,
         rule: ruleMap,
       );
-    } else if (officialQimao) {
-      providerLabel = '七猫';
-      final paragraphs = _currentContent?.paragraphs ?? const <String>[];
-      if (paragraphs.isNotEmpty &&
-          bookUrl.isNotEmpty &&
-          chapterUrl.isNotEmpty) {
-        loader = () => QimaoReviewService().fetch(
-          bookId: widget.novel.id,
-          chapterId: chapter.id,
-          bookUrl: bookUrl,
-          chapterUrl: chapterUrl,
-          paragraphs: paragraphs,
-          focusPara: paraIndex,
-        );
-      }
-    } else if (officialFanqie) {
-      providerLabel = '番茄';
-      final paragraphs = _currentContent?.paragraphs ?? const <String>[];
-      if (paragraphs.isNotEmpty &&
-          bookUrl.isNotEmpty &&
-          chapterUrl.isNotEmpty) {
-        loader = () => FanqieReviewService().fetch(
-          bookId: widget.novel.id,
-          chapterId: chapter.id,
-          bookUrl: bookUrl,
-          chapterUrl: chapterUrl,
-          paragraphs: paragraphs,
-          focusPara: paraIndex,
-        );
-      }
-    } else if (supports &&
-        sourceKey != null &&
-        bookUrl.isNotEmpty &&
-        chapterUrl.isNotEmpty) {
+    } else if (supports && bookUrl.isNotEmpty && chapterUrl.isNotEmpty) {
       final ruleMap = match?.reviewRule.toMap() ?? const <String, Object?>{};
       loader = () => ParagraphReviewService().fetch(
         bookId: widget.novel.id,

@@ -52,69 +52,60 @@ extension _DetailDirectory on _DetailPageState {
         enabled: ready,
         expanded: _catalogueExpanded,
         label: _catalogueExpanded ? '收起目录' : '查看目录',
-        child: JellyTapSurface(
+        child: ContentPanel(
           key: const ValueKey('detail-catalogue-toggle'),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           onTap: ready
               ? () => _changeDirectory(
                   () => _catalogueExpanded = !_catalogueExpanded,
                 )
               : null,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              border: Border.all(
-                color: colors.outlineVariant.withValues(alpha: .65),
-                width: .7,
+          child: Row(
+            children: [
+              ArchiveIcon(
+                CupertinoIcons.list_bullet,
+                size: 19,
+                color: colors.onSurface.withValues(alpha: ready ? 1 : .45),
               ),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Row(
-              children: [
-                ArchiveIcon(
-                  CupertinoIcons.list_bullet,
-                  size: 19,
-                  color: colors.onSurface.withValues(alpha: ready ? 1 : .45),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AppText(
-                        _catalogueExpanded ? '收起目录' : '查看目录',
-                        style: TextStyle(
-                          fontSize: 14,
-                          height: 1.4,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface.withValues(
-                            alpha: ready ? 1 : .45,
-                          ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppText(
+                      _catalogueExpanded ? '收起目录' : '查看目录',
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface.withValues(
+                          alpha: ready ? 1 : .45,
                         ),
                       ),
-                      const SizedBox(height: 2),
-                      AppText(
-                        subtitle,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: colors.onSurfaceVariant,
-                        ),
+                    ),
+                    const SizedBox(height: 2),
+                    AppText(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.4,
+                        color: colors.onSurfaceVariant,
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                AnimatedRotation(
-                  turns: _catalogueExpanded ? .5 : 0,
-                  duration: _reduceMotion ? Duration.zero : NovelMotion.enter,
-                  curve: NovelMotion.ease,
-                  child: ArchiveIcon(
-                    CupertinoIcons.chevron_down,
-                    size: 13,
-                    color: colors.onSurfaceVariant,
-                  ),
+              ),
+              AnimatedRotation(
+                turns: _catalogueExpanded ? .5 : 0,
+                duration: _reduceMotion ? Duration.zero : NovelMotion.enter,
+                curve: NovelMotion.ease,
+                child: ArchiveIcon(
+                  CupertinoIcons.chevron_down,
+                  size: 13,
+                  color: colors.onSurfaceVariant,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
