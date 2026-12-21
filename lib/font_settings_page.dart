@@ -10,6 +10,7 @@ import 'feature_pages.dart';
 import 'font_download.dart';
 import 'library_state.dart';
 import 'reader_preferences.dart';
+import 'ui_skin.dart';
 import 'user_fonts.dart';
 
 class FontSettingsPage extends StatefulWidget {
@@ -129,9 +130,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                             children: [
                               AppText(
                                 id == 'system' ? '系统自动补字' : fonts.label(id),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                style: appListTitleStyle(context),
                               ),
                               AppText(
                                 download != null && !fonts.available(id)
@@ -139,13 +138,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                                     : '正文主字体缺字时使用',
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 1.4,
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
+                                style: appListDetailStyle(context),
                               ),
                             ],
                           ),
@@ -194,20 +187,13 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const AppText(
-                  '正文补字字体',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
+                AppText('正文补字字体', style: appListTitleStyle(context)),
                 const SizedBox(height: 5),
                 AppText(
                   '${choice == 'system' ? '系统自动补字' : state.fontLabel(choice)} · 主字体缺字时使用',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.4,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                  style: appListDetailStyle(context),
                 ),
               ],
             ),
@@ -259,6 +245,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
       context,
       title: '删除字体？',
       message: '「${font.name}」会从本机字体库移除，已使用它的位置恢复默认，原始字体文件不会删除。',
+      destructive: true,
       confirmLabel: '删除字体',
       reduceMotion: widget.state.reduceMotion,
     )) {
@@ -273,6 +260,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
       title: '删除字体？',
       message:
           '「${font.name}」会释放约 ${(font.bytes / 1048576).toStringAsFixed(1)} MiB 空间；使用它的位置恢复默认，以后可重新下载。',
+      destructive: true,
       confirmLabel: '删除字体',
       reduceMotion: widget.state.reduceMotion,
     )) {
@@ -325,7 +313,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                             ? '本书字体'
                             : '阅读器字体'
                       : 'App 字体',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: appListTitleStyle(context),
                 ),
                 const SizedBox(height: 5),
                 AppText(
@@ -333,10 +321,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                           !state.fonts.available(choice)
                       ? '${state.fontLabel(choice)} · 未下载，暂用系统字体'
                       : state.fontLabel(choice),
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
+                  style: appListDetailStyle(context),
                 ),
               ],
             ),
@@ -387,10 +372,12 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                     state.fonts.label(id),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: UiSkinTokens.of(context).modern
+                        ? ModernTypography.cardTitle
+                        : const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                   ),
                   const SizedBox(height: 5),
                   AppText(
@@ -516,7 +503,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
                             font.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            style: appListTitleStyle(context),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -631,19 +618,17 @@ class _DownloadableFontRow extends StatelessWidget {
                   children: [
                     AppText(
                       font.name,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: UiSkinTokens.of(context).modern
+                          ? ModernTypography.settingTitle
+                          : const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
                     ),
                     const SizedBox(height: 5),
                     AppText(
                       font.description,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        color: scheme.onSurfaceVariant,
-                      ),
+                      style: appListDetailStyle(context),
                     ),
                     const SizedBox(height: 5),
                     ValueListenableBuilder<FontDownloadProgress?>(

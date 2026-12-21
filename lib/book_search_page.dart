@@ -94,14 +94,7 @@ class _BookSearchPageState extends State<BookSearchPage> {
     child: Column(
       children: [
         Padding(
-          padding: EdgeInsets.fromLTRB(
-            22,
-            MediaQuery.paddingOf(context).top +
-                FrostedHeader.toolbarHeight +
-                14,
-            22,
-            6,
-          ),
+          padding: featurePadding(context).copyWith(bottom: 6),
           child: AppSearchField(
             inputKey: const ValueKey('book-search-input'),
             controller: _text,
@@ -115,7 +108,7 @@ class _BookSearchPageState extends State<BookSearchPage> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(22, 4, 22, 6),
+          padding: featurePadding(context).copyWith(top: 4, bottom: 6),
           child: AppControls.segments<BookSearchField>(
             context,
             key: const ValueKey('book-search-tabs'),
@@ -135,6 +128,10 @@ class _BookSearchPageState extends State<BookSearchPage> {
             repository: widget.repository,
             feed: _feed,
             onOpenBook: _focus.unfocus,
+            onClearSearch: () {
+              _text.clear();
+              _feed.searchFor('');
+            },
             emptyQueryTitle: '搜索书名或作者',
             allowBlockedTags: !widget.localOnly,
             topInset: 6,

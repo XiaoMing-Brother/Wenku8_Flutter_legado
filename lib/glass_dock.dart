@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
 import 'app_ui.dart';
+import 'glass_palette.dart';
+import 'ui_skin.dart';
 import 'dock_layout.dart';
 import 'performance_preferences.dart';
 
@@ -49,6 +51,8 @@ class GlassDock extends StatefulWidget {
     this.reduceMotion = false,
     this.animateInactiveIcons = false,
     this.itemWidth = DockLayout.itemWidth,
+    this.railWidth,
+    this.floatingDock = false,
     this.items = const [
       GlassDockItem(CupertinoIcons.house, '发现'),
       GlassDockItem(CupertinoIcons.book, '书架', symbol: ArchiveSymbol.shelf),
@@ -71,6 +75,11 @@ class GlassDock extends StatefulWidget {
 
   /// Optional narrow-screen lanes; existing navigation keeps its geometry.
   final double itemWidth;
+  // 旋转同一套拖动轨道，图标与文字在各自槽位中转回正向。
+  final double? railWidth;
+
+  /// 首页主导航和底部功能选择栏启用 HyperOS 4 悬浮玻璃外观。
+  final bool floatingDock;
 
   @override
   State<GlassDock> createState() => _GlassDockState();
@@ -355,8 +364,16 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _motion,
     builder: (context, child) {
-      final compact = DockLayout.compactOf(context);
-      final height = DockLayout.heightOf(context);
+      final compact = widget.railWidth == null
+          ? DockLayout.compactOf(context)
+          : widget.railWidth! > 100;
+      final modern = UiSkinTokens.of(context).modern;
+      final primaryBottom =
+          widget.floatingDock && modern && widget.railWidth == null;
+      final height = primaryBottom
+          ? 60.0
+          : widget.railWidth ?? DockLayout.heightOf(context);
+      final radius = widget.railWidth == null ? height / 2 : 32.0;
       final scheme = Theme.of(context).colorScheme;
       final dark = Theme.of(context).brightness == Brightness.dark;
       final highContrast = MediaQuery.highContrastOf(context);
@@ -369,110 +386,134 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
             );
       final pressure = _reduceMotion ? 0.0 : _press.value.clamp(0.0, 1.0);
       final flow = _reduceMotion ? 0.0 : _stretch.value;
-      return SizedBox(
-        height: height,
-        width: width,
-        child: Transform.translate(
-          offset: Offset(flow * .16, -pressure * .6),
-          child: Transform.scale(
-            key: const ValueKey('dock-whole-capsule-transform'),
-            scaleX: 1 + pressure * .022 + flow.abs() * .00125,
-            scaleY: 1 + pressure * .065 - flow.abs() * .0006,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(height / 2),
-                        boxShadow: dark || highContrast
-                            ? const []
-                            : DockLayout.capsuleShadow,
-                      ),
-                      child: LiquidGlass(
-                        key: const ValueKey('dock-fluid-surface'),
-                        radius: height / 2,
-                        thickness: 16 + pressure * 2,
-                        activation: pressure,
-                        touchPosition:
-                            (_position.value.clamp(
-                                  0.0,
-                                  (widget.items.length - 1).toDouble(),
-                                ) +
-                                .5) /
-                            widget.items.length,
-                        elevated: false,
-                        child: const SizedBox.expand(),
+      return RotatedBox(
+        quarterTurns: widget.railWidth == null ? 0 : 1,
+        child: SizedBox(
+          height: height,
+          width: width,
+          child: Transform.translate(
+            offset: Offset(flow * .16, -pressure * .6),
+            child: Transform.scale(
+              key: const ValueKey('dock-whole-capsule-transform'),
+              scaleX: 1 + pressure * .022 + flow.abs() * .00125,
+              scaleY: 1 + pressure * .065 - flow.abs() * .0006,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(radius),
+                          boxShadow: primaryBottom
+                              ? GlassSurfaceTokens.floatingDockShadow(
+                                  scheme.brightness,
+                                  highContrast: highContrast,
+                                )
+                              : highContrast
+                              ? const []
+                              : dark
+                              ? const []
+                              : DockLayout.capsuleShadow,
+                        ),
+                        child: LiquidGlass(
+                          key: const ValueKey('dock-fluid-surface'),
+                          overText: modern && !primaryBottom,
+                          blur: primaryBottom
+                              ? GlassSurfaceTokens.floatingDockBlurFor(
+                                  GlassAppearance.of(context).blur,
+                                )
+                              : null,
+                          radius: radius,
+                          thickness: 16 + pressure * 2,
+                          activation: pressure,
+                          touchPosition:
+                              (_position.value.clamp(
+                                    0.0,
+                                    (widget.items.length - 1).toDouble(),
+                                  ) +
+                                  .5) /
+                              widget.items.length,
+                          elevated: false,
+                          child: const SizedBox.expand(),
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      key: const ValueKey('dock-fluid-rim'),
-                      painter: _DockRimPainter(
-                        radius: height / 2,
-                        scheme: scheme,
-                        dark: dark,
-                        highContrast: highContrast,
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        key: const ValueKey('dock-fluid-rim'),
+                        painter: _DockRimPainter(
+                          radius: radius,
+                          scheme: scheme,
+                          dark: dark,
+                          highContrast: highContrast,
+                          emphasized: primaryBottom,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Positioned.fill(
-                  child: GlassForeground(
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        _segmentWidth =
-                            (constraints.maxWidth - _edge * 2) /
-                            widget.items.length;
-                        return IgnorePointer(
-                          ignoring: _membership.isAnimating,
-                          child: Listener(
-                            onPointerDown: _down,
-                            onPointerUp: (event) {
-                              if (event.pointer == _pointer) _release();
-                            },
-                            onPointerCancel: (event) {
-                              if (event.pointer == _pointer) {
-                                _pointerCancelled = true;
-                                _cancel();
-                              }
-                            },
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (details) {
-                                if (!_dragging && !_pointerCancelled) {
-                                  _commit(
-                                    _fingerPosition(
-                                      details.localPosition.dx,
-                                    ).round().clamp(0, widget.items.length - 1),
-                                  );
+                  Positioned.fill(
+                    child: GlassForeground(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          _segmentWidth =
+                              (constraints.maxWidth - _edge * 2) /
+                              widget.items.length;
+                          return IgnorePointer(
+                            ignoring: _membership.isAnimating,
+                            child: Listener(
+                              onPointerDown: _down,
+                              onPointerUp: (event) {
+                                if (event.pointer == _pointer) _release();
+                              },
+                              onPointerCancel: (event) {
+                                if (event.pointer == _pointer) {
+                                  _pointerCancelled = true;
+                                  _cancel();
                                 }
                               },
-                              onHorizontalDragStart: _dragStart,
-                              onHorizontalDragUpdate: _dragUpdate,
-                              onHorizontalDragEnd: _dragEnd,
-                              onHorizontalDragCancel: _cancel,
-                              // Input spans the visible capsule, including
-                              // its padded rim; labels retain their gutter.
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: _edge,
-                                  vertical: compact ? 0 : 3,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (details) {
+                                  if (!_dragging && !_pointerCancelled) {
+                                    _commit(
+                                      _fingerPosition(details.localPosition.dx)
+                                          .round()
+                                          .clamp(0, widget.items.length - 1),
+                                    );
+                                  }
+                                },
+                                onHorizontalDragStart: _dragStart,
+                                onHorizontalDragUpdate: _dragUpdate,
+                                onHorizontalDragEnd: _dragEnd,
+                                onHorizontalDragCancel: _cancel,
+                                // Input spans the visible capsule, including
+                                // its padded rim; labels retain their gutter.
+                                child: Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: _edge,
+                                    vertical: widget.railWidth != null
+                                        ? _edge
+                                        : compact
+                                        ? 0
+                                        : 3,
+                                  ),
+                                  child: _foreground(
+                                    progress,
+                                    compact: compact,
+                                  ),
                                 ),
-                                child: _foreground(progress, compact: compact),
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -482,7 +523,78 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
 
   Widget _foreground(double progress, {required bool compact}) {
     var left = 0.0;
+    final modern = UiSkinTokens.of(context).modern;
     final children = <Widget>[];
+    if (modern) {
+      final scheme = Theme.of(context).colorScheme;
+      final dark = scheme.brightness == Brightness.dark;
+      final contrast = MediaQuery.highContrastOf(context);
+      final pressure = _reduceMotion ? 0.0 : _press.value.clamp(0.0, 1.0);
+      final primaryBottom = widget.floatingDock && widget.railWidth == null;
+      // 选中块跟随现有手势，不再叠加第二次背景采样。
+      final center =
+          (_position.value.clamp(0.0, widget.items.length - 1.0) + .5) *
+          _segmentWidth;
+      final lensWidth = primaryBottom
+          ? (_segmentWidth - 12).clamp(36.0, double.infinity)
+          : _segmentWidth;
+      children.add(
+        Positioned(
+          left: center - lensWidth / 2,
+          top: 0,
+          bottom: 0,
+          width: lensWidth,
+          child: IgnorePointer(
+            child: Transform.scale(
+              scaleX: 1 - .04 * pressure,
+              scaleY: 1 + .04 * pressure,
+              child: DecoratedBox(
+                key: const ValueKey('dock-selection-lens'),
+                decoration: primaryBottom && !contrast
+                    ? ShapeDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: dark
+                              ? const [Color(0x40FFFFFF), Color(0x1FFFFFFF)]
+                              : const [Color(0xC2FFFFFF), Color(0x52FFFFFF)],
+                        ),
+                        shadows: [
+                          BoxShadow(
+                            color: dark
+                                ? const Color(0x38000000)
+                                : const Color(0x14101828),
+                            blurRadius: 9,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                        shape: StadiumBorder(
+                          side: BorderSide(
+                            color: Colors.white.withValues(
+                              alpha: dark ? .30 : .78,
+                            ),
+                            width: .8,
+                          ),
+                        ),
+                      )
+                    : ShapeDecoration(
+                        color: contrast
+                            ? scheme.primaryContainer
+                            : dark
+                            ? Colors.white.withValues(alpha: .24)
+                            : const Color(0xDADCDCDC),
+                        shape: StadiumBorder(
+                          side: contrast
+                              ? BorderSide(color: scheme.primary)
+                              : BorderSide.none,
+                        ),
+                      ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     for (final slot in _slots) {
       final width = slot.width(progress, widget.itemWidth);
       if (width <= .001) continue;
@@ -523,8 +635,13 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
   Widget _nav(int index, GlassDockItem item, {required bool compact}) {
     final proximity = (1 - (_position.value - index).abs()).clamp(0.0, 1.0);
     final scheme = Theme.of(context).colorScheme;
+    final modern = UiSkinTokens.of(context).modern;
+    final primaryBottom =
+        widget.floatingDock && modern && widget.railWidth == null;
     final color = !item.enabled && index != widget.selectedIndex
         ? scheme.onSurfaceVariant.withValues(alpha: .4)
+        : modern
+        ? scheme.onSurface
         : Color.lerp(scheme.onSurfaceVariant, scheme.primary, proximity);
     final icon = ArchiveIconContact(
       pressed:
@@ -536,7 +653,15 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       child: ArchiveIcon(
         item.icon,
         symbol: item.symbol,
-        size: compact ? 18 : DockLayout.iconSize,
+        size: widget.railWidth != null
+            ? 23
+            : compact
+            ? 18
+            : primaryBottom
+            ? 26
+            : modern
+            ? 23
+            : DockLayout.iconSize,
         color: color,
         active: widget.selectedIndex == index,
         animate:
@@ -550,8 +675,16 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
       maxLines: 1,
       style: TextStyle(
         color: color,
-        fontSize: DockLayout.labelFontSize,
-        fontWeight: widget.selectedIndex == index
+        fontSize: widget.railWidth != null && compact
+            ? 15
+            : primaryBottom
+            ? 13
+            : modern
+            ? 10.5
+            : DockLayout.labelFontSize,
+        fontWeight: primaryBottom
+            ? FontWeight.w600
+            : !modern && widget.selectedIndex == index
             ? FontWeight.w700
             : FontWeight.w500,
       ),
@@ -568,41 +701,50 @@ class _GlassDockState extends State<GlassDock> with TickerProviderStateMixin {
         label: item.semanticLabel ?? item.label,
         onTap: item.enabled && index >= 0 ? () => _commit(index) : null,
         child: ExcludeSemantics(
-          child: SizedBox(
-            height: 48,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (compact)
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        icon,
-                        const SizedBox(width: 5),
-                        Flexible(
-                          child: FittedBox(fit: BoxFit.scaleDown, child: label),
-                        ),
-                      ],
-                    )
-                  else ...[
-                    icon,
-                    const SizedBox(height: 3),
-                    Flexible(
-                      child: FittedBox(fit: BoxFit.scaleDown, child: label),
-                    ),
-                  ],
-                  const SizedBox(height: 3),
-                  ExcludeSemantics(
-                    child: SizedBox(
-                      width: 12,
-                      height: 1.5,
-                      child: ColoredBox(
-                        color: scheme.onSurface.withValues(alpha: proximity),
+          child: RotatedBox(
+            quarterTurns: widget.railWidth == null ? 0 : 3,
+            child: SizedBox(
+              height: primaryBottom ? 54 : 48,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (compact)
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          icon,
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: label,
+                            ),
+                          ),
+                        ],
+                      )
+                    else ...[
+                      icon,
+                      const SizedBox(height: 3),
+                      Flexible(
+                        child: FittedBox(fit: BoxFit.scaleDown, child: label),
                       ),
-                    ),
-                  ),
-                ],
+                    ],
+                    if (!modern) const SizedBox(height: 3),
+                    if (!modern)
+                      ExcludeSemantics(
+                        child: SizedBox(
+                          width: 12,
+                          height: 1.5,
+                          child: ColoredBox(
+                            color: scheme.onSurface.withValues(
+                              alpha: proximity,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -620,12 +762,14 @@ class _DockRimPainter extends CustomPainter {
     required this.scheme,
     required this.dark,
     required this.highContrast,
+    this.emphasized = false,
   });
 
   final double radius;
   final ColorScheme scheme;
   final bool dark;
   final bool highContrast;
+  final bool emphasized;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -635,32 +779,41 @@ class _DockRimPainter extends CustomPainter {
       rrect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = dark || highContrast
+        ..strokeWidth = emphasized
+            ? 1.0
+            : dark || highContrast
             ? DockLayout.rimWidthDark
             : DockLayout.rimWidth
         ..color = highContrast
             ? scheme.onSurface.withValues(alpha: .4)
             : dark
-            ? Colors.white.withValues(alpha: DockLayout.rimAlphaDark)
-            : scheme.onSurface.withValues(alpha: DockLayout.rimAlpha),
+            ? Colors.white.withValues(
+                alpha: emphasized ? .18 : DockLayout.rimAlphaDark,
+              )
+            : scheme.onSurface.withValues(
+                alpha: emphasized ? .11 : DockLayout.rimAlpha,
+              ),
     );
     canvas.drawRRect(
       rrect.deflate(.6),
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = .8
+        ..strokeWidth = emphasized ? 1.05 : .8
         ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
             Colors.white.withValues(
-              alpha: dark
+              alpha: emphasized
+                  ? (dark ? .38 : .86)
+                  : dark
                   ? DockLayout.rimHighlightAlphaDark
                   : DockLayout.rimHighlightAlpha,
             ),
+            if (emphasized) Colors.white.withValues(alpha: dark ? .06 : .18),
             Colors.white.withValues(alpha: 0),
           ],
-          stops: const [0, .6],
+          stops: emphasized ? const [0, .46, 1] : const [0, .6],
         ).createShader(rect),
     );
   }
@@ -670,5 +823,6 @@ class _DockRimPainter extends CustomPainter {
       oldDelegate.radius != radius ||
       oldDelegate.scheme != scheme ||
       oldDelegate.dark != dark ||
-      oldDelegate.highContrast != highContrast;
+      oldDelegate.highContrast != highContrast ||
+      oldDelegate.emphasized != emphasized;
 }

@@ -54,6 +54,7 @@ class _ReadingTouchContentState extends State<ReadingTouchContent> {
       context,
       title: '删除触摸指纹？',
       message: '竖屏和横屏记录的触碰次数会从本机移除，阅读记录不受影响。',
+      destructive: true,
       confirmLabel: '删除触摸指纹',
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );

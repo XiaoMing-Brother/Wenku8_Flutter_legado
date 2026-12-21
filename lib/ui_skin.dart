@@ -47,19 +47,20 @@ class UiSkinTokens extends ThemeExtension<UiSkinTokens> {
     flatGlass: false,
   );
 
-  factory UiSkinTokens.modern(ColorScheme scheme) => UiSkinTokens(
-    skin: UiSkin.modern,
-    cardRadius: 20,
-    controlRadius: 14,
-    sheetRadius: 28,
-    panelBackground: scheme.surface,
-    panelBorder: scheme.outlineVariant,
-    panelBorderWidth: 0,
-    panelShadow: const [],
-    showArchiveCodes: false,
-    showRegistration: false,
-    flatGlass: true,
-  );
+  factory UiSkinTokens.modern(ColorScheme scheme, {Color? panelBackground}) =>
+      UiSkinTokens(
+        skin: UiSkin.modern,
+        cardRadius: 20,
+        controlRadius: 14,
+        sheetRadius: 28,
+        panelBackground: panelBackground ?? scheme.surface,
+        panelBorder: scheme.outlineVariant,
+        panelBorderWidth: 0,
+        panelShadow: const [],
+        showArchiveCodes: false,
+        showRegistration: false,
+        flatGlass: true,
+      );
 
   final UiSkin skin;
   final double cardRadius;
@@ -76,10 +77,15 @@ class UiSkinTokens extends ThemeExtension<UiSkinTokens> {
   /// 是否绘制卡片四角的档案角标。
   final bool showRegistration;
 
-  /// 玻璃控件是否退化为实色面板（关闭背景采样与模糊）。
+  /// 极简皮肤按控件层级使用柔光玻璃与实色面板。
   final bool flatGlass;
 
   bool get modern => skin == UiSkin.modern;
+
+  double get mastheadSize => modern ? 31.83 : 23;
+  double get routeTitleSize => modern ? 18 : 14;
+  double get dialogRadius => modern ? 46 : 38;
+  double get menuRadius => modern ? 16 : sheetRadius;
 
   static Color selectionFill(ColorScheme scheme) => scheme.primary.withValues(
     alpha: scheme.brightness == Brightness.dark ? .22 : .11,

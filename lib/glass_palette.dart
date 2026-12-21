@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -23,6 +24,71 @@ abstract final class GlassSurfaceTokens {
     final value = requested.clamp(0.0, 1.0).toDouble();
     return value * value;
   }
+
+  /// 确认框需要比普通控件更重的背景虚化，同时保留用户设置的强弱关系。
+  static double confirmationBlurFor(double requested) {
+    if (requested <= 0) return 0;
+    return (requested * 2.5).clamp(18.0, 28.0).toDouble();
+  }
+
+  /// 毛玻璃上的正文与危险操作需要稳定的底色，避免极低不透明度丢失层级。
+  static double confirmationOpacityFor(double requested) =>
+      math.max(.64, opacityFor(requested));
+
+  /// 主导航与操作 Dock 承载图标和标签，需要更明显的柔化并保留关闭能力。
+  static double floatingDockBlurFor(double requested) {
+    if (requested <= 0) return 0;
+    return (requested * 2).clamp(14.0, 24.0).toDouble();
+  }
+
+  /// 悬浮 Dock 的主操作使用淡色玻璃，避免大块实色盖住页面。
+  static Color floatingPrimaryTint(ColorScheme scheme) {
+    final dark = scheme.brightness == Brightness.dark;
+    final base = dark ? darkTint : lightTint;
+    return Color.alphaBlend(
+      scheme.primary.withValues(alpha: dark ? .20 : .10),
+      base,
+    );
+  }
+
+  /// 悬浮 Dock 共用同一层次，高对比度下依靠描边与实色保证可读性。
+  static List<BoxShadow> floatingDockShadow(
+    Brightness brightness, {
+    bool highContrast = false,
+  }) {
+    if (highContrast) return const [];
+    if (brightness == Brightness.dark) {
+      return const [
+        BoxShadow(
+          color: Color(0x52000000),
+          blurRadius: 22,
+          offset: Offset(0, 8),
+        ),
+      ];
+    }
+    return const [
+      BoxShadow(color: Color(0x0A101828), blurRadius: 2, offset: Offset(0, 1)),
+      BoxShadow(color: Color(0x0D101828), blurRadius: 18, offset: Offset(0, 6)),
+      BoxShadow(
+        color: Color(0x14101828),
+        blurRadius: 26,
+        offset: Offset(0, 10),
+        spreadRadius: -2,
+      ),
+    ];
+  }
+
+  /// 确认框按钮叠在玻璃面上，只改变局部深浅，不遮挡透出的背景色。
+  static Color confirmationActionFill(Brightness brightness) =>
+      brightness == Brightness.dark
+      ? Colors.white.withValues(alpha: .10)
+      : Colors.black.withValues(alpha: .075);
+
+  /// 浅色玻璃下使用更深的暖红，深色玻璃保留珊瑚红，兼顾可读性。
+  static Color confirmationDestructive(Brightness brightness) =>
+      brightness == Brightness.dark
+      ? const Color(0xFFFF9789)
+      : const Color(0xFFB13C34);
 
   static Color pressedOverlay(Brightness brightness) =>
       brightness == Brightness.dark ? pressedOverlayDark : pressedOverlayLight;

@@ -137,6 +137,7 @@ class _CustomSpeechPageState extends State<CustomSpeechPage> {
       context,
       title: '删除自定义语音接口？',
       message: '保存的接口地址、音色和凭据会从本机移除，已缓存的语音与阅读记录保留。',
+      destructive: true,
       confirmLabel: '删除自定义语音接口',
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );

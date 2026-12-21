@@ -468,6 +468,7 @@ lib/archive_icons.dart
 lib/archive_motion.dart
 lib/archive_progress.dart
 lib/archive_scroll_simulation.dart
+lib/archive_search_page.dart
 lib/archive_shelf_geometry.dart
 lib/archive_shelf_loading.dart
 lib/archive_shelf.dart
@@ -490,7 +491,6 @@ lib/book_grid_density.dart
 lib/book_group_manager_page.dart
 lib/book_identity.dart
 lib/book_import_limits.dart
-lib/book_list_import_page.dart
 lib/book_list_import.dart
 lib/book_navigation.dart
 lib/book_open_monitor.dart
@@ -867,6 +867,7 @@ lib/replace_rules/replace_rule_store.dart
 lib/replace_rules/replace_rule.dart
 lib/replace_rules/replace_rules_page.dart
 lib/route_identity.dart
+lib/rule_list_page.dart
 lib/s3_book_documents.dart
 lib/scroll_edge_blur.dart
 lib/services/fanqie_core_service.dart

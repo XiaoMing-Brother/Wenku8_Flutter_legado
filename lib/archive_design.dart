@@ -5,6 +5,7 @@ import 'app_language.dart';
 
 import 'archive_motion.dart';
 import 'library_reflow.dart';
+import 'modern_theme.dart';
 import 'ui_skin.dart';
 
 /// The archive vocabulary is foreground geometry, not another filter layer.
@@ -102,13 +103,15 @@ class ArchiveMasthead extends StatelessWidget {
                     AppText(
                       title,
                       maxLines: 1,
-                      style: TextStyle(
-                        fontSize: modern ? 26 : 23,
-                        height: 1.18,
-                        fontWeight: modern ? FontWeight.w600 : FontWeight.w800,
-                        letterSpacing: modern ? -.5 : -.7,
-                        shadows: [],
-                      ),
+                      style: modern
+                          ? ModernTypography.masthead
+                          : TextStyle(
+                              fontSize: tokens.mastheadSize,
+                              height: 1.18,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -.7,
+                              shadows: [],
+                            ),
                     ),
                     if (tokens.showArchiveCodes) ...[
                       const SizedBox(height: 3),
@@ -176,11 +179,13 @@ class ArchiveSection extends StatelessWidget {
     required this.code,
     this.subtitle = '',
     this.centeredTitle = false,
+    this.centeredTitleStyle,
   });
   final String title;
   final String code;
   final String subtitle;
   final bool centeredTitle;
+  final TextStyle? centeredTitleStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -188,7 +193,13 @@ class ArchiveSection extends StatelessWidget {
       return Center(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: AppText(title, style: Theme.of(context).textTheme.titleMedium),
+          child: AppText(
+            title,
+            textAlign: TextAlign.center,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.merge(centeredTitleStyle),
+          ),
         ),
       );
     }
@@ -201,22 +212,12 @@ class ArchiveSection extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              AppText(
-                title,
-                style: const TextStyle(
-                  fontSize: 16,
-                  height: 1.3,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: -.1,
-                ),
-              ),
+              AppText(title, style: ModernTypography.sectionTitle),
               if (subtitle.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 AppText(
                   subtitle,
-                  style: TextStyle(
-                    fontSize: 12,
-                    height: 1.5,
+                  style: ModernTypography.sectionSubtitle.copyWith(
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
@@ -320,10 +321,12 @@ class ArchiveRouteTitle extends StatelessWidget {
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  fontSize: tokens.modern ? 16 : 14,
-                ),
+                style: tokens.modern
+                    ? ModernTypography.routeTitle
+                    : TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: tokens.routeTitleSize,
+                      ),
               ),
               if (tokens.showArchiveCodes) ...[
                 const SizedBox(height: 3),

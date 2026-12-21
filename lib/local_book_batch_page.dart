@@ -150,6 +150,8 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
       height: DockLayout.heightOf(context),
       iconSize: DockLayout.iconSize,
       fontSize: DockLayout.labelFontSize,
+      floatingDock: true,
+      tonal: true,
       onPressed: _busy || selected.isEmpty ? null : () => _move(selected),
     );
     final remove = GlassPillButton(
@@ -159,6 +161,7 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
       height: DockLayout.heightOf(context),
       iconSize: DockLayout.iconSize,
       fontSize: DockLayout.labelFontSize,
+      floatingDock: true,
       onPressed: _busy || selected.isEmpty ? null : () => _remove(selected),
     );
     return ControlMaterialScope.chrome(
@@ -420,12 +423,7 @@ class _LocalBookBatchPageState extends State<LocalBookBatchPage> {
                                     ),
                                   ),
                                   const SizedBox(width: 8),
-                                  ArchiveIcon(
-                                    chosen
-                                        ? CupertinoIcons.checkmark_circle_fill
-                                        : CupertinoIcons.circle,
-                                    size: 23,
-                                  ),
+                                  ArchiveSelectionMark(selected: chosen),
                                 ],
                               ),
                             ),

@@ -450,7 +450,9 @@ class _LiquidGlassSegmentedState extends State<LiquidGlassSegmented>
                         enabled: !widget.disabledIndices.contains(i),
                         child: InkWell(
                           splashColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
+                          highlightColor: _labelColor(
+                            i,
+                          ).withValues(alpha: .12),
                           hoverColor: Colors.transparent,
                           focusColor: _labelColor(i).withValues(alpha: .08),
                           borderRadius: BorderRadius.circular(cellH / 2),

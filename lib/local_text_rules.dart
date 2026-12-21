@@ -140,17 +140,19 @@ void _ruleWorker((SendPort, Map<String, Object>) job) {
       : defaultLocalVolumeRule;
   final volume = volumeText.isEmpty ? null : compileTxtTocRegExp(volumeText);
   int classify(String line) {
-    if (line.trim().isEmpty || line.trim().length > 90) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || (!options.customToc && trimmed.length > 90)) {
       return localHeadingNone;
     }
     final candidate = options.customToc
         ? '\n$line'
         : defaultLocalHeadingCandidate(line);
-    return volume?.hasMatch(candidate) == true
+    final match = chapter.firstMatch(candidate);
+    final title = match?.group(0) ?? '';
+    if (title.trim().isEmpty) return localHeadingNone;
+    return volume?.hasMatch(title) == true
         ? localHeadingVolume
-        : chapter.hasMatch(candidate)
-        ? localHeadingChapter
-        : localHeadingNone;
+        : localHeadingChapter;
   }
 
   final requests = ReceivePort();

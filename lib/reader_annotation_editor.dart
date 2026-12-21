@@ -144,6 +144,7 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
         context,
         title: '放弃未保存的批注？',
         message: '已保存的书签和标记不会改变。',
+        destructive: true,
         confirmLabel: '放弃修改',
         reduceMotion: widget.state.reduceMotion,
       );
@@ -379,6 +380,7 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
           context,
           title: '删除${mark.kindLabel}？',
           message: '这条${mark.kindLabel}与批注会从本机移除，原书和阅读进度不会改变。',
+          destructive: true,
           confirmLabel: '删除${mark.kindLabel}',
           reduceMotion: widget.state.reduceMotion,
         )) {

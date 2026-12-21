@@ -23,6 +23,10 @@ class PendingBook {
     this.originName = '',
     this.bookUrl = '',
     required this.addedAt,
+    this.lastChapter,
+    this.lastCharOffset = 0,
+    this.lastReadAt = 0,
+    this.lastChapterTitle = '',
   });
 
   final int id;
@@ -34,6 +38,10 @@ class PendingBook {
   final String originName;
   final String bookUrl;
   final int addedAt;
+  final int? lastChapter;
+  final int lastCharOffset;
+  final int lastReadAt;
+  final String lastChapterTitle;
 
   factory PendingBook.fromNovel(Novel novel, {required int addedAt}) {
     final source = novel.source;
@@ -60,7 +68,9 @@ class PendingBook {
       genre: '待匹配',
       summary: '',
       colors: const [Color(0xFF202020), Color(0xFF333333)],
-      coverUrl: customCoverUrl.isNotEmpty ? customCoverUrl : (coverUrl.isEmpty ? null : coverUrl),
+      coverUrl: customCoverUrl.isNotEmpty
+          ? customCoverUrl
+          : (coverUrl.isEmpty ? null : coverUrl),
       source: hasCoordinates
           ? BookSourceRef(
               sourceKey: origin,
@@ -85,6 +95,10 @@ class PendingBook {
     if (originName.isNotEmpty) 'originName': originName,
     if (bookUrl.isNotEmpty) 'bookUrl': bookUrl,
     'addedAt': addedAt,
+    if (lastChapter != null) 'lastChapter': lastChapter,
+    if (lastCharOffset > 0) 'lastCharOffset': lastCharOffset,
+    if (lastReadAt > 0) 'lastReadAt': lastReadAt,
+    if (lastChapterTitle.isNotEmpty) 'lastChapterTitle': lastChapterTitle,
   };
 
   static PendingBook? fromJson(Object? value) {
@@ -106,6 +120,10 @@ class PendingBook {
       originName: _text(value['originName'], 512),
       bookUrl: _text(value['bookUrl'], 4096),
       addedAt: addedAt,
+      lastChapter: _boundedInt(value['lastChapter'], 1000000),
+      lastCharOffset: _boundedInt(value['lastCharOffset'], 100000000) ?? 0,
+      lastReadAt: _boundedInt(value['lastReadAt'], 1000000000000000) ?? 0,
+      lastChapterTitle: _text(value['lastChapterTitle'], 500),
     );
   }
 }
@@ -154,4 +172,10 @@ String _text(Object? value, int max) {
   if (value is! String) return '';
   final text = value.trim();
   return text.length <= max ? text : text.substring(0, max);
+}
+
+int? _boundedInt(Object? value, int max) {
+  if (value is! num) return null;
+  final number = value.toInt();
+  return number < 0 || number > max ? null : number;
 }

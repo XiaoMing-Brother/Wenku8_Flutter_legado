@@ -41,6 +41,8 @@ class LocalBookEditLayout extends StatelessWidget {
       icon: primary ? primaryIcon : secondaryIcon,
       label: primary ? primaryLabel : secondaryLabel,
       onPressed: primary ? onPrimary : onSecondary,
+      floatingDock: true,
+      tonal: !primary,
       height: DockLayout.heightOf(context),
       iconSize: DockLayout.iconSize,
       fontSize: DockLayout.labelFontSize,

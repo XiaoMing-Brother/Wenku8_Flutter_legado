@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'app_ui.dart';
 import 'route_identity.dart';
+import 'ui_skin.dart';
 
 final _routeSlots = Expando<Set<Object>>('novel-route-slots');
 final _explorationOwners = Expando<_ExplorationHistory>('novel-exploration');
@@ -84,6 +85,7 @@ Future<T?> pushNovelPage<T>(
     page,
     reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
     paperFlight: paperFlight,
+    modern: UiSkinTokens.of(context).modern,
   );
   if (history != null) {
     history.routes.add((key: explorationKey!, route: route));
@@ -245,7 +247,9 @@ class _NovelFeedbackNoticeState extends State<NovelFeedbackNotice>
     final milliseconds =
         widget.duration?.inMilliseconds ??
         (widget.onAction == null
-            ? (480 + widget.message.runes.length * 28).clamp(900, 2200)
+            ? UiSkinTokens.of(context).modern
+                  ? 2500
+                  : (480 + widget.message.runes.length * 28).clamp(900, 2200)
             : (widget.message.runes.length / 18).ceil().clamp(4, 7) * 1000);
     _timer = Timer(
       Duration(

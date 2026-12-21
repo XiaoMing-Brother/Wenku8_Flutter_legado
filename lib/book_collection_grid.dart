@@ -6,6 +6,7 @@ import 'book_source_badge.dart';
 import 'catalog.dart';
 import 'local_library_preferences.dart';
 import 'book_grid_density.dart';
+import 'ui_skin.dart';
 
 /// The cover is an uninterrupted reading target; actions live below the title.
 /// Height follows readable text instead of clipping larger accessibility text.
@@ -134,11 +135,13 @@ class BookGridTile extends StatelessWidget {
                   book.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    height: 1.4,
-                  ),
+                  style: UiSkinTokens.of(context).modern
+                      ? ModernTypography.cardTitle
+                      : const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          height: 1.4,
+                        ),
                 ),
               ),
             ],

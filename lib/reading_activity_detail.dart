@@ -111,7 +111,7 @@ class _ActivityHourCounter {
 
   final String date;
   final int hour;
-  final int bookId;
+  int bookId;
   int milliseconds;
   ReadingActivityInstant firstReadingAt;
   ReadingActivityInstant latestReadingAt;
@@ -154,7 +154,7 @@ class _ActivitySessionCounter {
     required this.dayMilliseconds,
   });
   final String id;
-  final int bookId;
+  int bookId;
   final ReadingActivityInstant startedAt;
   ReadingActivityInstant endedAt;
   int milliseconds;
@@ -418,6 +418,48 @@ class _ActivityDetailLedger {
       }
       target.changedFirstOpenedAt();
     }
+  }
+
+  bool remapBook(int from, int to) {
+    if (from == to) return false;
+    var changed = false;
+    for (final source in sources.values) {
+      final movedHours = source.hours.values
+          .where((hour) => hour.bookId == from)
+          .toList();
+      for (final hour in movedHours) {
+        source.hours.remove(hour.key);
+      }
+      for (final hour in movedHours) {
+        hour.bookId = to;
+        final existing = source.hours[hour.key];
+        if (existing == null) {
+          source.hours[hour.key] = hour;
+        } else {
+          existing.milliseconds += hour.milliseconds;
+          existing.includeBounds(hour);
+        }
+        source.changedHour(hour.key);
+        changed = true;
+      }
+      for (final session in source.sessions.values) {
+        if (session.bookId != from) continue;
+        session.bookId = to;
+        source.changedSession(session.id);
+        changed = true;
+      }
+      final firstOpened = source.firstOpenedAt.remove(from);
+      if (firstOpened != null) {
+        source.firstOpenedAt.update(
+          to,
+          (value) => _earliestInstant(value, firstOpened)!,
+          ifAbsent: () => firstOpened,
+        );
+        source.changedFirstOpenedAt();
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   static _ActivityDetailLedger decode(Object? raw) {

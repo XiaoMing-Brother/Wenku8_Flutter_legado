@@ -541,6 +541,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
       context,
       title: '清除 ${cached.length} 本书的缓存？',
       message: '只移除本机缓存的正文与插图，书籍仍留在书架，阅读进度保留。',
+      destructive: true,
       confirmLabel: '清除缓存',
       reduceMotion: state.reduceMotion,
     );
@@ -575,6 +576,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
       message: clearCache
           ? '书籍会从书架移除，同时删除本机缓存的正文与插图；阅读进度与标签保留。'
           : '书籍会从书架移除，缓存与阅读进度保留，之后可以重新加入书架。',
+      destructive: true,
       confirmLabel: clearCache ? '移出并清除缓存' : '移出书架',
       reduceMotion: state.reduceMotion,
     );
@@ -801,6 +803,8 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
       height: DockLayout.heightOf(context),
       iconSize: DockLayout.iconSize,
       fontSize: DockLayout.labelFontSize,
+      floatingDock: true,
+      tonal: true,
       onPressed: _busy || selected.isEmpty ? null : () => _move(selected),
     );
     final remove = GlassPillButton(
@@ -810,6 +814,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
       height: DockLayout.heightOf(context),
       iconSize: DockLayout.iconSize,
       fontSize: DockLayout.labelFontSize,
+      floatingDock: true,
       onPressed: _busy || selected.isEmpty
           ? null
           : () => _remove(selected, clearCache: false),
@@ -894,12 +899,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
               ),
             ),
             const SizedBox(width: 8),
-            ArchiveIcon(
-              chosen
-                  ? CupertinoIcons.checkmark_circle_fill
-                  : CupertinoIcons.circle,
-              size: 23,
-            ),
+            ArchiveSelectionMark(selected: chosen),
           ],
         ),
       ),

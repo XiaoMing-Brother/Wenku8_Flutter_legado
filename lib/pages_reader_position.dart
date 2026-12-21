@@ -179,24 +179,48 @@ extension _ReaderPosition on _ReaderPageState {
   }
 
   bool _alignIosResumeStart(ReadingPosition? position) =>
-      LocalPlatform.ios && position?.paragraphIndex != null;
+      LocalPlatform.ios &&
+      (position?.paragraphIndex != null || position?.legadoCharOffset != null);
 
   ReadingPosition _resolveContentPosition(ReadingPosition position) {
     final content = _currentContent;
     final coordinates = content?.coordinateMap;
     if (content == null) return position;
     var resolved = position;
-    if (coordinates != null && coordinates.accepts(position.contentRevision)) {
+    final importedOffset = position.legadoCharOffset;
+    if (importedOffset != null) {
+      // 换源可能已分配章节 ID。按当前净化后的正文换算一次，跳过本机旧版坐标迁移。
+      final anchor = _legadoAnchor(
+        _unfilteredContent ?? content,
+        importedOffset,
+      );
+      if (anchor == null) return position;
+      final length = content.paragraphs[anchor.paragraph].length;
+      resolved = ReadingPosition.fromJson({
+        ...resolved.toJson(),
+        'paragraphIndex': anchor.paragraph,
+        'textOffset': anchor.offset,
+        'paragraphFraction': length == 0 ? 0 : anchor.offset / length,
+        'legadoCharOffset': null,
+        'legadoChapterTitle': '',
+        'contentRevision': content.revision,
+        'offset': 0,
+        'fraction': 0,
+        'width': 0,
+        'layout': '',
+      });
+    } else if (coordinates != null &&
+        coordinates.accepts(position.contentRevision)) {
       final target = coordinates.resolve(
         paragraphs: content.paragraphs,
-        paragraph: position.paragraphIndex,
-        offset: position.textOffset,
-        paragraphFraction: position.paragraphFraction,
-        fraction: position.fraction,
-        revision: position.contentRevision,
+        paragraph: resolved.paragraphIndex,
+        offset: resolved.textOffset,
+        paragraphFraction: resolved.paragraphFraction,
+        fraction: resolved.fraction,
+        revision: resolved.contentRevision,
       );
       resolved = ReadingPosition.fromJson({
-        ...position.toJson(),
+        ...resolved.toJson(),
         'paragraphIndex': target.paragraph,
         'paragraphFraction': target.fraction,
         'textOffset': target.offset,
@@ -226,6 +250,42 @@ extension _ReaderPosition on _ReaderPageState {
       });
     }
     return resolved;
+  }
+
+  ReaderTextAnchor? _legadoAnchor(ReaderContent content, int offset) {
+    // Legado 按 UTF-16 计数，每段（含末段）带一个换行，原书图片占一个字符。
+    var remaining = math.max(0, offset);
+    int? last;
+    for (final index in content.order) {
+      if (content.inlineOwners.containsKey(index)) continue;
+      last = index;
+      final text = content.paragraphs[index];
+      final image =
+          text.trim() == '[插图]' || readerIllustrationUrl(text) != null;
+      final length = image ? 1 : text.length;
+      if (remaining <= length) {
+        if (image && remaining == 1) {
+          return ReaderTextAnchor(index, text.length);
+        }
+        if (remaining > 0 && remaining < length) {
+          // 与 ReaderSemanticLocation.clampOffset 一致，不能落在代理对中间。
+          final before = text.codeUnitAt(remaining - 1);
+          final current = text.codeUnitAt(remaining);
+          if (before >= 0xD800 &&
+              before <= 0xDBFF &&
+              current >= 0xDC00 &&
+              current <= 0xDFFF) {
+            remaining--;
+          }
+        }
+        return ReaderTextAnchor(index, remaining);
+      }
+      remaining -= length + 1;
+    }
+    // 换源或净化可能缩短正文，越界时停在末段末尾。
+    return last == null
+        ? null
+        : ReaderTextAnchor(last, content.paragraphs[last].length);
   }
 
   void _prepareRestore(ReadingPosition position, {bool alignStart = false}) {

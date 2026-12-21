@@ -366,12 +366,8 @@ class _ReaderTextRangePickerState extends State<ReaderTextRangePicker> {
               ),
             ),
             const SizedBox(width: 8),
-            TextButton(
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 44),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+            GlassTextButton(
+              compact: true,
               onPressed: () => setState(() {
                 _extend = !_extend;
                 _anchor = _extend ? _range : null;
@@ -458,12 +454,8 @@ class _ReaderTextRangePickerState extends State<ReaderTextRangePicker> {
                 ),
               ),
             ),
-            TextButton(
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 40),
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
+            GlassTextButton(
+              compact: true,
               onPressed: _range == null
                   ? null
                   : () => setState(() {

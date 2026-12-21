@@ -12,6 +12,7 @@ import 'reading_widget_reference.dart';
 import 'reading_widget_skin.dart';
 import 'reading_widget_skin_picker.dart';
 import 'reading_widget_cards.dart';
+import 'ui_skin.dart';
 
 class ReadingWidgetSettingsPage extends StatefulWidget {
   const ReadingWidgetSettingsPage({
@@ -380,10 +381,12 @@ class _ReadingWidgetSettingsPageState extends State<ReadingWidgetCardEditor> {
                               _controller.dailyGoalMinutes,
                               _controller.snapshot.verifiedTodaySeconds,
                             ),
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: UiSkinTokens.of(context).modern
+                          ? ModernTypography.settingTitle
+                          : const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
                     ),
                     const SizedBox(height: 10),
                     Wrap(
@@ -435,12 +438,14 @@ class _ReadingWidgetSettingsPageState extends State<ReadingWidgetCardEditor> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const AppText(
+                          AppText(
                             '显示书籍信息',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
+                            style: UiSkinTokens.of(context).modern
+                                ? ModernTypography.settingTitle
+                                : const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                           ),
                           const SizedBox(height: 6),
                           AppText('在桌面显示书名与章节', style: _supporting),

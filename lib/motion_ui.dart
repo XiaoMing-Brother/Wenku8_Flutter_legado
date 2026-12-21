@@ -16,6 +16,21 @@ export 'loading_handoff.dart';
 /// The paper flight/reveal are choreographed sequences, not repeating effects.
 abstract final class NovelMotion {
   static const contact = Duration(milliseconds: 120);
+  static const pageIn = Duration(milliseconds: 220);
+  static const pageOut = Duration(milliseconds: 180);
+  static const menuIn = Duration(milliseconds: 200);
+  static const menuOut = Duration(milliseconds: 150);
+  static const press = Duration(milliseconds: 150);
+  static const panelExpand = SpringDescription(
+    mass: 1,
+    stiffness: 260,
+    damping: 26,
+  );
+  static const panelCollapse = SpringDescription(
+    mass: 1,
+    stiffness: 530,
+    damping: 46,
+  );
   static const enter = Duration(milliseconds: 420);
   static const exit = Duration(milliseconds: 320);
   static const coverFlight = Duration(milliseconds: 1000);
@@ -1137,7 +1152,9 @@ class GlassMenuContentsRender extends RenderBox
 
 /// Menus morph their live material; sheets retain their existing entrance.
 class GlassOverlayTransition extends StatelessWidget {
+  final bool springSheet;
   const GlassOverlayTransition({
+    this.springSheet = false,
     super.key,
     required this.animation,
     required this.kind,
@@ -1156,6 +1173,23 @@ class GlassOverlayTransition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (reduceMotion || MediaQuery.disableAnimationsOf(context)) return child;
+    if (springSheet) {
+      final clearance = MediaQuery.viewPaddingOf(context).bottom + 36;
+      return AnimatedBuilder(
+        animation: animation,
+        child: RepaintBoundary(child: child),
+        builder: (context, panel) {
+          final remaining = 1 - animation.value;
+          return Transform.translate(
+            offset: Offset(0, clearance * remaining),
+            child: FractionalTranslation(
+              translation: Offset(0, remaining),
+              child: panel,
+            ),
+          );
+        },
+      );
+    }
     if (kind == GlassOverlayKind.menu) {
       assert(anchor != null);
       return GlassMenuStretch(

@@ -296,6 +296,7 @@ class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
     if (!await confirmNovelAction(
       context,
       title: '删除图集？',
+      destructive: true,
       confirmLabel: '删除图集',
       reduceMotion: widget.reduceMotion,
       message:

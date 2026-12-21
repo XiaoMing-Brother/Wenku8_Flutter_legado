@@ -20,6 +20,12 @@ class BookListEntry {
     this.originName = '',
     this.coverUrl = '',
     this.customCoverUrl = '',
+    this.durChapterIndex,
+    this.durChapterPos = 0,
+    this.durChapterTime = 0,
+    this.totalChapterNum = 0,
+    this.durChapterTitle = '',
+    this.legadoGroup = 0,
   });
 
   final String title;
@@ -30,6 +36,14 @@ class BookListEntry {
   final String originName;
   final String coverUrl;
   final String customCoverUrl;
+  final int? durChapterIndex;
+  final int durChapterPos;
+  final int durChapterTime;
+  final int totalChapterNum;
+  final String durChapterTitle;
+
+  /// Legado `Book.group`：各分组 `groupId` 组成的位掩码，0 表示未分组。
+  final int legadoGroup;
 }
 
 class BookListDocument {
@@ -186,6 +200,16 @@ BookListDocument parseBookList(String input) {
           4096,
         ),
         customCoverUrl: BookSourceRef.webCover(item['customCoverUrl']),
+        durChapterIndex: _boundedInt(item['durChapterIndex'], 1000000),
+        durChapterPos: _boundedInt(item['durChapterPos'], 100000000) ?? 0,
+        durChapterTime:
+            _boundedInt(item['durChapterTime'], 1000000000000000) ?? 0,
+        totalChapterNum: _boundedInt(item['totalChapterNum'], 1000000) ?? 0,
+        durChapterTitle: _bounded(_text(item, const ['durChapterTitle']), 500),
+        legadoGroup:
+            _boundedInt(item['group'], 0x7fffffffffffffff) ??
+            _boundedInt(item['groupId'], 0x7fffffffffffffff) ??
+            0,
       ),
     );
   }
@@ -240,3 +264,9 @@ String _bounded(String value, int limit) =>
 
 String _boundedOrEmpty(String value, int limit) =>
     value.length <= limit ? value : '';
+
+int? _boundedInt(Object? value, int max) {
+  if (value is! num) return null;
+  final number = value.toInt();
+  return number < 0 || number > max ? null : number;
+}

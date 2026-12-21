@@ -328,6 +328,7 @@ class _LanReadingPageState extends State<LanReadingPage> {
                                       context,
                                       title: '删除所有局域网配对？',
                                       message: '阅读记录保留，旧配对与连接码失效。',
+                                      destructive: true,
                                       confirmLabel: '删除配对',
                                       reduceMotion: widget.reduceMotion,
                                     )) {

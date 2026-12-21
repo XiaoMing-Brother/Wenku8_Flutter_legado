@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
-import '../app_search_field.dart';
 import '../app_ui.dart';
 import '../book_documents.dart';
 import '../feature_pages.dart';
+import '../rule_list_page.dart';
 import 'txt_toc_rule.dart';
 import 'txt_toc_rule_engine.dart';
 import 'txt_toc_rule_store.dart';
@@ -108,6 +108,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
       context,
       title: '删除 TXT 目录规则？',
       message: '「${rule.displayName}」将从本机规则库中移除，已导入书籍的目录不会被重写。',
+      destructive: true,
       confirmLabel: '删除 TXT 目录规则',
       reduceMotion: widget.reduceMotion,
     );
@@ -216,75 +217,37 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ArchiveFeaturePage(
-    title: widget.pickMode ? '选择目录规则' : 'TXT 目录规则',
-    code: 'READER / TXT CONTENTS',
-    actions: widget.pickMode
-        ? const []
-        : [
-            GlassMenuAnchor(
-              child: Builder(
-                builder: (anchor) => GlassIconButton(
-                  key: const ValueKey('txt-toc-rule-actions'),
-                  icon: CupertinoIcons.ellipsis,
-                  label: 'TXT 目录规则操作',
-                  onPressed: () => _openActions(anchor),
-                ),
-              ),
-            ),
-          ],
-    child: AnimatedBuilder(
-      animation: _store,
-      builder: (context, _) => Padding(
-        padding: featurePadding(context).copyWith(bottom: 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AppSearchField(
-              inputKey: const ValueKey('txt-toc-rule-search'),
-              controller: _query,
-              hint: '搜索规则名称、表达式或示例',
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 4),
-            _toolbar(context),
-            if (_error != null) FeatureError(_error),
-            const SizedBox(height: 6),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : _visibleRules.isEmpty
-                  ? _empty(context)
-                  : widget.pickMode
-                  ? ListView.builder(
-                      key: const ValueKey('txt-toc-rule-pick-list'),
-                      padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(context).bottom + 32,
-                      ),
-                      itemCount: _visibleRules.length,
-                      itemBuilder: (context, index) =>
-                          _ruleTile(context, _visibleRules[index], index),
-                    )
-                  : ReorderableListView.builder(
-                      key: const ValueKey('txt-toc-rule-list'),
-                      buildDefaultDragHandles: false,
-                      padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(context).bottom + 32,
-                      ),
-                      itemCount: _visibleRules.length,
-                      onReorder: (from, to) => _reorder(from, to),
-                      proxyDecorator: (child, _, _) => Material(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: child,
-                      ),
-                      itemBuilder: (context, index) =>
-                          _ruleTile(context, _visibleRules[index], index),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _store,
+    builder: (context, _) {
+      final visible = _visibleRules;
+      return RuleListPage(
+        id: 'txt-toc-rule',
+        title: widget.pickMode ? '选择目录规则' : 'TXT 目录规则',
+        code: 'READER / TXT CONTENTS',
+        menuLabel: 'TXT 目录规则操作',
+        reduceMotion: widget.reduceMotion,
+        query: _query,
+        hint: '搜索规则名称、表达式或示例',
+        onChanged: (_) => setState(() {}),
+        status: _toolbar(context),
+        error: _error,
+        loading: _loading,
+        empty: _empty(context),
+        itemCount: visible.length,
+        itemBuilder: (context, index) =>
+            _ruleTile(context, visible[index], index),
+        onReorder: _reorder,
+        onAdd: _edit,
+        onTest: _test,
+        onExport: _export,
+        onPaste: _importFromClipboard,
+        onFile: _importFromFile,
+        pickMode: widget.pickMode,
+        builtinLabel: '导入 Legado 内置规则',
+        onBuiltin: _importBuiltIn,
+      );
+    },
   );
 
   Widget _toolbar(BuildContext context) {
@@ -330,70 +293,6 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
     }
   }
 
-  Future<void> _openActions(BuildContext anchor) async {
-    final action = await showGlassMenu<String>(
-      context: anchor,
-      reduceMotion: widget.reduceMotion,
-      builder: (menu) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GlassMenuItem(
-            label: '新建规则',
-            icon: CupertinoIcons.add,
-            order: 0,
-            onPressed: () => Navigator.pop(menu, 'add'),
-          ),
-          GlassMenuItem(
-            label: '从剪贴板导入',
-            icon: CupertinoIcons.doc_on_clipboard,
-            order: 1,
-            onPressed: () => Navigator.pop(menu, 'paste'),
-          ),
-          GlassMenuItem(
-            label: '从文件导入',
-            icon: CupertinoIcons.folder,
-            order: 2,
-            onPressed: () => Navigator.pop(menu, 'file'),
-          ),
-          GlassMenuItem(
-            label: '导入 Legado 内置规则',
-            icon: CupertinoIcons.tray_arrow_down,
-            order: 3,
-            onPressed: () => Navigator.pop(menu, 'builtin'),
-          ),
-          GlassMenuItem(
-            label: '导出全部规则',
-            icon: CupertinoIcons.square_arrow_up,
-            order: 4,
-            onPressed: () => Navigator.pop(menu, 'export'),
-          ),
-          GlassMenuItem(
-            label: '测试规则',
-            icon: CupertinoIcons.play_rectangle,
-            order: 5,
-            onPressed: () => Navigator.pop(menu, 'test'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'add':
-        await _edit();
-      case 'paste':
-        await _importFromClipboard();
-      case 'file':
-        await _importFromFile();
-      case 'builtin':
-        await _importBuiltIn();
-      case 'export':
-        await _export();
-      case 'test':
-        await _test();
-    }
-  }
-
   Widget _ruleTile(BuildContext context, TxtTocRule rule, int index) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final patternError = txtTocRulePatternError(rule);
@@ -423,7 +322,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
                   rule.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: appListTitleStyle(context),
                 ),
                 const SizedBox(height: 5),
                 Tooltip(
@@ -432,7 +331,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
                     details,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                    style: appListDetailStyle(context, color: muted),
                   ),
                 ),
                 if (error != null)

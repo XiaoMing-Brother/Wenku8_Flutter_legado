@@ -6,10 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
-import '../app_search_field.dart';
 import '../app_ui.dart';
 import '../book_documents.dart';
 import '../feature_pages.dart';
+import '../rule_list_page.dart';
 import 'dict_rule.dart';
 import 'dict_rule_store.dart';
 
@@ -95,6 +95,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
       context,
       title: '删除字典规则？',
       message: '「${rule.name}」将从本机规则库中移除，不影响已导入的离线词典。',
+      destructive: true,
       confirmLabel: '删除字典规则',
       reduceMotion: widget.reduceMotion,
     );
@@ -183,63 +184,36 @@ class _DictRulesPageState extends State<DictRulesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ArchiveFeaturePage(
-    title: '字典规则',
-    code: 'READER / ONLINE DICTIONARIES',
-    actions: [
-      GlassMenuAnchor(
-        child: Builder(
-          builder: (anchor) => GlassIconButton(
-            key: const ValueKey('dict-rule-actions'),
-            icon: CupertinoIcons.ellipsis,
-            label: '字典规则操作',
-            onPressed: () => _openActions(anchor),
-          ),
-        ),
-      ),
-    ],
-    child: AnimatedBuilder(
-      animation: _store,
-      builder: (context, _) => Padding(
-        padding: featurePadding(context).copyWith(bottom: 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AppSearchField(
-              inputKey: const ValueKey('dict-rule-search'),
-              controller: _query,
-              hint: '搜索字典名称、查询地址或提取规则',
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 4),
-            _toolbar(context),
-            if (_error != null) FeatureError(_error),
-            const SizedBox(height: 6),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : _visibleRules.isEmpty
-                  ? _empty(context)
-                  : ReorderableListView.builder(
-                      key: const ValueKey('dict-rule-list'),
-                      buildDefaultDragHandles: false,
-                      padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(context).bottom + 32,
-                      ),
-                      itemCount: _visibleRules.length,
-                      onReorder: (from, to) => _reorder(from, to),
-                      proxyDecorator: (child, _, _) => Material(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: child,
-                      ),
-                      itemBuilder: (context, index) =>
-                          _ruleTile(context, _visibleRules[index], index),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    ),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _store,
+    builder: (context, _) {
+      final visible = _visibleRules;
+      return RuleListPage(
+        id: 'dict-rule',
+        title: '字典规则',
+        code: 'READER / ONLINE DICTIONARIES',
+        menuLabel: '字典规则操作',
+        reduceMotion: widget.reduceMotion,
+        query: _query,
+        hint: '搜索字典名称、查询地址或提取规则',
+        onChanged: (_) => setState(() {}),
+        status: _toolbar(context),
+        showStatus: !_store.engineAvailable,
+        error: _error,
+        loading: _loading,
+        empty: _empty(context),
+        itemCount: visible.length,
+        itemBuilder: (context, index) =>
+            _ruleTile(context, visible[index], index),
+        onReorder: _reorder,
+        onAdd: _edit,
+        onTest: _test,
+        onExport: _export,
+        onPaste: _importFromClipboard,
+        onFile: _importFromFile,
+        testLabel: '测试查询',
+      );
+    },
   );
 
   Widget _toolbar(BuildContext context) {
@@ -247,7 +221,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
     final enabled = _store.rules.where((rule) => rule.enabled).length;
     final status = _store.engineAvailable
         ? '${_store.rules.length} 条规则 · $enabled 条启用 · 选中正文后可在线查询'
-        : '${_store.rules.length} 条规则 · 当前构建仅支持离线词典';
+        : '当前构建仅支持离线词典';
     return SizedBox(
       height: 46,
       child: Row(
@@ -286,62 +260,6 @@ class _DictRulesPageState extends State<DictRulesPage> {
     }
   }
 
-  Future<void> _openActions(BuildContext anchor) async {
-    final action = await showGlassMenu<String>(
-      context: anchor,
-      reduceMotion: widget.reduceMotion,
-      builder: (menu) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GlassMenuItem(
-            label: '新建规则',
-            icon: CupertinoIcons.add,
-            order: 0,
-            onPressed: () => Navigator.pop(menu, 'add'),
-          ),
-          GlassMenuItem(
-            label: '从剪贴板导入',
-            icon: CupertinoIcons.doc_on_clipboard,
-            order: 1,
-            onPressed: () => Navigator.pop(menu, 'paste'),
-          ),
-          GlassMenuItem(
-            label: '从文件导入',
-            icon: CupertinoIcons.folder,
-            order: 2,
-            onPressed: () => Navigator.pop(menu, 'file'),
-          ),
-          GlassMenuItem(
-            label: '导出全部规则',
-            icon: CupertinoIcons.square_arrow_up,
-            order: 3,
-            onPressed: () => Navigator.pop(menu, 'export'),
-          ),
-          GlassMenuItem(
-            label: '测试查询',
-            icon: CupertinoIcons.play_rectangle,
-            order: 4,
-            onPressed: () => Navigator.pop(menu, 'test'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'add':
-        await _edit();
-      case 'paste':
-        await _importFromClipboard();
-      case 'file':
-        await _importFromFile();
-      case 'export':
-        await _export();
-      case 'test':
-        await _test();
-    }
-  }
-
   Widget _ruleTile(BuildContext context, DictRule rule, int index) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unsupported = rule.validationError != null;
@@ -367,7 +285,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
                     rule.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
+                    style: appListTitleStyle(context),
                   ),
                   const SizedBox(height: 5),
                   Tooltip(
@@ -376,7 +294,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
                       details,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                      style: appListDetailStyle(context, color: muted),
                     ),
                   ),
                   if (unsupported)

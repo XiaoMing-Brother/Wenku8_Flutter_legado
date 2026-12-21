@@ -454,6 +454,7 @@ extension _DetailManage on _DetailPageState {
       title: '删除离线缓存？',
       message:
           '「${novel.title}」的离线正文、插图与目录缓存$size会从本机移除，书架、阅读进度和书签保留，也不需要重新导入书籍。正在进行的缓存会同时停止。',
+      destructive: true,
       confirmLabel: '删除离线缓存',
       reduceMotion: _reduceMotion,
     );

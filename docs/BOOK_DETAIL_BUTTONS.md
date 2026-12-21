@@ -15,7 +15,7 @@
 | 更多 | 顶栏溢出，含 20 项 | 顶栏单入口，15 项 | `detail-actions` |
 | 忙碌态 | 菜单保持可用 | 转圈可点并给提示 | `detail-busy` |
 | 主阅读 | FAB「阅读」，label 固定 | Dock 主按钮，label 随状态 | `detail-read-button` |
-| 书架 | 三态 + 长按分组 + 已入架走删除 sheet | 三态 + 长按分类 + 已入架走确认 | `detail-shelf-button` |
+| 书架 | 三态 + 长按分组 + 已入架走删除 sheet | 两态 + 长按分类 + 已入架走确认；已有副本时隐藏 | `detail-shelf-button` |
 | 换源 | 主体常驻卡 | 动作行 + 菜单 | `detail-quick-source` |
 | 阅读记录 | 主体常驻卡 + sheet | 动作行 + 菜单 + sheet | `detail-quick-read-record` |
 | 缓存 | 目录页 / 阅读页 | 动作行 + 菜单 + 卷行 | `detail-quick-cache` |
@@ -33,8 +33,8 @@
 
 1. **已入架不再直接移出**：先问是否保留缓存，再 `confirmNovelAction` 二次确认；移除后给「撤销」，
    状态回滚依赖 `state.shelfRevision`。对应 legado `ShelfDeleteSheet` 的确认语义，弹层与文案遵循 `AGENTS.md`。
-2. **书架按钮三态**：未入架（bookmark）/ 已入架（bookmark_fill）/ 存同名副本（shuffle + `加入书架（已有副本）`），
-   副本判定为同书名同作者、非本地书、不同 id。
+2. **书架按钮两态**：未入架（bookmark）/ 已入架（bookmark_fill）。副本判定为同书名同作者、非本地书、不同 id；
+   书架已有副本时隐藏加入按钮，底部只保留铺满整行的阅读按钮。详情页两个动作始终同一行，不再自动竖排。
 3. **加入后的两段引导**：「点击移出」→「长按分类」各停 1.4 秒，对应 legado `awaitingShelfAddition` 序列。
 4. **长按书架按钮 = 分类**，与 legado「长按卡片进分组」一致；分类仍保留菜单入口。
 5. **阅读记录**：新增 `lib/book_read_record_sheet.dart`，按 `ReadingActivityStore.daysForBook` /

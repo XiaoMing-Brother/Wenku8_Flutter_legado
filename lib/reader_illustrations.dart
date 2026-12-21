@@ -12,6 +12,7 @@ import 'local_platform.dart';
 import 'legacy_transport.dart';
 import 'local_book_media.dart';
 import 'local_image_layout.dart';
+import 'feature_pages.dart';
 import 'gallery_save_button.dart';
 
 typedef IllustrationRequest = Future<Uint8List> Function(String url);
@@ -937,7 +938,7 @@ class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ArchiveFeaturePage.immersive(
     bottomNavigationBar: LocalPlatform.harmony
         ? ColoredBox(
             color: Theme.of(context).colorScheme.surface,
@@ -951,52 +952,51 @@ class _ReaderIllustrationGalleryState extends State<ReaderIllustrationGallery> {
             ),
           )
         : null,
-    body: Atmosphere(
-      child: GlassHeaderLayout(
-        header: ArchiveHeaderBar(
-          leading: GlassIconButton(
-            icon: CupertinoIcons.back,
-            label: '返回',
-            onPressed: () => Navigator.pop(context),
-          ),
-          title: ArchiveRouteTitle(
-            title: widget.title,
-            code: 'READER / ILLUSTRATION',
-          ),
-          actions: [if (!LocalPlatform.harmony) _saveButton(context)],
-        ),
-        body: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _closeFromCanvas,
-          child: PageView.builder(
-            key: const ValueKey('book-image-canvas'),
-            controller: _pages,
-            // InteractiveViewer owns both contacts from the first finger.
-            // Its one-finger callbacks drive this PageView, so a small drift
-            // before the second finger arrives cannot steal the pinch arena.
-            physics: const NeverScrollableScrollPhysics(),
-            // A drag activity ignores new pointers in its child subtree. Keep
-            // paging under the image's recognizer so a second finger can land.
-            pageSnapping: false,
-            itemCount: widget.urls.length,
-            onPageChanged: (page) => setState(() {
-              _page = page;
-            }),
-            itemBuilder: (context, index) => _ZoomableBookImage(
-              key: ValueKey((widget.urls[index], index)),
-              onDragStart: _dragStart,
-              onDragUpdate: _dragUpdate,
-              onDragEnd: _dragEnd,
-              onDragCancel: _dragCancel,
-              onClose: _closeFromCanvas,
-              builder: (detailResolution) => SizedBox.expand(
-                child: ReaderIllustration(
-                  url: widget.urls[index],
-                  cache: widget.cache,
-                  fullScreen: true,
-                  detailResolution: detailResolution,
-                ),
-              ),
+    header: ArchiveHeaderBar(
+      leading: GlassIconButton(
+        icon: CupertinoIcons.back,
+        label: '返回',
+        onPressed: () => Navigator.pop(context),
+      ),
+      title: ArchiveRouteTitle(
+        title: widget.title,
+        code: 'READER / ILLUSTRATION',
+      ),
+      actions: [
+        if (!LocalPlatform.harmony)
+          GlassMenuAnchor(child: _saveButton(context)),
+      ],
+    ),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _closeFromCanvas,
+      child: PageView.builder(
+        key: const ValueKey('book-image-canvas'),
+        controller: _pages,
+        // InteractiveViewer owns both contacts from the first finger.
+        // Its one-finger callbacks drive this PageView, so a small drift
+        // before the second finger arrives cannot steal the pinch arena.
+        physics: const NeverScrollableScrollPhysics(),
+        // A drag activity ignores new pointers in its child subtree. Keep
+        // paging under the image's recognizer so a second finger can land.
+        pageSnapping: false,
+        itemCount: widget.urls.length,
+        onPageChanged: (page) => setState(() {
+          _page = page;
+        }),
+        itemBuilder: (context, index) => _ZoomableBookImage(
+          key: ValueKey((widget.urls[index], index)),
+          onDragStart: _dragStart,
+          onDragUpdate: _dragUpdate,
+          onDragEnd: _dragEnd,
+          onDragCancel: _dragCancel,
+          onClose: _closeFromCanvas,
+          builder: (detailResolution) => SizedBox.expand(
+            child: ReaderIllustration(
+              url: widget.urls[index],
+              cache: widget.cache,
+              fullScreen: true,
+              detailResolution: detailResolution,
             ),
           ),
         ),

@@ -59,6 +59,8 @@ class ReadingPosition {
     this.typeface = 'system',
     this.layout = '',
     this.contentRevision = '',
+    this.legadoCharOffset,
+    this.legadoChapterTitle = '',
   });
   final int chapter;
   final int chapterId;
@@ -78,6 +80,12 @@ class ReadingPosition {
   final String layout;
   final String contentRevision;
 
+  /// Legado 章节正文中的字符偏移；只用于首次恢复时换算成本机段落坐标。
+  final int? legadoCharOffset;
+  final String legadoChapterTitle;
+  bool get _hasLegadoPosition =>
+      legadoCharOffset != null || legadoChapterTitle.isNotEmpty;
+
   Map<String, Object> toJson() => {
     'chapter': chapter,
     'chapterId': chapterId,
@@ -94,6 +102,8 @@ class ReadingPosition {
     'typeface': typeface,
     if (layout.isNotEmpty) 'layout': layout,
     if (contentRevision.isNotEmpty) 'contentRevision': contentRevision,
+    'legadoCharOffset': ?legadoCharOffset,
+    if (legadoChapterTitle.isNotEmpty) 'legadoChapterTitle': legadoChapterTitle,
   };
 
   factory ReadingPosition.fromJson(Map<String, dynamic> value) {
@@ -128,6 +138,17 @@ class ReadingPosition {
       layout: value['layout'] is String ? value['layout'] : '',
       contentRevision: value['contentRevision'] is String
           ? value['contentRevision']
+          : '',
+      legadoCharOffset:
+          value['legadoCharOffset'] is int &&
+              value['legadoCharOffset'] >= 0 &&
+              value['legadoCharOffset'] <= 100000000
+          ? value['legadoCharOffset']
+          : null,
+      legadoChapterTitle: value['legadoChapterTitle'] is String
+          ? (value['legadoChapterTitle'] as String).length <= 500
+                ? value['legadoChapterTitle']
+                : ''
           : '',
     );
   }
@@ -349,7 +370,10 @@ class LibraryState extends ChangeNotifier {
     if (_prefs.get(pendingBooksPreferenceKey) case final String record) {
       try {
         for (final pending in decodePendingBooks(record)) {
-          if (!_shelf.contains(pending.id)) continue;
+          final hasReadingRecord =
+              _prefs.get('reading_position_${pending.id}') != null ||
+              _prefs.get('chapter_${pending.id}') != null;
+          if (!_shelf.contains(pending.id) && !hasReadingRecord) continue;
           _pendingBooks[pending.id] = pending;
           _known[pending.id] = pending.toNovel();
           _added.putIfAbsent(pending.id, () => pending.addedAt);
@@ -1224,6 +1248,16 @@ class LibraryState extends ChangeNotifier {
       );
       return index < 0 ? null : index;
     }
+    if (position.chapterId == 0 &&
+        position._hasLegadoPosition &&
+        novel.chapters.isNotEmpty) {
+      return _legadoChapterIndex(
+            novel.chapters,
+            position.legadoChapterTitle,
+            position.chapter,
+          ) ??
+          position.chapter.clamp(0, novel.chapters.length - 1);
+    }
     return position.chapter >= 0 && position.chapter < novel.chapters.length
         ? position.chapter
         : null;
@@ -1308,9 +1342,10 @@ class LibraryState extends ChangeNotifier {
         incoming.add(query);
       }
       if (incoming.isEmpty) return;
-      final next = [..._recentSearches, ...incoming]
-          .take(12)
-          .toList(growable: false);
+      final next = [
+        ..._recentSearches,
+        ...incoming,
+      ].take(12).toList(growable: false);
       await writeLibraryPreference(_prefs, 'recentSearches', next);
       _recentSearches = next;
       written = incoming.length;
@@ -1929,7 +1964,8 @@ class LibraryState extends ChangeNotifier {
 
   int chapterForNovel(Novel novel) {
     final position = _positions[novel.id];
-    if (position != null && position.chapterId > 0) {
+    if (position != null &&
+        (position.chapterId > 0 || position._hasLegadoPosition)) {
       final index = chapterForPosition(novel, position);
       if (index != null) return index;
     }
@@ -2640,6 +2676,78 @@ class LibraryState extends ChangeNotifier {
     return added;
   }
 
+  /// 只保存阅读历史里的待匹配书目，不把它加入书架。
+  Future<int> addPendingHistoryBooks(Iterable<PendingBook> values) async {
+    final candidates = <int, PendingBook>{};
+    for (final book in values) {
+      if (!isPendingBook(book.id)) continue;
+      if (_pendingBooks.containsKey(book.id) || _shelf.contains(book.id)) {
+        continue;
+      }
+      candidates[book.id] = book;
+    }
+    if (candidates.isEmpty) return 0;
+    if (_restoreBarrier case final barrier?) {
+      await barrier.future;
+      return addPendingHistoryBooks(candidates.values);
+    }
+    var added = 0;
+    await _queuePositionWrite(() async {
+      final merged = {..._pendingBooks, ...candidates};
+      final record = encodePendingBooks(merged.values);
+      await _commitLibraryRecords({pendingBooksPreferenceKey: record});
+      _pendingBooks
+        ..clear()
+        ..addAll(merged);
+      for (final entry in candidates.entries) {
+        _known[entry.key] = entry.value.toNovel();
+      }
+      added = candidates.length;
+      if (!_disposed) notifyListeners();
+    });
+    return added;
+  }
+
+  /// 合并 Legado 等外部来源的阅读进度，同一本书只保留更新时间较新的一条。
+  Future<int> mergeImportedReadingPositions(
+    Map<int, ReadingPosition> incoming,
+  ) async {
+    if (incoming.isEmpty) return 0;
+    if (_restoreBarrier case final barrier?) {
+      await barrier.future;
+      return mergeImportedReadingPositions(incoming);
+    }
+    var applied = 0;
+    await _queuePositionWrite(() async {
+      final updates = <int, ReadingPosition>{};
+      for (final entry in incoming.entries) {
+        final id = entry.key;
+        final position = entry.value;
+        if (id <= 0 || position.chapter < 0) continue;
+        final current = _positions[id];
+        if (current != null && position.updatedAt <= current.updatedAt) {
+          continue;
+        }
+        updates[id] = position;
+      }
+      if (updates.isEmpty) return;
+      await _commitLibraryRecords({
+        for (final entry in updates.entries) ...{
+          'reading_position_${entry.key}': jsonEncode(entry.value.toJson()),
+          'chapter_${entry.key}': entry.value.chapter,
+        },
+      });
+      for (final entry in updates.entries) {
+        _positions[entry.key] = entry.value;
+        _chapters[entry.key] = entry.value.chapter;
+      }
+      applied = updates.length;
+      _historyChanged();
+      if (!_disposed) notifyListeners();
+    });
+    return applied;
+  }
+
   /// 为待匹配书籍补全封面和来源坐标，不改变它在书架中的身份与位置。
   Future<bool> updatePendingShelfBook(PendingBook book) async {
     if (!isPendingBook(book.id) ||
@@ -2668,11 +2776,10 @@ class LibraryState extends ChangeNotifier {
     return updated;
   }
 
-  /// Replaces one pending shelf row with the readable book chosen by the user.
-  /// The original shelf position, timestamp and category are preserved.
+  /// Replaces one pending book with the readable book chosen by the user.
+  /// 书架内书籍保留原位置、时间与分类；仅历史记录中的书不加入书架。
   Future<void> replacePendingShelfBook(PendingBook pending, Novel novel) async {
     if (!_pendingBooks.containsKey(pending.id) ||
-        !_shelf.contains(pending.id) ||
         novel.id <= 0 ||
         isLocalBook(novel.id) ||
         novel.id == pending.id) {
@@ -2682,27 +2789,65 @@ class LibraryState extends ChangeNotifier {
       await barrier.future;
       return replacePendingShelfBook(pending, novel);
     }
-    final group = organization.groupOf(pending.id);
+    final onShelf = _shelf.contains(pending.id);
+    final group = onShelf
+        ? organization.groupOf(pending.id)
+        : LocalLibraryPreferences.unfiled;
     await _queuePositionWrite(() async {
       final record = encodePendingBooks(
         _pendingBooks.values.where((book) => book.id != pending.id),
       );
       final snapshot = _novelSnapshot(novel);
-      final timestamp =
-          _added[novel.id] ??
-          _added[pending.id] ??
-          DateTime.now().millisecondsSinceEpoch;
-      final shelf = {..._shelf}
-        ..remove(pending.id)
-        ..add(novel.id);
+      final timestamp = onShelf
+          ? _added[novel.id] ??
+                _added[pending.id] ??
+                DateTime.now().millisecondsSinceEpoch
+          : null;
+      final shelf = onShelf
+          ? ({..._shelf}
+              ..remove(pending.id)
+              ..add(novel.id))
+          : null;
+      final pendingPosition = _positions[pending.id];
+      final existingPosition = _positions[novel.id];
+      final migratePosition =
+          pendingPosition != null &&
+          (existingPosition == null ||
+              pendingPosition.updatedAt > existingPosition.updatedAt);
+      final migratedPosition = migratePosition
+          ? ReadingPosition.fromJson({
+              ...pendingPosition.toJson(),
+              'chapterId': 0,
+            })
+          : null;
+      final pendingChapter = _chapters[pending.id];
+      final migrateChapter =
+          !migratePosition &&
+          pendingChapter != null &&
+          _chapters[novel.id] == null;
+      final activityRecord = readingActivity.remappedBookRecord(
+        pending.id,
+        novel.id,
+      );
       try {
         await _commitLibraryRecords({
-          'shelf': shelf.map((id) => '$id').toList(),
-          'shelf_added_${novel.id}': timestamp,
+          if (shelf != null) 'shelf': shelf.map((id) => '$id').toList(),
+          'shelf_added_${novel.id}': ?timestamp,
           'novel_meta_${novel.id}': ?snapshot,
           'novel_meta_${pending.id}': null,
           'shelf_added_${pending.id}': null,
           pendingBooksPreferenceKey: record,
+          'reading_position_${pending.id}': null,
+          'chapter_${pending.id}': null,
+          if (migratedPosition != null) ...{
+            'reading_position_${novel.id}': jsonEncode(
+              migratedPosition.toJson(),
+            ),
+            'chapter_${novel.id}': migratedPosition.chapter,
+          } else if (migrateChapter) ...{
+            'chapter_${novel.id}': pendingChapter,
+          },
+          ReadingActivityStore.preferenceKey: ?activityRecord,
         });
       } catch (_) {
         if (snapshot != null && identical(_persistedNovels[novel.id], novel)) {
@@ -2710,18 +2855,33 @@ class LibraryState extends ChangeNotifier {
         }
         rethrow;
       }
-      _shelf
-        ..clear()
-        ..addAll(shelf);
+      if (shelf != null) {
+        _shelf
+          ..clear()
+          ..addAll(shelf);
+      }
       _pendingBooks.remove(pending.id);
-      _added
-        ..remove(pending.id)
-        ..[novel.id] = timestamp;
+      _added.remove(pending.id);
+      if (timestamp != null) _added[novel.id] = timestamp;
       _known
         ..remove(pending.id)
         ..[novel.id] = novel;
+      _positions.remove(pending.id);
+      _chapters.remove(pending.id);
+      if (migratedPosition != null) {
+        _positions[novel.id] = migratedPosition;
+        _chapters[novel.id] = migratedPosition.chapter;
+      } else if (migrateChapter) {
+        _chapters[novel.id] = pendingChapter;
+      }
+      if (activityRecord != null) {
+        unawaited(
+          readingActivity.remapBookId(pending.id, novel.id, persist: false),
+        );
+      }
       _shelfRevisions[pending.id] = shelfRevision(pending.id) + 1;
       _shelfRevisions[novel.id] = shelfRevision(novel.id) + 1;
+      _historyChanged();
       if (!_disposed) notifyListeners();
     });
     if (group != LocalLibraryPreferences.unfiled) {
@@ -3829,10 +3989,15 @@ class LibraryState extends ChangeNotifier {
         };
         final changed = <String, Object>{};
         final restoredPending = <int, PendingBook>{};
+        bool hasReadingRecord(int id) =>
+            positions.containsKey(id) ||
+            chapters.containsKey(id) ||
+            records.containsKey('reading_position_$id') ||
+            records.containsKey('chapter_$id');
         if (records[pendingBooksPreferenceKey] case final String record) {
           try {
             for (final pending in decodePendingBooks(record)) {
-              if (shelf.contains(pending.id)) {
+              if (shelf.contains(pending.id) || hasReadingRecord(pending.id)) {
                 restoredPending[pending.id] = pending;
               }
             }
@@ -3842,7 +4007,8 @@ class LibraryState extends ChangeNotifier {
         }
         final mergedPending = {
           for (final entry in {..._pendingBooks, ...restoredPending}.entries)
-            if (shelf.contains(entry.key)) entry.key: entry.value,
+            if (shelf.contains(entry.key) || hasReadingRecord(entry.key))
+              entry.key: entry.value,
         };
         final incomingActivity = records[ReadingActivityStore.preferenceKey];
         final incomingMoments = records[ReadingMomentsStore.preferenceKey];
@@ -4117,9 +4283,8 @@ class LibraryState extends ChangeNotifier {
           ..clear()
           ..addAll(mergedPending);
         for (final pending in mergedPending.values) {
-          if (!shelf.contains(pending.id)) continue;
           _known[pending.id] = pending.toNovel();
-          _added[pending.id] = pending.addedAt;
+          if (shelf.contains(pending.id)) _added[pending.id] = pending.addedAt;
         }
         _chapters
           ..clear()
@@ -4573,22 +4738,47 @@ int? _parseChapterNumber(String value) {
   return total + section + digit;
 }
 
+int? _legadoChapterIndex(List<NovelChapter> chapters, String title, int hint) {
+  final name = title.trim();
+  if (name.isEmpty) return null;
+  if (hint >= 0 &&
+      hint < chapters.length &&
+      chapters[hint].title.trim() == name) {
+    return hint;
+  }
+  final index = chapters.indexWhere((chapter) => chapter.title.trim() == name);
+  return index < 0 ? null : index;
+}
+
 Map<String, dynamic> remapSourceCoordinate(
   Map<String, dynamic> value,
   Novel previous,
   Novel target,
 ) {
-  if (previous.chapters.isEmpty || target.chapters.isEmpty) return value;
+  if (target.chapters.isEmpty) return value;
   final rawId = value['chapterId'];
-  final idIndex = rawId is int
-      ? previous.chapters.indexWhere((chapter) => chapter.id == rawId)
-      : -1;
   final rawChapter = value['chapter'];
-  final fallback = idIndex >= 0
-      ? idIndex
-      : rawChapter is int
-      ? rawChapter
-      : 0;
+  final title = value['legadoChapterTitle'];
+  var fallback = rawChapter is int ? rawChapter : 0;
+  if (rawId == 0 && title is String) {
+    // 尚未打开过的导入记录，章序来自备份，可能与换源前后的目录都不同。
+    final index = _legadoChapterIndex(target.chapters, title, fallback);
+    if (index != null) {
+      return {
+        ...value,
+        'chapter': index,
+        'chapterId': target.chapters[index].id,
+      };
+    }
+    fallback =
+        _legadoChapterIndex(previous.chapters, title, fallback) ?? fallback;
+  } else if (rawId is int && rawId > 0) {
+    final index = previous.chapters.indexWhere(
+      (chapter) => chapter.id == rawId,
+    );
+    if (index >= 0) fallback = index;
+  }
+  if (previous.chapters.isEmpty) return value;
   final old =
       previous.chapters[fallback.clamp(0, previous.chapters.length - 1)];
   final index = sourceChapterIndex(

@@ -277,6 +277,7 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
       title: '删除主题？',
       message:
           '「$look.label」将从本机${group ? '夜间' : '日间'}主题列表移除。$fallback另一组主题、背景图片和阅读进度均保留。',
+      destructive: true,
       confirmLabel: '删除主题',
       reduceMotion: widget.reduceMotion,
     );

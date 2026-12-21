@@ -159,17 +159,17 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                   title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  style: appListTitleStyle(context),
                 ),
                 const SizedBox(height: 7),
                 AppText(
                   '第 ${chapter + 1} 章${position == null ? '' : ' · 本章 ${(position.fraction * 100).round()}%'}',
-                  style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                  style: appListDetailStyle(context, color: muted),
                 ),
                 const SizedBox(height: 4),
                 AppText(
                   _readingTime(position?.updatedAt ?? 0),
-                  style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                  style: appListDetailStyle(context, color: muted),
                 ),
                 if (novel == null) ...[
                   const SizedBox(height: 8),
@@ -188,7 +188,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
             child: Builder(
               builder: (anchor) => CompactRowMenuButton(
                 label: '$title阅读记录操作',
-                onPressed: () => _remove(anchor, id),
+                onPressed: () => _rowMenu(anchor, id),
               ),
             ),
           ),
@@ -197,12 +197,26 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
     );
   }
 
+  Future<void> _rowMenu(BuildContext anchor, int id) async {
+    final remove = await showGlassMenu<bool>(
+      context: anchor,
+      reduceMotion: widget.state.reduceMotion,
+      builder: (menu) => GlassMenuItem(
+        label: '删除阅读历史',
+        icon: CupertinoIcons.trash,
+        onPressed: () => Navigator.pop(menu, true),
+      ),
+    );
+    if (remove == true && anchor.mounted) await _remove(anchor, id);
+  }
+
   Future<void> _remove(BuildContext context, int id) async {
     final remove = await confirmNovelAction(
       context,
       title: '删除阅读历史？',
       message:
           '「${_known(id)?.title ?? '书籍 $id'}」的记录会从本机阅读历史库移除，书架、续读进度和离线缓存保留。',
+      destructive: true,
       confirmLabel: '删除阅读历史',
       reduceMotion: widget.state.reduceMotion,
     );
@@ -226,7 +240,9 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
     final clear = await confirmNovelAction(
       context,
       title: '删除全部阅读历史？',
-      message: '所有阅读历史会从本机阅读历史库移除，书架、续读进度和离线缓存保留。',
+      message:
+          '共 ${widget.state.readingHistoryIds.length} 条记录会从本机阅读历史库移除，书架、续读进度和离线缓存保留。',
+      destructive: true,
       confirmLabel: '删除全部阅读历史',
       reduceMotion: widget.state.reduceMotion,
     );

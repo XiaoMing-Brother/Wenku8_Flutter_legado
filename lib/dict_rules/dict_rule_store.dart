@@ -231,21 +231,48 @@ class DictRuleStore extends ChangeNotifier {
   }
 
   Future<DictRuleImportResult> importText(String text) async {
-    await load();
     final batch = decodeDictRules(text);
+    final result = await importRules(batch.rules);
+    return DictRuleImportResult(
+      added: result.added,
+      updated: result.updated,
+      skipped: result.skipped + batch.skipped,
+    );
+  }
+
+  /// 按名称合并字典规则；同名规则覆盖旧值。
+  ///
+  /// [preserveSortNumber] 用于 Legado 备份：字典按 `sortNumber` 排序，
+  /// 恢复时保留规则文件里的顺序。
+  Future<DictRuleImportResult> importRules(
+    Iterable<DictRule> rules, {
+    bool preserveSortNumber = false,
+  }) async {
+    await load();
     final byName = {for (final rule in _rules) rule.name: rule};
     var added = 0;
     var updated = 0;
+    var skipped = 0;
     var sort = _rules.isEmpty ? 0 : _rules.last.sortNumber + 10;
-    for (final rule in batch.rules) {
-      if (byName.containsKey(rule.name)) {
+    for (final raw in rules) {
+      final rule = raw.copyWith(name: raw.name.trim());
+      if (rule.validationError != null) {
+        skipped++;
+        continue;
+      }
+      final existing = byName[rule.name];
+      if (existing != null) {
         byName[rule.name] = rule.copyWith(
-          sortNumber: byName[rule.name]!.sortNumber,
+          sortNumber: preserveSortNumber
+              ? rule.sortNumber
+              : existing.sortNumber,
         );
         updated++;
       } else {
-        byName[rule.name] = rule.copyWith(sortNumber: sort);
-        sort += 10;
+        byName[rule.name] = rule.copyWith(
+          sortNumber: preserveSortNumber ? rule.sortNumber : sort,
+        );
+        if (!preserveSortNumber) sort += 10;
         added++;
       }
     }
@@ -258,7 +285,7 @@ class DictRuleStore extends ChangeNotifier {
     return DictRuleImportResult(
       added: added,
       updated: updated,
-      skipped: batch.skipped,
+      skipped: skipped,
     );
   }
 

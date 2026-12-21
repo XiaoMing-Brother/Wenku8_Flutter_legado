@@ -11,6 +11,7 @@ import 'feature_pages.dart';
 import 'offline_cache.dart';
 import 'offline_repository.dart';
 import 'reader_tools.dart' show ReaderValueSlider;
+import 'ui_skin.dart';
 
 class OfflineBookStatus extends StatelessWidget {
   const OfflineBookStatus({
@@ -299,6 +300,7 @@ Future<bool> _confirmClear(
     message: single
         ? '「$bookTitle」的离线正文与插图会从本机缓存移除，书架、阅读进度和书签保留，也不需要重新导入书籍。'
         : '所有离线正文与插图会从本机缓存移除，书架、阅读进度和书签保留。',
+    destructive: true,
     confirmLabel: single ? '删除离线缓存' : '删除全部离线缓存',
     reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
   );
@@ -485,19 +487,20 @@ class _OfflineVolumeCacheSheetState extends State<OfflineVolumeCacheSheet> {
                             children: [
                               AppText(
                                 volume.title.isEmpty ? '全部章节' : volume.title,
-                                style: const TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                                style: UiSkinTokens.of(context).modern
+                                    ? ModernTypography.settingTitle
+                                    : const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                               ),
                               const SizedBox(height: 6),
                               AppText(
                                 count == 0
                                     ? '${ids.length} 章 · 未缓存'
                                     : '${cached ? '已缓存' : '已缓存 $count / ${ids.length} 章'} · 正文占用 ${formatCacheBytes(bytes)}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  height: 1.4,
+                                style: appListDetailStyle(
+                                  context,
                                   color: muted,
                                 ),
                               ),
@@ -706,9 +709,7 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
                                   novel.title,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                                  style: appListTitleStyle(context),
                                 ),
                                 const SizedBox(height: 7),
                                 OfflineBookStatus(
@@ -724,13 +725,7 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
                                             ?.bytes ??
                                         0,
                                   ),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    height: 1.4,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                  ),
+                                  style: appListDetailStyle(context),
                                 ),
                               ],
                             ),

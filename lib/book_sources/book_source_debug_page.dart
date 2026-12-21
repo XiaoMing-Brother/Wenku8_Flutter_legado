@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
+import '../app_search_field.dart';
 import '../app_ui.dart';
 import '../feature_pages.dart';
 import 'book_source.dart';
@@ -224,10 +225,12 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
     title: '书源调试',
     code: 'SOURCES / DEBUG',
     actions: [
-      GlassIconButton(
-        icon: CupertinoIcons.doc_on_doc,
-        label: '复制调试记录',
-        onPressed: _stages.isEmpty ? null : _copyLog,
+      GlassMenuAnchor(
+        child: GlassIconButton(
+          icon: CupertinoIcons.doc_on_doc,
+          label: '复制调试记录',
+          onPressed: _stages.isEmpty ? null : _copyLog,
+        ),
       ),
     ],
     child: ListView(
@@ -256,11 +259,10 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
           ),
         ),
         const SizedBox(height: 12),
-        CupertinoTextField(
-          key: const ValueKey('book-source-debug-keyword'),
+        AppSearchField(
+          inputKey: const ValueKey('book-source-debug-keyword'),
           controller: _keyword,
-          placeholder: '搜索关键词（留空用书源 checkKeyWord）',
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          hint: '搜索关键词（留空用书源 checkKeyWord）',
         ),
         const SizedBox(height: 12),
         Row(

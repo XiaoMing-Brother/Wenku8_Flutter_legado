@@ -2,7 +2,6 @@ part of 'pages.dart';
 
 /// 设置页分区：入口卡片、用法/阅读/效果/数据选项与数值设置。
 extension _SettingsSections on SettingsPage {
-
   Widget _sectionEntry(
     BuildContext context, {
     required String id,
@@ -16,10 +15,12 @@ extension _SettingsSections on SettingsPage {
     title: title,
     subtitle: subtitle,
     icon: icon,
+    showIconBackground: false,
     onTap: () => pushNovelPage<void>(
       context,
       ArchiveFeaturePage(
         key: ValueKey('settings-$id-page'),
+        collapseTitle: true,
         title: title,
         code: code,
         child: ActiveListenableBuilder(
@@ -36,7 +37,13 @@ extension _SettingsSections on SettingsPage {
                     right: MediaQuery.paddingOf(context).right,
                   ),
                 ),
-                children: options(context),
+                children: [
+                  if (UiSkinTokens.of(context).modern) ...[
+                    ArchiveMasthead(title: title, code: code),
+                    const SizedBox(height: 18),
+                  ],
+                  ...options(context),
+                ],
               ),
             ),
           ),
@@ -157,6 +164,7 @@ extension _SettingsSections on SettingsPage {
       title: '阅读纪念',
       subtitle: '纪念风格、阅读里程碑与书页终点',
       icon: CupertinoIcons.sparkles,
+      showIconBackground: false,
       onTap: () => pushNovelPage<void>(
         context,
         ReadingMomentsSettingsPage(state: state),
@@ -183,12 +191,7 @@ extension _SettingsSections on SettingsPage {
                 children: [
                   ArchiveIcon(CupertinoIcons.paintbrush, size: 21),
                   SizedBox(width: 12),
-                  Expanded(
-                    child: AppText(
-                      '主题配色',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                  Expanded(child: _SettingTitle('主题配色')),
                   ArchiveIcon(CupertinoIcons.chevron_forward, size: 14),
                 ],
               ),
@@ -213,12 +216,7 @@ extension _SettingsSections on SettingsPage {
                 children: [
                   const ArchiveIcon(CupertinoIcons.textformat, size: 21),
                   const SizedBox(width: 12),
-                  Expanded(
-                    child: const AppText(
-                      '字体',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                  Expanded(child: _SettingTitle('字体')),
                   const SizedBox(width: 8),
                   const ArchiveIcon(CupertinoIcons.chevron_forward, size: 14),
                 ],
@@ -238,12 +236,7 @@ extension _SettingsSections on SettingsPage {
                 children: [
                   ArchiveIcon(CupertinoIcons.book, size: 21),
                   SizedBox(width: 12),
-                  Expanded(
-                    child: AppText(
-                      '离线词典',
-                      style: TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
+                  Expanded(child: _SettingTitle('离线词典')),
                   ArchiveIcon(CupertinoIcons.chevron_forward, size: 14),
                 ],
               ),
@@ -260,6 +253,7 @@ extension _SettingsSections on SettingsPage {
             title: '自定义语音接口',
             subtitle: 'Microsoft SSML 兼容服务',
             icon: CupertinoIcons.waveform,
+            showIconBackground: false,
             onTap: () => pushNovelPage<void>(
               context,
               CustomSpeechPage(settings: settings, controller: listening),
@@ -286,12 +280,7 @@ extension _SettingsSections on SettingsPage {
         children: [
           ArchiveIcon(CupertinoIcons.speedometer, size: 21),
           SizedBox(width: 12),
-          Expanded(
-            child: AppText(
-              '低性能设备模式',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
+          Expanded(child: _SettingTitle('低性能设备模式')),
           ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
         ],
       ),
@@ -354,12 +343,7 @@ extension _SettingsSections on SettingsPage {
                   size: 21,
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
-                  child: AppText(
-                    '减少动态效果',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
+                const Expanded(child: _SettingTitle('减少动态效果')),
                 AppControls.toggle(
                   context,
                   value: state.reduceMotion,
@@ -388,13 +372,13 @@ extension _SettingsSections on SettingsPage {
         children: [
           const ArchiveIcon(CupertinoIcons.waveform, size: 21),
           const SizedBox(width: 12),
-          const Expanded(
-            child: AppText(
-              '振动反馈',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
+          const Expanded(child: _SettingTitle('振动反馈')),
+          AppText(
+            state.haptics.enabled ? '已开启' : '已关闭',
+            style: UiSkinTokens.of(context).modern
+                ? ModernTypography.settingValue
+                : null,
           ),
-          AppText(state.haptics.enabled ? '已开启' : '已关闭'),
           const SizedBox(width: 10),
           const ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
         ],
@@ -412,12 +396,7 @@ extension _SettingsSections on SettingsPage {
           children: [
             ArchiveIcon(CupertinoIcons.clock, size: 21),
             SizedBox(width: 12),
-            Expanded(
-              child: AppText(
-                '阅读历史',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+            Expanded(child: _SettingTitle('阅读历史')),
             ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
           ],
         ),
@@ -442,12 +421,7 @@ extension _SettingsSections on SettingsPage {
           children: [
             ArchiveIcon(CupertinoIcons.cloud_download, size: 21),
             SizedBox(width: 12),
-            Expanded(
-              child: AppText(
-                '缓存管理',
-                style: TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+            Expanded(child: _SettingTitle('缓存管理')),
             ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
           ],
         ),
@@ -467,12 +441,7 @@ extension _SettingsSections on SettingsPage {
         children: [
           ArchiveIcon(CupertinoIcons.folder, size: 21),
           SizedBox(width: 12),
-          Expanded(
-            child: AppText(
-              '备份与恢复',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-          ),
+          Expanded(child: _SettingTitle('备份与恢复')),
           ArchiveIcon(CupertinoIcons.chevron_right, size: 14),
         ],
       ),
@@ -482,12 +451,14 @@ extension _SettingsSections on SettingsPage {
       FeatureEntry(
         title: '清理插图缓存',
         icon: CupertinoIcons.photo,
+        showIconBackground: false,
         subtitle: '清除本机暂存的插图，不影响书架、正文缓存和阅读记录',
         onTap: () async {
           if (!await confirmNovelAction(
             context,
             title: '删除插图缓存？',
             message: '本机暂存的插图会从内存中移除，正文缓存和阅读记录仍保留。',
+            destructive: true,
             confirmLabel: '删除插图缓存',
             reduceMotion: state.reduceMotion,
           )) {
@@ -538,12 +509,7 @@ extension _SettingsSections on SettingsPage {
           children: [
             ArchiveIcon(icon, size: 21),
             const SizedBox(width: 12),
-            Expanded(
-              child: AppText(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-            ),
+            Expanded(child: _SettingTitle(title)),
             const SizedBox(width: 12),
             AppControls.toggle(
               context,
@@ -560,8 +526,8 @@ extension _SettingsSections on SettingsPage {
           child: AppText(
             description,
             style: TextStyle(
-              fontSize: 12,
-              height: 1.6,
+              fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
+              height: UiSkinTokens.of(context).modern ? 1.45 : 1.6,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
@@ -580,4 +546,18 @@ extension _SettingsSections on SettingsPage {
       if (context.mounted) showNovelFeedback(context, '设置保存失败，请重试');
     }
   }
+}
+
+/// 极简现代设置行沿用 `mi_like_ui` 的 16 / w400；经典档案保持原有的 14 / w600。
+class _SettingTitle extends StatelessWidget {
+  const _SettingTitle(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => AppText(
+    text,
+    style: UiSkinTokens.of(context).modern
+        ? ModernTypography.settingTitle
+        : const TextStyle(fontWeight: FontWeight.w600),
+  );
 }

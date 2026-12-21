@@ -633,6 +633,7 @@ class _DictionaryManagementSheetState extends State<DictionaryManagementSheet> {
           context,
           title: '删除词典？',
           message: '「${dictionary.name}」只会从应用词典库移除副本和索引，原始词典文件保留。',
+          destructive: true,
           confirmLabel: '删除词典',
           reduceMotion: widget.reduceMotion,
         ) ||

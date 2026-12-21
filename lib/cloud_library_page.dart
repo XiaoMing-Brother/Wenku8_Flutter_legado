@@ -8,6 +8,7 @@ import 'catalog.dart';
 import 'cloud_sources.dart';
 import 'feature_pages.dart';
 import 'offline_cache.dart' show formatCacheBytes;
+import 'ui_skin.dart';
 
 typedef ImportCloudBook = Future<Novel> Function(String name, String path);
 typedef ImportCloudBatch =
@@ -81,6 +82,7 @@ class CloudLibraryPage extends StatelessWidget {
       anchor,
       title: '删除网盘连接？',
       message: '「${kind.label}」的连接会从本机移除，已导入的书籍和网盘原文件保留。',
+      destructive: true,
       confirmLabel: '删除网盘连接',
       reduceMotion: reduceMotion,
     );
@@ -128,10 +130,12 @@ class CloudLibraryPage extends StatelessWidget {
                           kind == CloudSourceKind.quark
                               ? '夸克网盘 · 实验性'
                               : kind.label,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: UiSkinTokens.of(context).modern
+                              ? ModernTypography.settingTitle
+                              : const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
                         ),
                       ),
                       if (settings[kind] != null)
@@ -324,7 +328,12 @@ class _CloudConnectionPageState extends State<CloudConnectionPage> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppText(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        AppText(
+          label,
+          style: UiSkinTokens.of(context).modern
+              ? ModernTypography.settingValue
+              : const TextStyle(fontWeight: FontWeight.w600),
+        ),
         const SizedBox(height: 9),
         CupertinoTextField(
           key: ValueKey('cloud-field-$label'),
@@ -878,9 +887,7 @@ class _CloudBookBrowserState extends State<CloudBookBrowser> {
                                     entry.name,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                    style: appListTitleStyle(context),
                                   ),
                                   if (!entry.folder)
                                     AppText(
@@ -891,13 +898,7 @@ class _CloudBookBrowserState extends State<CloudBookBrowser> {
                                           : '大小未知',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        height: 1.4,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
+                                      style: appListDetailStyle(context),
                                     ),
                                 ],
                               ),

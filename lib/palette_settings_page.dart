@@ -299,13 +299,10 @@ class _PaletteSettingsPageState extends State<PaletteSettingsPage>
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: AppText(
                         '图标莫奈取色',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: appListTitleStyle(context),
                       ),
                     ),
                     AppControls.toggle(
@@ -321,7 +318,7 @@ class _PaletteSettingsPageState extends State<PaletteSettingsPage>
                 AppText(
                   '使用系统壁纸的主题图标配色；关闭时提供原图标。需 Android 13 及以上，并在支持的桌面开启「主题图标」，实际着色由桌面决定。',
                   style: TextStyle(
-                    fontSize: 12,
+                    fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
                     height: 1.7,
                     color: scheme.onSurfaceVariant,
                   ),
@@ -346,11 +343,14 @@ class _PalettePreview extends StatelessWidget {
       children: [
         AppText(
           '故事，自有它的颜色。',
-          style: TextStyle(
-            color: scheme.onSurface,
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-          ),
+          style:
+              (UiSkinTokens.of(context).modern
+                      ? ModernTypography.routeTitle
+                      : const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ))
+                  .copyWith(color: scheme.onSurface),
         ),
         const SizedBox(height: 8),
         AppText(
@@ -621,9 +621,11 @@ class _PaletteImagePickerPageState extends State<PaletteImagePickerPage> {
     child: ListView(
       padding: featurePadding(context),
       children: [
-        const AppText(
+        AppText(
           '点选或拖动图片取色',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+          style: UiSkinTokens.of(context).modern
+              ? ModernTypography.buttonLabelLarge
+              : const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 14),
         SizedBox(

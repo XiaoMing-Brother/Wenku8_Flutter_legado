@@ -50,8 +50,9 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
   Map<String, int> _counts() {
     final counts = <String, int>{};
     for (final id in widget.bookIds) {
-      final group = _organization.groupOf(id);
-      counts[group] = (counts[group] ?? 0) + 1;
+      for (final group in _organization.groupsOf(id)) {
+        counts[group] = (counts[group] ?? 0) + 1;
+      }
     }
     return counts;
   }
@@ -84,6 +85,7 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
           ? '「$name」将从本机分类中移除。书籍和阅读进度会保留，无需重新导入。'
           : '「$name」将从本机分类中移除，其中 $count 本书会回到未分类。'
                 '书籍和阅读进度会保留，无需重新导入。',
+      destructive: true,
       confirmLabel: '删除分类',
       reduceMotion: widget.reduceMotion,
     );
@@ -263,7 +265,7 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
                         name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
+                        style: appListTitleStyle(context),
                       ),
                       const SizedBox(height: 5),
                       AppText(
@@ -274,11 +276,7 @@ class _BookGroupManagerPageState extends State<BookGroupManagerPage> {
                         ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.4,
-                          color: muted,
-                        ),
+                        style: appListDetailStyle(context, color: muted),
                       ),
                     ],
                   ),

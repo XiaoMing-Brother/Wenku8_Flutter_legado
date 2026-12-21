@@ -42,156 +42,161 @@ extension _DetailIdentity on _DetailPageState {
     },
   );
 
-  Widget _identityText(BuildContext context, {required bool wide}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      RevealFromTop(
-        key: const ValueKey('detail-title-reveal'),
-        axis: ArchiveRevealAxis.horizontal,
-        animation: !isLoading && _entryIdentity?.title.trim().isEmpty == true
-            ? _contentIntro
-            : _intro,
-        end: .46,
-        child: AppText(
-          _displayTitle,
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: wide ? 28 : 24,
-            height: 1.25,
-            letterSpacing: -.5,
+  Widget _identityText(BuildContext context, {required bool wide}) {
+    final modern = UiSkinTokens.of(context).modern;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        RevealFromTop(
+          key: const ValueKey('detail-title-reveal'),
+          axis: ArchiveRevealAxis.horizontal,
+          animation: !isLoading && _entryIdentity?.title.trim().isEmpty == true
+              ? _contentIntro
+              : _intro,
+          end: .46,
+          child: AppText(
+            _displayTitle,
+            style: TextStyle(
+              fontWeight: modern ? FontWeight.w500 : FontWeight.w800,
+              fontSize: wide ? 28 : 24,
+              height: 1.25,
+              letterSpacing: modern ? -.3 : -.5,
+            ),
           ),
         ),
-      ),
-      const SizedBox(height: 8),
-      RevealFromTop(
-        key: const ValueKey('detail-author-reveal'),
-        axis: ArchiveRevealAxis.horizontal,
-        animation: !isLoading && _entryIdentity?.author.trim().isEmpty == true
-            ? _contentIntro
-            : _intro,
-        start: .09,
-        end: .56,
-        child: isLoading && _displayAuthor.trim().isEmpty
-            ? const InlineSkeleton(
-                key: ValueKey('detail-author-skeleton'),
-                height: 20,
-                label: '正在加载作者信息',
-              )
-            : _displayAuthor.trim().isEmpty
-            ? const SizedBox.shrink()
-            : Semantics(
-                button: true,
-                label: '查看$_displayAuthor的作品',
-                child: JellyTapSurface(
-                  key: const ValueKey('detail-author-works'),
-                  onTap: () => pushNovelPage<void>(
-                    context,
-                    BookSearchPage(
-                      repository: repository,
-                      state: state,
-                      initialQuery: _displayAuthor,
-                      initialField: BookSearchField.author,
-                      localOnly: isLocalBook(novel.id),
+        const SizedBox(height: 8),
+        RevealFromTop(
+          key: const ValueKey('detail-author-reveal'),
+          axis: ArchiveRevealAxis.horizontal,
+          animation: !isLoading && _entryIdentity?.author.trim().isEmpty == true
+              ? _contentIntro
+              : _intro,
+          start: .09,
+          end: .56,
+          child: isLoading && _displayAuthor.trim().isEmpty
+              ? const InlineSkeleton(
+                  key: ValueKey('detail-author-skeleton'),
+                  height: 20,
+                  label: '正在加载作者信息',
+                )
+              : _displayAuthor.trim().isEmpty
+              ? const SizedBox.shrink()
+              : Semantics(
+                  button: true,
+                  label: '查看$_displayAuthor的作品',
+                  child: JellyTapSurface(
+                    key: const ValueKey('detail-author-works'),
+                    onTap: () => pushNovelPage<void>(
+                      context,
+                      BookSearchPage(
+                        repository: repository,
+                        state: state,
+                        initialQuery: _displayAuthor,
+                        initialField: BookSearchField.author,
+                        localOnly: isLocalBook(novel.id),
+                      ),
+                      reduceMotion: _reduceMotion,
+                      explorationKey: (
+                        'author',
+                        _displayAuthor.trim(),
+                        isLocalBook(novel.id),
+                      ),
                     ),
-                    reduceMotion: _reduceMotion,
-                    explorationKey: (
-                      'author',
-                      _displayAuthor.trim(),
-                      isLocalBook(novel.id),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: AppText(
-                            _displayAuthor,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              height: 1.4,
-                              fontWeight: FontWeight.w600,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: AppText(
+                              _displayAuthor,
+                              style: TextStyle(
+                                fontSize: modern ? 14 : 15,
+                                height: 1.4,
+                                fontWeight: modern
+                                    ? FontWeight.w400
+                                    : FontWeight.w600,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 5),
-                        const ArchiveIcon(
-                          CupertinoIcons.chevron_right,
-                          size: 12,
-                        ),
-                      ],
+                          const SizedBox(width: 5),
+                          const ArchiveIcon(
+                            CupertinoIcons.chevron_right,
+                            size: 12,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-      ),
-      const SizedBox(height: 6),
-      RevealFromTop(
-        key: const ValueKey('detail-source-reveal'),
-        axis: ArchiveRevealAxis.horizontal,
-        animation: _intro,
-        start: .14,
-        end: .6,
-        child: _sourceLine(context),
-      ),
-      const SizedBox(height: 10),
-      RevealFromTop(
-        key: const ValueKey('detail-meta-reveal'),
-        axis: ArchiveRevealAxis.horizontal,
-        animation: _intro,
-        start: .18,
-        end: .64,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (isLoading)
-              const InlineSkeleton(
-                key: ValueKey('detail-meta-skeleton'),
-                label: '正在加载章节信息',
-              )
-            else
-              _cacheReactive(
-                () => AppText(
-                  loadError != null
-                      ? '目录暂未载入'
-                      : '${novel.isComplete ? '已完结' : '连载中'} · $_chapterCountLabel',
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    fontSize: 13,
-                    height: 1.55,
+        ),
+        const SizedBox(height: 6),
+        RevealFromTop(
+          key: const ValueKey('detail-source-reveal'),
+          axis: ArchiveRevealAxis.horizontal,
+          animation: _intro,
+          start: .14,
+          end: .6,
+          child: _sourceLine(context),
+        ),
+        const SizedBox(height: 10),
+        RevealFromTop(
+          key: const ValueKey('detail-meta-reveal'),
+          axis: ArchiveRevealAxis.horizontal,
+          animation: _intro,
+          start: .18,
+          end: .64,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isLoading)
+                const InlineSkeleton(
+                  key: ValueKey('detail-meta-skeleton'),
+                  label: '正在加载章节信息',
+                )
+              else
+                _cacheReactive(
+                  () => AppText(
+                    loadError != null
+                        ? '目录暂未载入'
+                        : '${novel.isComplete ? '已完结' : '连载中'} · $_chapterCountLabel',
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      fontSize: 13,
+                      height: 1.55,
+                    ),
                   ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            ArchiveCode(ArchiveDesign.fileCode(novel.id), inverse: true),
-          ],
-        ),
-      ),
-      if (repository case final OfflineNovelRepository offline) ...[
-        const SizedBox(height: 8),
-        if (isLoading || (loadError == null && !isLocalBook(novel.id)))
-          RevealFromTop(
-            key: const ValueKey('detail-cache-reveal'),
-            axis: ArchiveRevealAxis.horizontal,
-            animation: _intro,
-            start: .24,
-            end: .72,
-            child: isLoading
-                ? const InlineSkeleton(
-                    key: ValueKey('detail-cache-skeleton'),
-                    label: '正在加载缓存信息',
-                  )
-                : OfflineBookStatus(
-                    repository: offline,
-                    novel: novel,
-                    localDirectory: widget.fromCache,
-                    reduceMotion: _reduceMotion,
-                  ),
+              const SizedBox(height: 12),
+              ArchiveCode(ArchiveDesign.fileCode(novel.id), inverse: true),
+            ],
           ),
+        ),
+        if (repository case final OfflineNovelRepository offline) ...[
+          const SizedBox(height: 8),
+          if (isLoading || (loadError == null && !isLocalBook(novel.id)))
+            RevealFromTop(
+              key: const ValueKey('detail-cache-reveal'),
+              axis: ArchiveRevealAxis.horizontal,
+              animation: _intro,
+              start: .24,
+              end: .72,
+              child: isLoading
+                  ? const InlineSkeleton(
+                      key: ValueKey('detail-cache-skeleton'),
+                      label: '正在加载缓存信息',
+                    )
+                  : OfflineBookStatus(
+                      repository: offline,
+                      novel: novel,
+                      localDirectory: widget.fromCache,
+                      reduceMotion: _reduceMotion,
+                    ),
+            ),
+        ],
       ],
-    ],
-  );
+    );
+  }
 
   String? get _updateStamp {
     final updated = novel.lastUpdate?.trim();
@@ -268,10 +273,10 @@ extension _DetailIdentity on _DetailPageState {
                   _sourceName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 12,
                     height: 1.35,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: modern ? FontWeight.w500 : FontWeight.w600,
                   ),
                 ),
               ),
@@ -402,10 +407,12 @@ extension _DetailIdentity on _DetailPageState {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
               height: 1.3,
-              fontWeight: FontWeight.w600,
+              fontWeight: UiSkinTokens.of(context).modern
+                  ? FontWeight.w500
+                  : FontWeight.w600,
             ),
           ),
         ],
@@ -435,7 +442,7 @@ extension _DetailIdentity on _DetailPageState {
       AppText(
         label,
         style: TextStyle(
-          fontSize: 11,
+          fontSize: UiSkinTokens.of(context).modern ? 12 : 11,
           height: 1.3,
           letterSpacing: .3,
           color: Theme.of(context).colorScheme.onSurfaceVariant,
@@ -446,10 +453,12 @@ extension _DetailIdentity on _DetailPageState {
         value,
         maxLines: maxLines,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-          fontSize: 13,
+        style: TextStyle(
+          fontSize: UiSkinTokens.of(context).modern ? 14 : 13,
           height: 1.45,
-          fontWeight: FontWeight.w600,
+          fontWeight: UiSkinTokens.of(context).modern
+              ? FontWeight.w400
+              : FontWeight.w600,
         ),
       ),
     ],
@@ -525,11 +534,13 @@ extension _DetailIdentity on _DetailPageState {
           children: [
             AppText(
               '读到 ${volume.isEmpty ? '' : '$volume · '}$title',
-              style: const TextStyle(
-                fontSize: 14,
-                height: 1.5,
-                fontWeight: FontWeight.w600,
-              ),
+              style: UiSkinTokens.of(context).modern
+                  ? ModernTypography.body
+                  : const TextStyle(
+                      fontSize: 14,
+                      height: 1.5,
+                      fontWeight: FontWeight.w600,
+                    ),
             ),
             if (saved != null) ...[
               const SizedBox(height: 11),
@@ -635,9 +646,11 @@ extension _DetailIdentity on _DetailPageState {
                     children: [
                       AppText(
                         _summaryExpanded ? '收起' : '展开全部',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: UiSkinTokens.of(context).modern
+                              ? FontWeight.w500
+                              : FontWeight.w600,
                         ),
                       ),
                       const SizedBox(width: 7),
@@ -702,14 +715,22 @@ extension _DetailIdentity on _DetailPageState {
                     remark.isEmpty ? '写下这本书的阅读提醒' : remark,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14,
-                      height: 1.5,
-                      fontWeight: remark.isEmpty
-                          ? FontWeight.w500
-                          : FontWeight.w600,
-                      color: remark.isEmpty ? colors.onSurfaceVariant : null,
-                    ),
+                    style: UiSkinTokens.of(context).modern
+                        ? ModernTypography.body.copyWith(
+                            color: remark.isEmpty
+                                ? colors.onSurfaceVariant
+                                : null,
+                          )
+                        : TextStyle(
+                            fontSize: 14,
+                            height: 1.5,
+                            fontWeight: remark.isEmpty
+                                ? FontWeight.w500
+                                : FontWeight.w600,
+                            color: remark.isEmpty
+                                ? colors.onSurfaceVariant
+                                : null,
+                          ),
                   ),
                 ],
               ),
@@ -824,8 +845,6 @@ extension _DetailIdentity on _DetailPageState {
       ? '长按分类'
       : state.contains(novel.id)
       ? '移出书架'
-      : _shelfConflict
-      ? '加入书架（已有副本）'
       : '加入书架';
 
   ({bool stacked, double height, double extent}) _footerGeometry(
@@ -834,6 +853,7 @@ extension _DetailIdentity on _DetailPageState {
     context,
     primary: _primaryLabel,
     secondary: _secondaryLabel,
+    allowStack: false,
   );
 
   Widget _footerActions(BuildContext context) {
@@ -854,32 +874,34 @@ extension _DetailIdentity on _DetailPageState {
       loading: isLoading,
       onTap: action,
     );
-    final secondary = _footerAction(
-      context,
-      key: ValueKey(
-        isLocalBook(novel.id) ? 'local-book-config' : 'detail-shelf-button',
-      ),
-      icon: isLocalBook(novel.id)
-          ? CupertinoIcons.gear_alt
-          : state.contains(novel.id)
-          ? CupertinoIcons.bookmark_fill
-          : _shelfConflict
-          ? CupertinoIcons.shuffle
-          : CupertinoIcons.bookmark,
-      label: _secondaryLabel,
-      onTap: isLocalBook(novel.id)
-          ? repository is OfflineNovelRepository &&
-                    (repository as OfflineNovelRepository).local != null
-                ? _configureLocalBook
-                : null
-          : _shelfChanging
-          ? null
-          : state.contains(novel.id)
-          ? _removeBookFromShelf
-          : _toggleShelf,
-      tonal: true,
-      onLongPress: isLocalBook(novel.id) ? null : _chooseShelfCategory,
-    );
+    final secondary = _shelfConflict
+        ? null
+        : _footerAction(
+            context,
+            key: ValueKey(
+              isLocalBook(novel.id)
+                  ? 'local-book-config'
+                  : 'detail-shelf-button',
+            ),
+            icon: isLocalBook(novel.id)
+                ? CupertinoIcons.gear_alt
+                : state.contains(novel.id)
+                ? CupertinoIcons.bookmark_fill
+                : CupertinoIcons.bookmark,
+            label: _secondaryLabel,
+            onTap: isLocalBook(novel.id)
+                ? repository is OfflineNovelRepository &&
+                          (repository as OfflineNovelRepository).local != null
+                      ? _configureLocalBook
+                      : null
+                : _shelfChanging
+                ? null
+                : state.contains(novel.id)
+                ? _removeBookFromShelf
+                : _toggleShelf,
+            tonal: true,
+            onLongPress: isLocalBook(novel.id) ? null : _chooseShelfCategory,
+          );
     final geometry = _footerGeometry(context);
     return Theme(
       key: const ValueKey('detail-action-dock'),
@@ -887,22 +909,16 @@ extension _DetailIdentity on _DetailPageState {
       child: ControlMaterialScope.chrome(
         child: SizedBox(
           height: geometry.height,
-          child: geometry.stacked
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    primary,
-                    const SizedBox(height: DockLayout.actionGap),
-                    secondary,
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(flex: 5, child: secondary),
-                    const SizedBox(width: DockLayout.actionGap),
-                    Expanded(flex: 7, child: primary),
-                  ],
-                ),
+          child: Row(
+            children: [
+              if (secondary != null) ...[
+                Expanded(flex: 5, child: secondary),
+                const SizedBox(width: DockLayout.actionGap),
+                Expanded(flex: 7, child: primary),
+              ] else
+                Expanded(child: primary),
+            ],
+          ),
         ),
       ),
     );
@@ -932,9 +948,12 @@ extension _DetailIdentity on _DetailPageState {
         onPressed: onTap,
         loading: loading,
         tonal: tonal,
+        floatingDock: true,
         height: DockLayout.heightOf(context),
         iconSize: DockLayout.iconSize,
-        fontSize: DockLayout.labelFontSize,
+        fontSize: UiSkinTokens.of(context).modern
+            ? 15
+            : DockLayout.labelFontSize,
       ),
     );
     if (onLongPress == null) return button;

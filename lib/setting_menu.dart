@@ -3,6 +3,7 @@ import 'package:flutter/cupertino.dart';
 import 'app_ui.dart';
 import 'app_interactions.dart';
 import 'library_state.dart';
+import 'ui_skin.dart';
 
 /// The whole settings row is tappable; its actual glass selector is the menu's
 /// source. Labels and controls share the same responsive layout in the reader.
@@ -65,6 +66,7 @@ class _GlassSettingMenuState<T> extends State<GlassSettingMenu<T>> {
 
   @override
   Widget build(BuildContext context) {
+    final modern = UiSkinTokens.of(context).modern;
     final label = ArchivePart(
       start: .18,
       end: .84,
@@ -78,7 +80,9 @@ class _GlassSettingMenuState<T> extends State<GlassSettingMenu<T>> {
               maxLines: 1,
               softWrap: false,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              style: modern
+                  ? ModernTypography.settingTitle
+                  : const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -105,7 +109,9 @@ class _GlassSettingMenuState<T> extends State<GlassSettingMenu<T>> {
                     maxLines: 1,
                     softWrap: false,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13),
+                    style: modern
+                        ? ModernTypography.settingValue
+                        : const TextStyle(fontSize: 13),
                   ),
                 ),
                 const SizedBox(width: 7),

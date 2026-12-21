@@ -22,6 +22,7 @@ Future<LocalBookRemoval?> chooseLocalBookRemoval(
     title: series?.id == book.id ? '删除整部书的本机文件？' : '删除本机文件？',
     message:
         '《${book.title}》${series?.id == book.id ? '的 ${series!.volumes.length} 卷' : ''}将移出书架，并删除 App 内的原书、正文与插图。阅读进度和书签保留。',
+    destructive: true,
     confirmLabel: '删除本机文件',
     reduceMotion: library.reduceMotion,
   )) {
@@ -90,6 +91,7 @@ Future<LocalBooksRemovalResult?> chooseLocalBooksRemoval(
       context,
       title: '删除 ${targets.length} 本书的本机文件？',
       message: '合订本包含的所有分卷也会删除。仅删除 App 内的原书、正文与插图；下载目录和网盘原文件、阅读进度与书签保留。',
+      destructive: true,
       confirmLabel: '删除本机文件',
       reduceMotion: library.reduceMotion,
     )) {

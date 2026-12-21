@@ -18,7 +18,12 @@ enum LocalLibraryView { shelf, list, grid, shelfGrid }
 
 enum LocalLibrarySort { recentAdded, recentRead, title }
 
-typedef _AssignmentState = ({String group, int at, bool available});
+typedef _AssignmentState = ({
+  String group,
+  String groups,
+  int at,
+  bool available,
+});
 
 /// Device layout stays local; named groups and timestamped assignments can be
 /// merged with the original books. Deletion tombstones prevent resurrection.
@@ -153,7 +158,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
       case finished:
         return finishedReading?.call(book) ?? false;
     }
-    return assigned == category;
+    return groupsOf(book.id).contains(category);
   }
 
   final SharedPreferences preferences;
@@ -254,8 +259,38 @@ class LocalLibraryPreferences extends ChangeNotifier {
   }
 
   String groupOf(int id) {
-    final value = _assignments[id]?['group'];
-    return value is String && hasBookCategory(value) ? value : unfiled;
+    final entry = _assignments[id];
+    if (entry == null) return unfiled;
+    final value = entry['group'];
+    if (value is String && hasBookCategory(value)) return value;
+    final groups = entry['groups'];
+    if (groups is List) {
+      for (final item in groups) {
+        if (item is String && hasBookCategory(item)) return item;
+      }
+    }
+    return unfiled;
+  }
+
+  /// 书籍所属的全部有效分类；未归类时返回仅含 [unfiled] 的集合。
+  ///
+  /// Legado 的 `Book.group` 是分组位掩码，一本书可以同时属于多个分组。
+  /// 本机旧记录只有单个 `group` 字段时按单分类返回；新记录可带 `groups` 列表。
+  Set<String> groupsOf(int id) {
+    final entry = _assignments[id];
+    if (entry == null) return const {unfiled};
+    final result = <String>{};
+    final groups = entry['groups'];
+    if (groups is List) {
+      for (final item in groups) {
+        if (item is String && hasBookCategory(item)) result.add(item);
+      }
+    }
+    if (result.isEmpty) {
+      final primary = entry['group'];
+      if (primary is String && hasBookCategory(primary)) result.add(primary);
+    }
+    return result.isEmpty ? const {unfiled} : Set.unmodifiable(result);
   }
 
   /// An in-memory guard for delayed edits, not a value to persist or synchronize.
@@ -269,7 +304,8 @@ class LocalLibraryPreferences extends ChangeNotifier {
   Map<int, _AssignmentState> _assignmentState() => {
     for (final entry in _assignments.entries)
       entry.key: (
-        group: entry.value['group'] as String,
+        group: groupOf(entry.key),
+        groups: (groupsOf(entry.key).toList()..sort()).join('\u0000'),
         at: entry.value['at'] as int,
         available: hasBookCategory(entry.value['group'] as String),
       ),
@@ -453,7 +489,11 @@ class LocalLibraryPreferences extends ChangeNotifier {
     'groupOrderAt': _groupOrderAt,
     'assignments': {
       for (final e in _assignments.entries)
-        '${e.key}': Map<String, dynamic>.from(e.value),
+        '${e.key}': {
+          ...e.value,
+          if (e.value['groups'] case final List<dynamic> groups)
+            'groups': [...groups],
+        },
     },
   };
 
@@ -573,7 +613,27 @@ class LocalLibraryPreferences extends ChangeNotifier {
           v['at'] < 0) {
         throw const FormatException('同步书籍分类格式有误');
       }
-      result['assignments']['$id'] = {'group': v['group'], 'at': v['at']};
+      final rawGroups = v['groups'];
+      if (rawGroups != null && rawGroups is! List) {
+        throw const FormatException('同步书籍分类格式有误');
+      }
+      final groups = <String>{v['group'] as String};
+      final values = (rawGroups as List?) ?? const [];
+      if (values.length > 100) {
+        throw const FormatException('同步书籍分类格式有误');
+      }
+      for (final item in values) {
+        if (item is! String || item.isEmpty || item.length > 80) {
+          throw const FormatException('同步书籍分类格式有误');
+        }
+        groups.add(item);
+      }
+      final orderedGroups = groups.toList()..sort();
+      result['assignments']['$id'] = {
+        'group': v['group'],
+        'at': v['at'],
+        if (orderedGroups.length > 1) 'groups': orderedGroups,
+      };
     }
     return result;
   }
@@ -1052,6 +1112,70 @@ class LocalLibraryPreferences extends ChangeNotifier {
     });
     _writes = work;
     return work;
+  }
+
+  /// 直接写入书籍的多分类归属（用于恢复 Legado 的 `Book.group` 位掩码）。
+  ///
+  /// 与 [assignMany] 的「移动到分类」不同，这里按传入集合整体替换；
+  /// 只有一个分类时仍写旧格式，多个分类才额外保存 `groups` 列表。
+  Future<int> assignGroups(Map<int, Iterable<String>> assignments) {
+    final incoming = {
+      for (final entry in assignments.entries) entry.key: entry.value.toSet(),
+    };
+    final work = _writes.catchError((Object _) {}).then((_) async {
+      if (incoming.entries.any(
+        (entry) =>
+            entry.key <= 0 ||
+            entry.key > 0x7fffffff ||
+            entry.value.any((group) => !hasBookCategory(group)),
+      )) {
+        throw const FormatException('请选择有效分类');
+      }
+      final at = _stamp();
+      final updates = <int, Map<String, dynamic>>{};
+      for (final entry in incoming.entries) {
+        final ordered = [
+          for (final category in orderedCategories)
+            if (entry.value.contains(category)) category,
+        ];
+        if (ordered.isEmpty) continue;
+        final groups = ordered.length > 1 ? ordered : null;
+        final next = <String, dynamic>{
+          'group': ordered.first,
+          'at': at,
+          'groups': ?groups,
+        };
+        final previous = _assignments[entry.key];
+        final same =
+            previous != null &&
+            previous['group'] == next['group'] &&
+            _sameGroupList(previous['groups'], next['groups']);
+        if (!same) updates[entry.key] = next;
+      }
+      if (updates.isEmpty) return 0;
+      final record = {..._assignments, ...updates};
+      if (!await preferences.setString(key, _record(assignments: record))) {
+        throw const FormatException('本地分类保存失败');
+      }
+      _assignments.addAll(updates);
+      for (final id in updates.keys) {
+        _assignmentChanged(id);
+      }
+      if (!_disposed) notifyListeners();
+      return updates.length;
+    });
+    _writes = work.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return work;
+  }
+
+  static bool _sameGroupList(Object? first, Object? second) {
+    if (first is! List && second is! List) return true;
+    if (first is! List || second is! List) return false;
+    if (first.length != second.length) return false;
+    for (var index = 0; index < first.length; index++) {
+      if (first[index] != second[index]) return false;
+    }
+    return true;
   }
 
   List<Novel> filter(

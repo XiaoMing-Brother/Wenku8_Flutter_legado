@@ -661,19 +661,13 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage>
                                           children: [
                                             AppText(
                                               book?.title ?? '书籍 $row',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                              ),
+                                              style: appListTitleStyle(context),
                                             ),
                                             const SizedBox(height: 6),
                                             AppText(
                                               '${marks.length} 条书签与标记',
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                height: 1.4,
-                                                color: Theme.of(
-                                                  context,
-                                                ).colorScheme.onSurfaceVariant,
+                                              style: appListDetailStyle(
+                                                context,
                                               ),
                                             ),
                                           ],
@@ -722,42 +716,26 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage>
                                         mark.note.isEmpty) ...[
                                       AppText(
                                         mark.kindLabel,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                        style: appListTitleStyle(context),
                                       ),
                                       const SizedBox(height: 10),
                                     ],
                                     if (_category != '_book') ...[
                                       AppText(
                                         novel?.title ?? '书籍 ${entry.novelId}',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                        style: appListTitleStyle(context),
                                       ),
                                       const SizedBox(height: 6),
                                     ],
                                     AppText(
                                       mark.chapterTitle,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        height: 1.4,
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
+                                      style: appListDetailStyle(context),
                                     ),
                                     if (mark.category.isNotEmpty) ...[
                                       const SizedBox(height: 6),
                                       AppText(
                                         '分类 · ${mark.category}',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          height: 1.4,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.onSurfaceVariant,
-                                        ),
+                                        style: appListDetailStyle(context),
                                       ),
                                     ],
                                   ],

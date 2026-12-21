@@ -14,6 +14,7 @@ import 'feature_pages.dart';
 import 'library_state.dart';
 import 'official_books.dart';
 import 'pages.dart' show openDetail, openInSourceSearch;
+import 'ui_skin.dart';
 
 /// 发现页直接请求起点/番茄官网榜单接口，不经过书源规则，也不要求导入书源。
 class DiscoveryRankingsPage extends StatefulWidget {
@@ -617,11 +618,13 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
               book.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                height: 1.3,
-                fontWeight: FontWeight.w600,
-              ),
+              style: UiSkinTokens.of(context).modern
+                  ? ModernTypography.cardTitle
+                  : const TextStyle(
+                      fontSize: 13,
+                      height: 1.3,
+                      fontWeight: FontWeight.w600,
+                    ),
             ),
             const SizedBox(height: 2),
             AppText(
@@ -629,7 +632,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 11,
+                fontSize: UiSkinTokens.of(context).modern ? 12 : 11,
                 height: 1.3,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -641,7 +644,7 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 10,
+                  fontSize: UiSkinTokens.of(context).modern ? 11 : 10,
                   height: 1.3,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

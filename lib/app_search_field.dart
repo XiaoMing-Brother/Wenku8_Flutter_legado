@@ -43,8 +43,9 @@ class _AppSearchFieldState extends State<AppSearchField> {
 
   @override
   Widget build(BuildContext context) {
+    final modern = UiSkinTokens.of(context).modern;
     final child = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 46),
+      constraints: BoxConstraints(minHeight: modern ? 44.1 : 46),
       child: Row(
         children: [
           if (widget.showLeading)
@@ -52,7 +53,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
               width: 44,
               child: ArchiveIcon(
                 CupertinoIcons.search,
-                size: 19,
+                size: modern ? 18 : 19,
                 color: Theme.of(context).colorScheme.onSurfaceVariant,
               ),
             ),
@@ -63,7 +64,9 @@ class _AppSearchFieldState extends State<AppSearchField> {
               focusNode: widget.focusNode,
               autofocus: widget.autofocus,
               textInputAction: TextInputAction.search,
-              style: const TextStyle(fontSize: 14, height: 1.25),
+              style: modern
+                  ? ModernTypography.searchHint
+                  : const TextStyle(fontSize: 14, height: 1.25),
               onTap: () => AppHaptics.play(context, HapticCue.selection),
               onTapAlwaysCalled: true,
               onChanged: widget.onChanged,
@@ -73,11 +76,13 @@ class _AppSearchFieldState extends State<AppSearchField> {
               },
               decoration: InputDecoration(
                 hintText: appText(context, widget.hint),
-                hintStyle: TextStyle(
-                  fontSize: 14,
-                  height: 1.25,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                hintStyle:
+                    (modern
+                            ? ModernTypography.searchHint
+                            : const TextStyle(fontSize: 14, height: 1.25))
+                        .copyWith(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
                 filled: false,
                 isDense: true,
                 contentPadding: const EdgeInsets.symmetric(vertical: 8),
@@ -94,7 +99,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
                 ? const SizedBox(width: 12)
                 : SizedBox(
                     width: 40,
-                    height: 46,
+                    height: modern ? 44.1 : 46,
                     child: ArchiveIconButton(
                       tooltip: appText(context, '清空搜索'),
                       onPressed: () {
@@ -113,8 +118,7 @@ class _AppSearchFieldState extends State<AppSearchField> {
       ),
     );
     if (widget.embedded) return child;
-    final tokens = UiSkinTokens.of(context);
-    if (tokens.modern) {
+    if (modern) {
       final scheme = Theme.of(context).colorScheme;
       final dark = scheme.brightness == Brightness.dark;
       final contrast = MediaQuery.highContrastOf(context);
@@ -143,7 +147,15 @@ class _AppSearchFieldState extends State<AppSearchField> {
               ),
             ),
           ),
-          child: child,
+          child: LiquidGlass(
+            radius: 23,
+            thickness: 0,
+            tintOpacity: 0,
+            blur: _focused || contrast
+                ? 0
+                : GlassAppearance.of(context).blur.clamp(0.0, 9.0),
+            child: child,
+          ),
         ),
       );
     }

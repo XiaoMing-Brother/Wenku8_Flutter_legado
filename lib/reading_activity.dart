@@ -224,6 +224,21 @@ class ReadingActivityStore extends ChangeNotifier {
     if (persist) await _persist?.call();
   }
 
+  /// 待匹配书籍替换成真实书源身份时，把它的时长一并迁移过去。
+  String? remappedBookRecord(int from, int to) {
+    if (from == to) return null;
+    final record = _ActivityRecord.decode(encode());
+    return record.remapBook(from, to) ? record.encode() : null;
+  }
+
+  Future<void> remapBookId(int from, int to, {bool persist = true}) async {
+    _validateBookId(from);
+    _validateBookId(to);
+    if (from == to || !_record.remapBook(from, to)) return;
+    _changed();
+    if (persist) await _persist?.call();
+  }
+
   void _changed() {
     _days = null;
     _hours = null;
@@ -453,6 +468,30 @@ class _ActivityRecord {
       }
     }
     return this;
+  }
+
+  bool remapBook(int from, int to) {
+    if (from == to) return false;
+    var changed = false;
+    for (final source in sources.values) {
+      for (final counter in source.values) {
+        if (counter.bookIds.remove(from)) {
+          counter.bookIds.add(to);
+          changed = true;
+        }
+        final moved = counter.bookMilliseconds.remove(from);
+        if (moved != null) {
+          counter.bookMilliseconds.update(
+            to,
+            (value) => max(value, moved),
+            ifAbsent: () => moved,
+          );
+          changed = true;
+        }
+      }
+    }
+    if (details.remapBook(from, to)) changed = true;
+    return changed;
   }
 
   List<ReadingActivityDay> aggregate() {

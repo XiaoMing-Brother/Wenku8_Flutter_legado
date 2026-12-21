@@ -99,6 +99,7 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
       context,
       title: '删除插图位置？',
       message: '仅移除正文中的排版位置，卷末原图和正文保留。',
+      destructive: true,
       confirmLabel: '删除插图位置',
       reduceMotion: widget.state.reduceMotion,
     )) {

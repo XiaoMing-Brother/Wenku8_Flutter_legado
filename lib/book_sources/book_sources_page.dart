@@ -10,8 +10,10 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../app_interactions.dart';
 import '../app_palette.dart';
-import '../app_search_field.dart';
+import '../archive_search_page.dart';
 import '../app_ui.dart';
+import '../glass_palette.dart';
+import '../ui_skin.dart';
 import 'book_source_debug_page.dart';
 import '../book_documents.dart';
 import '../dock_layout.dart';
@@ -210,6 +212,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
       context,
       title: '删除书源？',
       message: '「${source.name}」将从本机书源库中移除，已在本机的书源书籍记录会保留，但重新打开前需要再次导入该书源。',
+      destructive: true,
       confirmLabel: '删除书源',
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );
@@ -246,6 +249,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
       context,
       title: '删除书源？',
       message: '选中的 ${keys.length} 个书源将从本机书源库中移除，已在本机的书源书籍记录会保留。',
+      destructive: true,
       confirmLabel: '删除书源',
       reduceMotion: MediaQuery.disableAnimationsOf(context),
     );
@@ -429,7 +433,10 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     setState(() => _groupFilter = selected.isEmpty ? null : selected);
   }
 
-  Future<void> _openSourceActions(BuildContext anchor) async {
+  Future<void> _openSourceActions(
+    BuildContext anchor, {
+    bool importing = false,
+  }) async {
     final action = await showGlassMenu<String>(
       context: anchor,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
@@ -437,50 +444,46 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          GlassMenuItem(
-            label: '导入书源',
-            icon: CupertinoIcons.folder,
-            order: 0,
-            onPressed: () => Navigator.pop(menu, 'file'),
-          ),
-          GlassMenuItem(
-            label: '从链接导入',
-            icon: CupertinoIcons.link,
-            order: 1,
-            onPressed: () => Navigator.pop(menu, 'link'),
-          ),
-          GlassMenuItem(
-            label: '从剪贴板读取',
-            icon: CupertinoIcons.doc_on_doc,
-            order: 2,
-            onPressed: () => Navigator.pop(menu, 'paste'),
-          ),
-          GlassMenuItem(
-            label: '导出全部',
-            icon: CupertinoIcons.square_arrow_up,
-            order: 3,
-            onPressed: () => Navigator.pop(menu, 'export'),
-          ),
-          GlassMenuItem(
-            label: _preparing ? '正在准备书源引擎' : '重新检查书源引擎',
-            icon: CupertinoIcons.refresh,
-            order: 4,
-            onPressed: () => Navigator.pop(menu, 'refresh'),
-          ),
-          if (widget.books?.isNotEmpty == true && widget.repository != null)
+          if (importing) ...[
             GlassMenuItem(
-              label: '批量换源书籍',
-              icon: CupertinoIcons.arrow_swap,
-              order: 5,
-              onPressed: () => Navigator.pop(menu, 'batch'),
+              label: '从文件导入',
+              icon: CupertinoIcons.folder,
+              order: 0,
+              onPressed: () => Navigator.pop(menu, 'file'),
             ),
-          if (_visibleSources.isNotEmpty)
             GlassMenuItem(
-              label: '校验当前列表',
-              icon: CupertinoIcons.checkmark_circle,
-              order: 6,
-              onPressed: () => Navigator.pop(menu, 'validate'),
+              label: '从链接导入',
+              icon: CupertinoIcons.link,
+              order: 1,
+              onPressed: () => Navigator.pop(menu, 'link'),
             ),
+            GlassMenuItem(
+              label: '从剪贴板读取',
+              icon: CupertinoIcons.doc_on_doc,
+              order: 2,
+              onPressed: () => Navigator.pop(menu, 'paste'),
+            ),
+          ] else ...[
+            GlassMenuItem(
+              label: '导出全部',
+              icon: CupertinoIcons.square_arrow_up,
+              order: 0,
+              onPressed: () => Navigator.pop(menu, 'export'),
+            ),
+            GlassMenuItem(
+              label: _preparing ? '正在准备书源引擎' : '重新检查书源引擎',
+              icon: CupertinoIcons.refresh,
+              order: 1,
+              onPressed: () => Navigator.pop(menu, 'refresh'),
+            ),
+            if (widget.books?.isNotEmpty == true && widget.repository != null)
+              GlassMenuItem(
+                label: '批量换源书籍',
+                icon: CupertinoIcons.arrow_swap,
+                order: 2,
+                onPressed: () => Navigator.pop(menu, 'batch'),
+              ),
+          ],
         ],
       ),
     );
@@ -498,8 +501,6 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         await _prepare();
       case 'batch':
         await _openBatch();
-      case 'validate':
-        await _openValidation(_visibleSources);
     }
   }
 
@@ -748,110 +749,110 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ArchiveFeaturePage(
-    title: '书源',
-    code: 'SOURCE / REGISTRY',
-    actions: [
-      GlassMenuAnchor(
-        child: Builder(
-          builder: (anchor) => GlassIconButton(
-            key: const ValueKey('book-source-actions'),
-            icon: CupertinoIcons.ellipsis,
-            label: '书源操作',
-            onPressed: () => _openSourceActions(anchor),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _library.changes,
+    builder: (context, _) {
+      final visible = _visibleSources;
+      final showStatus =
+          UiSkinTokens.of(context).modern ||
+          _importing ||
+          _selecting ||
+          _preparing ||
+          !_library.engineAvailable;
+      final padding = ArchiveSearchPage.listPadding(
+        context,
+        hasStatus: showStatus,
+      );
+      return ArchiveSearchPage(
+        title: '书源',
+        code: 'SOURCE / REGISTRY',
+        actions: [
+          GlassMenuAnchor(
+            child: Builder(
+              builder: (anchor) => GlassIconButton(
+                key: const ValueKey('book-source-actions'),
+                icon: CupertinoIcons.ellipsis,
+                label: '书源操作',
+                onPressed: () => _openSourceActions(anchor),
+              ),
+            ),
           ),
-        ),
-      ),
-    ],
-    child: AnimatedBuilder(
-      animation: _library.changes,
-      builder: (context, _) {
-        final visible = _visibleSources;
-        final padding = featurePadding(context).copyWith(bottom: 0);
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Padding(
-              padding: padding,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AppSearchField(
-                    inputKey: const ValueKey('book-source-search'),
-                    controller: _query,
-                    hint: '搜索名称、链接或分组',
-                    onChanged: (value) =>
-                        setState(() => _searchQuery = value.trim()),
+        ],
+        inputKey: const ValueKey('book-source-search'),
+        controller: _query,
+        hint: '搜索名称、链接或分组',
+        onChanged: (value) => setState(() => _searchQuery = value.trim()),
+        status: _toolbar(context, visible.length),
+        showStatus: showStatus,
+        lockSearch: _selecting,
+        dock: _selecting
+            ? SizedBox(
+                width: DockLayout.widthFor(4),
+                child: _selectionDock(context),
+              )
+            : ArchiveActionDock(
+                addLabel: '导入书源',
+                onAdd: _importing
+                    ? null
+                    : (anchor) => _openSourceActions(anchor, importing: true),
+                actions: [
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.line_horizontal_3_decrease,
+                    label: '筛选',
+                    selected: _filter != _SourceFilter.all,
+                    onPressed: _openFilterMenu,
                   ),
-                  const SizedBox(height: 4),
-                  _toolbar(context, visible.length),
-                  const SizedBox(height: 6),
-                  Expanded(
-                    child: visible.isEmpty
-                        ? _empty(context)
-                        : ListView.separated(
-                            key: const PageStorageKey('book-sources-list'),
-                            padding: EdgeInsets.only(
-                              bottom: _selecting
-                                  ? DockLayout.underlayExtentOf(context) + 12
-                                  : featurePadding(context).bottom,
-                            ),
-                            itemCount: visible.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 14),
-                            itemBuilder: (context, index) {
-                              final source = visible[index];
-                              final expanded =
-                                  !_selecting &&
-                                  identical(_expandedSource, source);
-                              return Column(
-                                key: ValueKey(source.key),
-                                children: [
-                                  _sourcePanel(context, source, expanded),
-                                  if (expanded) _sourceRankings(source),
-                                ],
-                              );
-                            },
-                          ),
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.folder,
+                    label: '分组',
+                    selected: _groupFilter != null,
+                    onPressed: (_) => _chooseGroupFilter(),
+                  ),
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.sort_down,
+                    label: '排序',
+                    selected: _sort != _SourceSort.importOrder,
+                    onPressed: _openSortMenu,
+                  ),
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.checkmark_circle,
+                    label: '多选',
+                    onPressed: (_) => _toggleSelecting(),
+                  ),
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.checkmark_circle,
+                    label: '校验',
+                    onPressed: visible.isEmpty
+                        ? null
+                        : (_) => _openValidation(visible),
                   ),
                 ],
               ),
-            ),
-            if (_selecting) ...[
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: DockUnderlay(
-                  contentHeight: DockLayout.heightOf(context),
-                ),
+        child: visible.isEmpty
+            ? Padding(padding: padding, child: _empty(context))
+            : ListView.separated(
+                key: const PageStorageKey('book-sources-list'),
+                padding: padding,
+                itemCount: visible.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 14),
+                itemBuilder: (context, index) {
+                  final source = visible[index];
+                  final expanded =
+                      !_selecting && identical(_expandedSource, source);
+                  return Column(
+                    key: ValueKey(source.key),
+                    children: [
+                      _sourcePanel(context, source, expanded),
+                      if (expanded) _sourceRankings(source),
+                    ],
+                  );
+                },
               ),
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    DockLayout.actionSideInset +
-                        MediaQuery.viewPaddingOf(context).left,
-                    0,
-                    DockLayout.actionSideInset +
-                        MediaQuery.viewPaddingOf(context).right,
-                    DockLayout.bottomPaddingOf(context, viewPadding: true),
-                  ),
-                  child: SizedBox(
-                    width: DockLayout.widthFor(4),
-                    child: _selectionDock(context),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        );
-      },
-    ),
+      );
+    },
   );
 
   Widget _toolbar(BuildContext context, int visibleCount) {
-    final action = Theme.of(context).extension<AppTonalColors>()?.action;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final unavailable = !_preparing && !_library.engineAvailable;
     final failed = unavailable && _library.prepareError != null;
@@ -869,65 +870,27 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final count = _selecting
         ? '$visibleCount 项可见'
         : '$visibleCount/${_library.sources.length}';
+    final filter = _filter == _SourceFilter.all ? '' : ' · ${_filter.label}';
     final group = _groupFilter == null ? '' : ' · 分组：$_groupFilter';
     final scope = _library.searchScope.isAll
         ? ''
         : ' · 范围：${_library.searchScopeLabel}';
     return SizedBox(
       height: 46,
-      child: Row(
-        children: [
-          Expanded(
-            child: Tooltip(
-              message: _engineMessage(),
-              child: Text(
-                '$status · $count$group$scope',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: unavailable
-                      ? Theme.of(context).colorScheme.error
-                      : muted,
-                ),
-              ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: Tooltip(
+          message: _engineMessage(),
+          child: Text(
+            '$status · $count$filter$group$scope',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: unavailable ? Theme.of(context).colorScheme.error : muted,
             ),
           ),
-          GlassMenuAnchor(
-            child: Builder(
-              builder: (anchor) => GlassIconButton(
-                icon: CupertinoIcons.line_horizontal_3_decrease,
-                label: '筛选：${_filter.label}',
-                color: _filter == _SourceFilter.all ? null : action,
-                onPressed: () => _openFilterMenu(anchor),
-              ),
-            ),
-          ),
-          GlassIconButton(
-            icon: CupertinoIcons.folder,
-            label: _groupFilter == null ? '分组筛选' : '分组：$_groupFilter',
-            color: _groupFilter == null ? null : action,
-            onPressed: _chooseGroupFilter,
-          ),
-          GlassMenuAnchor(
-            child: Builder(
-              builder: (anchor) => GlassIconButton(
-                icon: CupertinoIcons.sort_down,
-                label: '排序：${_sort.label}',
-                color: _sort == _SourceSort.importOrder ? null : action,
-                onPressed: () => _openSortMenu(anchor),
-              ),
-            ),
-          ),
-          GlassIconButton(
-            icon: _selecting
-                ? CupertinoIcons.xmark_circle_fill
-                : CupertinoIcons.checkmark_circle,
-            label: _selecting ? '完成多选' : '多选',
-            color: _selecting ? action : null,
-            onPressed: _toggleSelecting,
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -950,7 +913,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           title: appText(context, '还没有书源'),
           message: appText(
             context,
-            '从右上角导入阅读（Legado）格式的书源 JSON 后，搜索结果会和官方站点结果一起显示。',
+            '点击底部「＋」导入阅读（Legado）格式的书源 JSON 后，搜索结果会和官方站点结果一起显示。',
           ),
         )
       : ContentNotice(
@@ -970,6 +933,9 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         );
 
   Widget _selectionDock(BuildContext context) {
+    final modern = UiSkinTokens.of(context).modern;
+    final scheme = Theme.of(context).colorScheme;
+    final highContrast = MediaQuery.highContrastOf(context);
     final keys = _selectedKeys;
     final visible = _visibleSources.map((source) => source.key).toSet();
     final allVisible = visible.isNotEmpty && visible.every(keys.contains);
@@ -980,10 +946,17 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final allEnabled =
         selectedSources.isNotEmpty &&
         selectedSources.every((source) => source.enabled);
-    return LiquidGlass(
+    final glass = LiquidGlass(
       key: const ValueKey('book-source-selection-dock'),
-      radius: DockLayout.heightOf(context) / 2,
-      thickness: 16,
+      radius: modern
+          ? ArchiveActionDock.height / 2
+          : DockLayout.heightOf(context) / 2,
+      thickness: modern ? 18 : 16,
+      blur: modern
+          ? GlassSurfaceTokens.floatingDockBlurFor(
+              GlassAppearance.of(context).blur,
+            )
+          : null,
       padding: const EdgeInsets.symmetric(
         horizontal: DockLayout.horizontalInset,
       ),
@@ -1034,6 +1007,17 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         ],
       ),
     );
+    return modern && !highContrast
+        ? DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(ArchiveActionDock.height / 2),
+              boxShadow: GlassSurfaceTokens.floatingDockShadow(
+                scheme.brightness,
+              ),
+            ),
+            child: glass,
+          )
+        : glass;
   }
 
   Widget _selectionDockAction(
@@ -1044,10 +1028,13 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     bool destructive = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final modern = UiSkinTokens.of(context).modern;
     final color = onPressed == null
         ? Theme.of(context).disabledColor
         : destructive
-        ? scheme.error
+        ? modern
+              ? GlassSurfaceTokens.confirmationDestructive(scheme.brightness)
+              : scheme.error
         : Theme.of(context).extension<AppTonalColors>()?.action ??
               scheme.onSurface;
     return Semantics(
@@ -1057,13 +1044,19 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
       child: JellyTapSurface(
         onTap: onPressed,
         child: SizedBox(
-          height: DockLayout.heightOf(context),
+          height: modern
+              ? ArchiveActionDock.height
+              : DockLayout.heightOf(context),
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                ArchiveIcon(icon, size: DockLayout.iconSize, color: color),
-                const SizedBox(height: DockLayout.labelGap),
+                ArchiveIcon(
+                  icon,
+                  size: modern ? 25 : DockLayout.iconSize,
+                  color: color,
+                ),
+                SizedBox(height: modern ? 2 : DockLayout.labelGap),
                 Flexible(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -1071,7 +1064,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
                       label,
                       maxLines: 1,
                       style: TextStyle(
-                        fontSize: DockLayout.labelFontSize,
+                        fontSize: modern ? 13 : DockLayout.labelFontSize,
                         fontWeight: FontWeight.w600,
                         color: color,
                       ),
@@ -1757,6 +1750,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final action = Theme.of(context).extension<AppTonalColors>()?.action;
     final scheme = Theme.of(context).colorScheme;
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    final modern = UiSkinTokens.of(context).modern;
     final host = Uri.tryParse(source.key)?.host ?? '';
     final details = <String>[
       if (source.groups.isNotEmpty) source.groups.join(' / '),
@@ -1779,7 +1773,11 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           : null,
       // 普通行沿用 ContentPanel 的皮肤默认描边，与「我的」页等列表保持一致；
       // 只有选中/展开时才对边框加粗或染色。
-      borderWidth: selected ? 1.2 : expanded ? .7 : null,
+      borderWidth: selected
+          ? 1.2
+          : expanded
+          ? .7
+          : null,
       backgroundColor: selected
           ? action?.withValues(alpha: .045)
           : expanded
@@ -1802,10 +1800,13 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
                         source.name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: expanded ? action : null,
-                        ),
+                        style:
+                            (modern
+                                    ? ModernTypography.listTitle
+                                    : const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ))
+                                .copyWith(color: expanded ? action : null),
                       ),
                     ),
                     if (!_selecting &&
@@ -1848,7 +1849,11 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
                     details,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, height: 1.4, color: muted),
+                    style: TextStyle(
+                      fontSize: modern ? 13 : 12,
+                      height: 1.4,
+                      color: muted,
+                    ),
                   ),
                 ),
               ],
@@ -1856,10 +1861,9 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
           ),
           const SizedBox(width: 4),
           if (_selecting)
-            ArchiveIcon(
-              selected
-                  ? CupertinoIcons.check_mark_circled_solid
-                  : CupertinoIcons.circle,
+            ArchiveSelectionMark(
+              selected: selected,
+              checkedIcon: CupertinoIcons.check_mark_circled_solid,
               size: 20,
               color: selected ? action : muted,
             )
@@ -3653,23 +3657,10 @@ class _SourceImportSheetState extends State<_SourceImportSheet> {
             ),
           ],
           const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              GlassTextButton(
-                compact: true,
-                onPressed: _busy ? null : () => Navigator.pop(context),
-                child: const AppText('取消'),
-              ),
-              const SizedBox(width: 8),
-              GlassTextButton(
-                compact: true,
-                onPressed: _busy ? null : _submit,
-                child: AppText(
-                  _busy ? '正在导入' : (widget.link ? '下载并导入' : '确认导入'),
-                ),
-              ),
-            ],
+          ConfirmationActions(
+            onCancel: _busy ? null : () => Navigator.pop(context),
+            onConfirm: _busy ? null : _submit,
+            confirmLabel: _busy ? '正在导入' : (widget.link ? '下载并导入' : '确认导入'),
           ),
         ],
       ),

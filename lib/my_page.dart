@@ -53,6 +53,7 @@ class MyPage extends StatelessWidget {
                 title: '统计',
                 subtitle: '阅读记录、藏书与书签',
                 icon: CupertinoIcons.chart_bar,
+                showIconBackground: false,
                 onTap: () => pushNovelPage<void>(
                   context,
                   ReadingStatisticsPage(state: state, repository: repository),
@@ -74,6 +75,7 @@ class MyPage extends StatelessWidget {
                     title: '书签',
                     subtitle: count == 0 ? '收藏喜欢的句子与阅读位置' : '$count 条书签与摘录',
                     icon: CupertinoIcons.bookmark,
+                    showIconBackground: false,
                     onTap: () => pushNovelPage<void>(
                       context,
                       BookmarkLibraryPage(state: state, repository: repository),
@@ -101,6 +103,7 @@ class MyPage extends StatelessWidget {
                             ? '导入阅读（Legado）格式的书源'
                             : '${sources.sources.length} 个书源 · ${sources.enabledCount} 个已启用',
                         icon: CupertinoIcons.link,
+                        showIconBackground: false,
                         onTap: () => pushNovelPage<void>(
                           context,
                           BookSourcesPage(
@@ -123,6 +126,7 @@ class MyPage extends StatelessWidget {
                 title: '订阅',
                 subtitle: '管理 RSS、Atom 与 Legado 订阅源',
                 icon: CupertinoIcons.antenna_radiowaves_left_right,
+                showIconBackground: false,
                 onTap: () => pushNovelPage<void>(
                   context,
                   SubscriptionPage(
@@ -138,11 +142,13 @@ class MyPage extends StatelessWidget {
                 title: '设置',
                 subtitle: '阅读、外观、性能与本地数据',
                 icon: CupertinoIcons.settings,
+                showIconBackground: false,
                 onTap: () => pushNovelPage<void>(
                   context,
                   ArchiveFeaturePage(
                     title: '设置',
                     code: 'SYSTEM / PREFERENCES',
+                    collapseTitle: true,
                     child: SettingsPage(
                       state: state,
                       repository: repository,
@@ -159,6 +165,7 @@ class MyPage extends StatelessWidget {
                 subtitle:
                     '版本 ${updates?.installed?.version ?? currentAppVersion}${updates?.available == true ? ' · 有新版本' : ''}',
                 icon: CupertinoIcons.info_circle,
+                showIconBackground: false,
                 onTap: () => pushNovelPage<void>(
                   context,
                   AppUpdatePage(updates: updates),

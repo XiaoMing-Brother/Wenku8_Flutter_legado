@@ -192,6 +192,7 @@ extension _DetailShelf on _DetailPageState {
       context,
       title: '移出书架？',
       message: '「${novel.title}」会从书架移除，阅读进度、书签与笔记保留。$cacheLine$copyLine',
+      destructive: true,
       confirmLabel: '移出书架',
       reduceMotion: _reduceMotion,
     );

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'ui_skin.dart';
 import 'feature_pages.dart';
 import 'haptic_preferences.dart';
 import 'library_state.dart';
@@ -170,7 +171,7 @@ class _HapticSettingsPageState extends State<HapticSettingsPage>
   );
 
   TextStyle get _supportingStyle => TextStyle(
-    fontSize: 12,
+    fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
     height: 1.4,
     color: Theme.of(context).colorScheme.onSurfaceVariant,
   );
@@ -312,7 +313,7 @@ class _HapticSettingsPageState extends State<HapticSettingsPage>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            AppText(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            AppText(title, style: appListTitleStyle(context)),
             const SizedBox(height: 6),
             AppText(description, style: _supportingStyle),
           ],

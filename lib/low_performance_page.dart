@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'ui_skin.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
 import 'performance_preferences.dart';
@@ -117,10 +118,12 @@ class _LowPerformancePageState extends State<LowPerformancePage> {
             ]) ...[
               AppText(
                 group.$1,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: UiSkinTokens.of(context).modern
+                    ? ModernTypography.sectionTitle
+                    : const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
               ),
               const SizedBox(height: 12),
               ContentPanel(
@@ -173,15 +176,12 @@ class _LowPerformancePageState extends State<LowPerformancePage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              AppText(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+              AppText(title, style: appListTitleStyle(context)),
               const SizedBox(height: 6),
               AppText(
                 description,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
                   height: 1.4,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),

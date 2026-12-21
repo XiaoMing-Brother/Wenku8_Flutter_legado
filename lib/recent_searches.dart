@@ -5,6 +5,7 @@ import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
+import 'ui_skin.dart';
 
 class RecentSearches extends StatelessWidget {
   const RecentSearches({
@@ -20,7 +21,8 @@ class RecentSearches extends StatelessWidget {
     final confirmed = await confirmNovelAction(
       context,
       title: '删除最近搜索？',
-      message: '本机保存的搜索关键词会移除，不影响书架、阅读进度或书签。',
+      message: '本机保存的 ${state.recentSearches.length} 条搜索关键词会移除，不影响书架、阅读进度或书签。',
+      destructive: true,
       confirmLabel: '删除最近搜索',
       reduceMotion: state.reduceMotion,
     );
@@ -46,10 +48,7 @@ class RecentSearches extends StatelessWidget {
             Row(
               children: [
                 const Expanded(
-                  child: AppText(
-                    '最近搜索',
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
+                  child: ArchiveSection(title: '最近搜索', code: 'SEARCH / RECENT'),
                 ),
                 GlassIconButton(
                   icon: CupertinoIcons.trash,
@@ -76,7 +75,9 @@ class RecentSearches extends StatelessWidget {
                         color: Theme.of(
                           context,
                         ).colorScheme.onSurface.withValues(alpha: .055),
-                        borderRadius: BorderRadius.circular(18),
+                        borderRadius: BorderRadius.circular(
+                          UiSkinTokens.of(context).controlRadius,
+                        ),
                       ),
                       child: AppText(
                         query,

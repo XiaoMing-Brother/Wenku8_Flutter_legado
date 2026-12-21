@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 
 import 'book_sources/book_source_library.dart';
 import 'book_sources/book_source_store.dart';
+import 'catalog.dart';
 import 'book_shelf_content_preferences.dart';
 import 'dict_rules/dict_rule.dart';
 import 'dict_rules/dict_rule_store.dart';
@@ -55,14 +57,18 @@ const legadoBackupFiles = <String, String>{
   'searchHistory.json': '搜索历史',
 };
 
+/// 需要结合本机书目映射才能写入的阅读类文件。
+const legadoBackupReadingFiles = <String, String>{
+  'readRecord.json': '阅读记录',
+  'readRecordDetail.json': '阅读时长明细',
+};
+
 /// 备份里存在但暂不导入的文件名与原因。
 const _unsupportedBackupFiles = <String, String>{
-  'bookshelf.json': '书目与阅读进度由书单入口单独处理',
+  'bookshelf.json': '书目与阅读进度由当前导入入口处理',
   'bookmark.json': '书签依赖书目匹配，暂不导入',
   'bookMarking.json': '划线依赖书目匹配，暂不导入',
-  'readRecord.json': '阅读记录依赖书目匹配，暂不导入',
-  'readRecordDetail.json': '阅读记录明细依赖书目匹配，暂不导入',
-  'readRecordSession.json': '阅读时段依赖书目匹配，暂不导入',
+  'readRecordSession.json': '阅读时段已由日级时长明细覆盖，不单独导入',
   'bookSeries.json': '系列信息依赖书目匹配，暂不导入',
   'rssStar.json': '订阅收藏依赖订阅源匹配，暂不导入',
   'bubble.json': '段评气泡包尚未提供兼容的存储位置，暂不导入',
@@ -107,6 +113,8 @@ List<String> legadoBackupPresentLabels(List<int> bytes) {
     if (entries.containsKey('bookshelf.json')) '书架',
     for (final entry in legadoBackupFiles.entries)
       if (entries.containsKey(entry.key.toLowerCase())) entry.value,
+    for (final entry in legadoBackupReadingFiles.entries)
+      if (entries.containsKey(entry.key.toLowerCase())) entry.value,
   ];
 }
 
@@ -132,7 +140,11 @@ Future<LegadoBackupReport> importLegadoBackup({
     throw FormatException('无法读取备份文件：$error');
   }
   final supportedNames = {
-    for (final name in legadoBackupFiles.keys) name.toLowerCase(),
+    for (final name in [
+      ...legadoBackupFiles.keys,
+      ...legadoBackupReadingFiles.keys,
+    ])
+      name.toLowerCase(),
   };
   final knownNames = {...supportedNames, ..._unsupportedLower.keys};
   if (!entries.keys.any(knownNames.contains)) {
@@ -181,7 +193,10 @@ Future<LegadoBackupReport> importLegadoBackup({
   final tocFile = entries['txttocrule.json'];
   if (tocFile != null) {
     try {
-      final result = await txtTocRules.importText(textOf(tocFile));
+      final result = await txtTocRules.importText(
+        textOf(tocFile),
+        preserveSerialNumber: true,
+      );
       imported[legadoBackupFiles['txtTocRule.json']!] =
           result.added + result.updated;
       if (result.skipped > 0) {
@@ -194,21 +209,28 @@ Future<LegadoBackupReport> importLegadoBackup({
 
   final dictFile = entries['dictrule.json'];
   if (dictFile != null) {
-    var written = 0;
+    final valid = <DictRule>[];
     for (final rule in parseLegadoDictRules(textOf(dictFile))) {
       final error = rule.validationError;
       if (error != null) {
         failed.add('字典规则「${rule.name}」：$error');
         continue;
       }
-      try {
-        await dictRules.add(rule);
-        written++;
-      } on FormatException catch (error) {
-        failed.add('字典规则「${rule.name}」：${error.message}');
-      }
+      valid.add(rule);
     }
-    imported[legadoBackupFiles['dictRule.json']!] = written;
+    try {
+      final result = await dictRules.importRules(
+        valid,
+        preserveSortNumber: true,
+      );
+      imported[legadoBackupFiles['dictRule.json']!] =
+          result.added + result.updated;
+      if (result.skipped > 0) {
+        failed.add('字典规则 ${result.skipped} 条格式不符，已跳过');
+      }
+    } on FormatException catch (error) {
+      failed.add('字典规则导入失败：${error.message}');
+    }
   }
 
   final groupFile = entries['bookgroup.json'];
@@ -371,6 +393,7 @@ List<DictRule> parseLegadoDictRules(String text) {
 
 /// Legado 分组骨架：只保留本机能复现的字段（书名归属随书目导入另议）。
 typedef LegadoGroupSkeleton = ({
+  int groupId,
   int order,
   String name,
   bool show,
@@ -378,11 +401,15 @@ typedef LegadoGroupSkeleton = ({
   String? cover,
 });
 
-/// Legado `BookGroup.bookSort` 索引 → 本机排序；无法映射的（手动/综合等）返回 null。
+/// Legado `BookGroup.bookSort` → 本机排序。
+///
+/// Legado 的取值见 `res/values/arrays.xml` 的 `book_sort`（选项值从 -1 开始，
+/// 0=按阅读时间、1=按更新时间、2=按书名、3=手动排序、4=综合、5=作者、6=文件大小）
+/// 与 `BookshelfRepository.sortByStandard`。本机只有阅读时间、添加时间、书名三档，
+/// 只映射语义完全一致的 0 和 2，其余返回 null 跟随书架当前排序。
 const _legadoGroupSorts = <int, BookShelfContentSort>{
-  1: BookShelfContentSort.recentRead,
-  2: BookShelfContentSort.recentAdded,
-  3: BookShelfContentSort.title,
+  0: BookShelfContentSort.recentRead,
+  2: BookShelfContentSort.title,
 };
 
 /// 解析 `bookGroup.json`：只取自定义分组（groupId > 0），按 order 升序。
@@ -409,6 +436,7 @@ List<LegadoGroupSkeleton> parseLegadoGroups(String text) {
         ? (value['bookSort'] as num).toInt()
         : -1;
     groups.add((
+      groupId: id.toInt(),
       order: value['order'] is num ? (value['order'] as num).toInt() : 0,
       name: name,
       show: value['show'] != false,
@@ -451,4 +479,269 @@ Future<int> importLegadoGroups(
     added++;
   }
   return added;
+}
+
+/// 从 Legado `Book.group` 位掩码中取出命中的自定义分组名，按分组顺序返回。
+///
+/// Legado 每个自定义分组的 `groupId` 是一个独立的二进制位，书籍的 `group`
+/// 是这些位的按位或，因此一本书可以同时属于多个分组。
+List<String> legadoGroupNamesForBook(
+  int groupMask,
+  Iterable<LegadoGroupSkeleton> groups,
+) => [
+  for (final group in groups)
+    if (group.groupId > 0 && (groupMask & group.groupId) != 0) group.name,
+];
+
+/// 把 Legado `bookshelf.json` 的分组归属写成本机分类。
+///
+/// 命中的多个 Legado 分组会全部写入本机的多分类归属；已有分类的书目不会被覆盖。
+/// 返回改动书目数。
+Future<int> applyLegadoBookGroups({
+  required Map<int, int> bookGroups,
+  required List<LegadoGroupSkeleton> groups,
+  required LocalLibraryPreferences organization,
+}) async {
+  if (bookGroups.isEmpty || groups.isEmpty) return 0;
+  final localIds = {
+    for (final entry in organization.allGroups.entries) entry.value: entry.key,
+  };
+  final targets = <int, Set<String>>{};
+  for (final entry in bookGroups.entries) {
+    final bookId = entry.key;
+    if (bookId <= 0 ||
+        entry.value <= 0 ||
+        organization.groupOf(bookId) != LocalLibraryPreferences.unfiled) {
+      continue;
+    }
+    final categories = <String>{};
+    for (final name in legadoGroupNamesForBook(entry.value, groups)) {
+      final category = localIds[name];
+      if (category == null) continue;
+      categories.add(category);
+    }
+    if (categories.isNotEmpty) targets[bookId] = categories;
+  }
+  return organization.assignGroups(targets);
+}
+
+/// Legado `readRecord.json` 中的单书累计记录。
+class LegadoReadRecord {
+  const LegadoReadRecord({
+    required this.title,
+    required this.author,
+    this.lastRead = 0,
+    this.readTime = 0,
+  });
+
+  final String title;
+  final String author;
+  final int lastRead;
+  final int readTime;
+}
+
+/// Legado `readRecordDetail.json` 中按天、按书统计的阅读时长。
+class LegadoReadRecordDetail {
+  const LegadoReadRecordDetail({
+    required this.title,
+    required this.author,
+    required this.date,
+    required this.readTime,
+    this.firstReadTime = 0,
+    this.lastReadTime = 0,
+    this.readWords = 0,
+  });
+
+  final String title;
+  final String author;
+  final String date;
+  final int readTime;
+  final int firstReadTime;
+  final int lastReadTime;
+  final int readWords;
+}
+
+class LegadoReadingActivitySample {
+  const LegadoReadingActivitySample({
+    required this.bookKey,
+    required this.bookId,
+    required this.date,
+    required this.milliseconds,
+  });
+
+  final String bookKey;
+  final int bookId;
+  final String date;
+  final int milliseconds;
+}
+
+String legadoBookKey(String title, String author) =>
+    '${sourceSearchTitleKey(title)}\u0000'
+    '${sourceAuthorName(author).replaceAll(RegExp(r'[\s\u3000]+'), '').toLowerCase()}';
+
+List<LegadoReadRecord> parseLegadoReadRecords(String text) {
+  final rows = _legadoRows(text, '阅读记录');
+  final records = <String, LegadoReadRecord>{};
+  for (final row in rows) {
+    final title = _legadoText(
+      row['bookName'] ?? row['name'] ?? row['title'],
+      500,
+    );
+    if (title.isEmpty) continue;
+    final author = _legadoText(row['bookAuthor'] ?? row['author'], 500);
+    final record = LegadoReadRecord(
+      title: title,
+      author: author,
+      lastRead: _legadoInt(row['lastRead'], 1000000000000000) ?? 0,
+      readTime: _legadoInt(row['readTime'], 1000000000000000) ?? 0,
+    );
+    final key = legadoBookKey(title, author);
+    final previous = records[key];
+    if (previous == null) {
+      records[key] = record;
+    } else {
+      records[key] = LegadoReadRecord(
+        title: title,
+        author: author,
+        lastRead: record.lastRead > previous.lastRead
+            ? record.lastRead
+            : previous.lastRead,
+        readTime: record.readTime > previous.readTime
+            ? record.readTime
+            : previous.readTime,
+      );
+    }
+  }
+  return List.unmodifiable(records.values);
+}
+
+List<LegadoReadRecordDetail> parseLegadoReadRecordDetails(String text) {
+  final rows = _legadoRows(text, '阅读时长明细');
+  final details = <LegadoReadRecordDetail>[];
+  for (final row in rows) {
+    final title = _legadoText(
+      row['bookName'] ?? row['name'] ?? row['title'],
+      500,
+    );
+    final date = _legadoText(row['date'], 10);
+    final readTime = _legadoInt(row['readTime'], 1000000000000000) ?? 0;
+    if (title.isEmpty || readTime <= 0 || !_legadoDateKey(date)) continue;
+    details.add(
+      LegadoReadRecordDetail(
+        title: title,
+        author: _legadoText(row['bookAuthor'] ?? row['author'], 500),
+        date: date,
+        readTime: readTime,
+        firstReadTime: _legadoInt(row['firstReadTime'], 1000000000000000) ?? 0,
+        lastReadTime: _legadoInt(row['lastReadTime'], 1000000000000000) ?? 0,
+        readWords: _legadoInt(row['readWords'], 1000000000000) ?? 0,
+      ),
+    );
+  }
+  return List.unmodifiable(details);
+}
+
+/// 生成可交给 [ReadingActivityStore.mergeRecord] 的日级台账。
+///
+/// 每本书的每一天使用由书名/日期派生的稳定 sourceId，重复导入同一份备份
+/// 只会取较大值，不会把阅读时长翻倍。
+String? buildLegadoReadingActivityRecord(
+  Iterable<LegadoReadingActivitySample> samples,
+) {
+  final grouped = <String, LegadoReadingActivitySample>{};
+  for (final sample in samples) {
+    if (sample.bookId <= 0 ||
+        sample.milliseconds <= 0 ||
+        !_legadoDateKey(sample.date)) {
+      continue;
+    }
+    final key = '${sample.date}\u0000${sample.bookKey}';
+    final previous = grouped[key];
+    if (previous == null) {
+      grouped[key] = sample;
+    } else {
+      grouped[key] = LegadoReadingActivitySample(
+        bookKey: sample.bookKey,
+        bookId: previous.bookId,
+        date: sample.date,
+        milliseconds: previous.milliseconds + sample.milliseconds,
+      );
+    }
+  }
+  if (grouped.isEmpty) return null;
+  final ordered = grouped.values.toList()
+    ..sort((a, b) {
+      final date = a.date.compareTo(b.date);
+      return date != 0 ? date : a.bookKey.compareTo(b.bookKey);
+    });
+  final earliest = DateTime.parse(ordered.first.date);
+  final sources = <String, Object>{};
+  for (final sample in ordered) {
+    final sourceId = md5
+        .convert(
+          utf8.encode(
+            'legado-read-record\u0000${sample.date}\u0000${sample.bookKey}',
+          ),
+        )
+        .toString();
+    sources[sourceId] = {
+      sample.date: {
+        'milliseconds': sample.milliseconds,
+        'books': [sample.bookId],
+        'bookMilliseconds': {'${sample.bookId}': sample.milliseconds},
+      },
+    };
+  }
+  return jsonEncode({
+    'version': 1,
+    'sourceId': md5.convert(utf8.encode('legado-read-record')).toString(),
+    'startedAt': earliest.millisecondsSinceEpoch,
+    'sources': sources,
+  });
+}
+
+List<Map<dynamic, dynamic>> _legadoRows(String text, String label) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text.trim().replaceFirst('\uFEFF', ''));
+  } on FormatException {
+    throw FormatException('$label不是有效的 JSON');
+  }
+  final List<Object?> values;
+  if (decoded is List) {
+    values = decoded;
+  } else if (decoded is Map) {
+    final nested =
+        decoded['records'] ??
+        decoded['details'] ??
+        decoded['readRecords'] ??
+        decoded['data'];
+    values = nested is List ? nested : [decoded];
+  } else {
+    throw FormatException('$label格式有误');
+  }
+  return [
+    for (final value in values)
+      if (value is Map) value,
+  ];
+}
+
+String _legadoText(Object? value, int max) {
+  if (value is! String) return '';
+  final text = value.trim();
+  return text.length <= max ? text : text.substring(0, max);
+}
+
+int? _legadoInt(Object? value, int max) {
+  if (value is! num) return null;
+  final number = value.toInt();
+  return number < 0 || number > max ? null : number;
+}
+
+bool _legadoDateKey(String value) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value)) return false;
+  final parsed = DateTime.tryParse(value);
+  if (parsed == null) return false;
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${parsed.year}-${two(parsed.month)}-${two(parsed.day)}' == value;
 }

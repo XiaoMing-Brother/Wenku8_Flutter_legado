@@ -203,7 +203,12 @@ class TxtTocRuleStore extends ChangeNotifier {
     _changed();
   }
 
-  Future<TxtTocRuleImportResult> importText(String text) async {
+  /// [preserveSerialNumber] 用于 Legado 备份：规则库按 `serialNumber`
+  /// 决定自动匹配时的优先级，恢复备份时必须保留原值。
+  Future<TxtTocRuleImportResult> importText(
+    String text, {
+    bool preserveSerialNumber = false,
+  }) async {
     await load();
     final batch = decodeTxtTocRules(text);
     final byId = {for (final rule in _rules) rule.id: rule};
@@ -213,20 +218,24 @@ class TxtTocRuleStore extends ChangeNotifier {
     for (final rule in batch.rules) {
       final id = rule.id;
       final existing = byId[id];
+
+      final serialNumber = preserveSerialNumber
+          ? rule.serialNumber
+          : existing?.serialNumber ?? serial;
       if (existing != null) {
         byId[id] = rule.copyWith(
           id: id,
           name: rule.name.trim(),
-          serialNumber: existing.serialNumber,
+          serialNumber: serialNumber,
         );
         updated++;
       } else {
         byId[id] = rule.copyWith(
           id: id,
           name: rule.name.trim(),
-          serialNumber: serial,
+          serialNumber: serialNumber,
         );
-        serial += 10;
+        if (!preserveSerialNumber) serial += 10;
         added++;
       }
     }

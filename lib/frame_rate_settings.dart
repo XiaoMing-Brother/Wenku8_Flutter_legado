@@ -209,14 +209,11 @@ class _FrameRateOptionsState extends State<FrameRateOptions>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Row(
+            Row(
               children: [
-                ArchiveIcon(CupertinoIcons.speedometer, size: 20),
-                SizedBox(width: 10),
-                AppText(
-                  '帧率偏好',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                ),
+                const ArchiveIcon(CupertinoIcons.speedometer, size: 20),
+                const SizedBox(width: 10),
+                AppText('帧率偏好', style: appListTitleStyle(context)),
               ],
             ),
             if (info != null) ...[

@@ -65,7 +65,7 @@ bool bookshelfMatchesCategory(
     case LocalLibraryPreferences.finished:
       return _finishedCategory(id, state, book);
   }
-  return assigned == selected;
+  return state.organization.groupsOf(id).contains(selected);
 }
 
 bool _finishedCategory(int id, LibraryState state, Novel? book) {
@@ -91,11 +91,12 @@ Map<String, int> countShelfCategories(
         counts[category] = counts[category]! + 1;
       }
     }
-    final group = state.organization.groupOf(id);
-    if (group == LocalLibraryPreferences.unfiled) {
-      counts[group] = (counts[group] ?? 0) + 1;
-    } else if (!LocalLibraryPreferences.isBuiltin(group)) {
-      counts[group] = (counts[group] ?? 0) + 1;
+    for (final group in state.organization.groupsOf(id)) {
+      if (group == LocalLibraryPreferences.unfiled) {
+        counts[group] = (counts[group] ?? 0) + 1;
+      } else if (!LocalLibraryPreferences.isBuiltin(group)) {
+        counts[group] = (counts[group] ?? 0) + 1;
+      }
     }
   }
   return counts;

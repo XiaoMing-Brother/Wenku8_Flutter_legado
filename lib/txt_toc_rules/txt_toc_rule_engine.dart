@@ -1,37 +1,28 @@
+import '../replace_rules/legado_regex.dart';
 import 'txt_toc_rule.dart';
 
 enum TxtTocHeading { none, volume, chapter }
 
-/// Compiles a Legado Java/Kotlin expression with the small differences that
-/// matter for TXT imports. Inline `(?i)` and `(?m)` prefixes are translated to
-/// Dart RegExp options; matching is always multi-line and case-insensitive to
-/// preserve this app's existing custom-TXT behaviour.
+/// 用 Legado 的 Java/Kotlin 正则语义编译 TXT 目录表达式。
+///
+/// Legado 使用 `Regex(pattern, RegexOption.MULTILINE)`：默认区分大小写、
+/// `^`/`$` 按行匹配。内联 flag、`\Q…\E`、`\p{…}`、POSIX 类等写法由
+/// [LegadoRegex] 翻译成 Dart 能执行的等价表达式。
 RegExp compileTxtTocRegExp(String source) {
-  var pattern = source;
-  var caseSensitive = false;
-  var multiLine = true;
-  var dotAll = false;
-  var unicode = false;
-  while (true) {
-    final flags = RegExp(r'^\(\?([imsux]+)\)').firstMatch(pattern);
-    if (flags == null) break;
-    final value = flags.group(1)!;
-    if (value.contains('i')) caseSensitive = false;
-    if (value.contains('m')) multiLine = true;
-    if (value.contains('s')) dotAll = true;
-    if (value.contains('u')) unicode = true;
-    if (value.contains('x')) {
-      throw const FormatException('当前引擎不支持 (?x) 扩展空白模式');
-    }
-    pattern = pattern.substring(flags.end).trimLeft();
-  }
-  return RegExp(
-    pattern,
-    caseSensitive: caseSensitive,
-    multiLine: multiLine,
-    dotAll: dotAll,
-    unicode: unicode,
-  );
+  final problems = <String>[];
+  final compiled = LegadoRegex.tryCompile('(?m)$source', problems: problems);
+  if (compiled != null) return compiled.expression;
+  final reason = problems.isEmpty ? '' : '：${problems.join('；')}';
+  throw FormatException('表达式不受当前正则引擎支持$reason');
+}
+
+/// 返回原始 pattern 编译失败的说明；可用时返回 null。
+String? txtTocPatternError(String source) {
+  final problems = <String>[];
+  final compiled = LegadoRegex.tryCompile('(?m)$source', problems: problems);
+  if (compiled != null) return null;
+  if (problems.isEmpty) return '表达式不受当前正则引擎支持';
+  return '表达式不受当前正则引擎支持：${problems.join('；')}';
 }
 
 class TxtTocCompiledRule {
@@ -47,35 +38,28 @@ class TxtTocCompiledRule {
         : compileTxtTocRegExp(rule.volumeRule),
   );
 
-  /// The leading newline gives look-behind rules the same line boundary they
-  /// would see while Legado scans a complete file.
+  /// 与 Legado 的 `TextFile.analyze` 一致：先由章节表达式命中标题，
+  /// 再把 `volumeRule` 作用在这段命中的标题上判断是否分卷。
+  ///
+  /// 前导换行让 look-behind 规则拥有和 Legado 扫描整份文件时相同的行边界。
   TxtTocHeading classify(String line) {
-    final displayLength = line.trim().length;
-    if (displayLength == 0 || displayLength > 90) return TxtTocHeading.none;
-    final candidate = '\n$line';
+    if (line.trim().isEmpty) return TxtTocHeading.none;
+    final match = chapter.firstMatch('\n$line');
+    final title = match?.group(0) ?? '';
+    if (title.trim().isEmpty) return TxtTocHeading.none;
     final volumePattern = volume;
-    if (volumePattern != null) {
-      final contentStart = 1 + line.length - line.trimLeft().length;
-      if (volumePattern
-          .allMatches(candidate)
-          .any((match) => match.start <= contentStart)) {
-        return TxtTocHeading.volume;
-      }
+    if (volumePattern != null && volumePattern.hasMatch(title)) {
+      return TxtTocHeading.volume;
     }
-    return chapter.hasMatch(candidate)
-        ? TxtTocHeading.chapter
-        : TxtTocHeading.none;
+    return TxtTocHeading.chapter;
   }
 }
 
 String? txtTocRulePatternError(TxtTocRule rule) {
-  try {
-    TxtTocCompiledRule.compile(rule);
-  } on FormatException catch (error) {
-    final message = error.message.toString().trim();
-    return message.isEmpty ? '表达式不受当前正则引擎支持' : '表达式不受当前正则引擎支持：$message';
-  }
-  return null;
+  return txtTocPatternError(rule.chapterRule) ??
+      (rule.volumeRule.trim().isEmpty
+          ? null
+          : txtTocPatternError(rule.volumeRule));
 }
 
 List<({int index, String text, TxtTocHeading heading})> testTxtTocRule(

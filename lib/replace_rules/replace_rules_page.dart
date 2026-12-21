@@ -6,10 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
-import '../app_search_field.dart';
 import '../app_ui.dart';
+import '../archive_search_page.dart';
 import '../book_documents.dart';
 import '../feature_pages.dart';
+import '../rule_list_page.dart';
 import 'replace_rule.dart';
 import 'replace_rule_store.dart';
 import 'builtin_replace_rules.dart';
@@ -104,6 +105,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
       context,
       title: '删除替换规则？',
       message: '「${rule.displayName}」将从本机替换库中移除，已缓存的正文不受影响。',
+      destructive: true,
       confirmLabel: '删除替换规则',
       reduceMotion: widget.reduceMotion,
     );
@@ -196,64 +198,52 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ArchiveFeaturePage(
-    title: '替换净化',
-    code: 'READER / TEXT FILTERS',
-    actions: [
-      GlassMenuAnchor(
-        child: Builder(
-          builder: (anchor) => GlassIconButton(
-            key: const ValueKey('replace-rule-actions'),
-            icon: CupertinoIcons.ellipsis,
-            label: '替换规则操作',
-            onPressed: () => _openActions(anchor),
-          ),
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _store,
+    builder: (context, _) {
+      final visible = _visibleRules;
+      return RuleListPage(
+        id: 'replace-rule',
+        title: '替换净化',
+        code: 'READER / TEXT FILTERS',
+        menuLabel: '替换规则操作',
+        reduceMotion: widget.reduceMotion,
+        query: _query,
+        hint: '搜索名称、分组、规则或范围',
+        onChanged: (_) => setState(() {}),
+        status: _toolbar(context),
+        error: _error,
+        loading: _loading,
+        empty: _empty(context),
+        itemCount: visible.length,
+        itemBuilder: (context, index) =>
+            _ruleTile(context, visible[index], index),
+        onReorder: _reorder,
+        onAdd: _edit,
+        onTest: _test,
+        onExport: _export,
+        onPaste: _importFromClipboard,
+        onFile: _importFromFile,
+        builtinLabel: '导入内置净化规则',
+        onBuiltin: _importBuiltin,
+        dockToggle: ArchiveDockToggle(
+          key: const ValueKey('replace-master-switch'),
+          toggleKey: const ValueKey('replace-master-toggle'),
+          label: '总开关',
+          value: _store.enabled,
+          onChanged: _setMasterEnabled,
         ),
-      ),
-    ],
-    child: AnimatedBuilder(
-      animation: _store,
-      builder: (context, _) => Padding(
-        padding: featurePadding(context).copyWith(bottom: 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AppSearchField(
-              inputKey: const ValueKey('replace-rule-search'),
-              controller: _query,
-              hint: '搜索名称、分组、规则或范围',
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: 4),
-            _toolbar(context),
-            if (_error != null) FeatureError(_error),
-            const SizedBox(height: 6),
-            Expanded(
-              child: _loading
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : _visibleRules.isEmpty
-                  ? _empty(context)
-                  : ReorderableListView.builder(
-                      key: const ValueKey('replace-rule-list'),
-                      buildDefaultDragHandles: false,
-                      padding: EdgeInsets.only(
-                        bottom: MediaQuery.paddingOf(context).bottom + 32,
-                      ),
-                      itemCount: _visibleRules.length,
-                      onReorder: (from, to) => _reorder(from, to),
-                      proxyDecorator: (child, _, _) => Material(
-                        color: Theme.of(context).colorScheme.surface,
-                        child: child,
-                      ),
-                      itemBuilder: (context, index) =>
-                          _ruleTile(context, _visibleRules[index], index),
-                    ),
-            ),
-          ],
-        ),
-      ),
-    ),
+      );
+    },
   );
+
+  Future<void> _setMasterEnabled(bool value) async {
+    try {
+      await _store.setEnabled(value);
+    } catch (error) {
+      _feedback(_message(error), error: true);
+    }
+  }
 
   Widget _toolbar(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -263,31 +253,17 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
         '${_store.enabled ? '默认启用' : '默认关闭'}';
     return SizedBox(
       height: 46,
-      child: Row(
-        children: [
-          Expanded(
-            child: Tooltip(
-              message: status,
-              child: Text(
-                status,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11.5, color: muted),
-              ),
-            ),
+      child: Tooltip(
+        message: status,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            status,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: muted),
           ),
-          AppControls.toggle(
-            context,
-            value: _store.enabled,
-            onChanged: (value) async {
-              try {
-                await _store.setEnabled(value);
-              } catch (error) {
-                _feedback(_message(error), error: true);
-              }
-            },
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -307,70 +283,6 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
       await _store.reorder(source, destination);
     } catch (error) {
       _feedback(_message(error), error: true);
-    }
-  }
-
-  Future<void> _openActions(BuildContext anchor) async {
-    final action = await showGlassMenu<String>(
-      context: anchor,
-      reduceMotion: widget.reduceMotion,
-      builder: (menu) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          GlassMenuItem(
-            label: '新建规则',
-            icon: CupertinoIcons.add,
-            order: 0,
-            onPressed: () => Navigator.pop(menu, 'add'),
-          ),
-          GlassMenuItem(
-            label: '从剪贴板导入',
-            icon: CupertinoIcons.doc_on_clipboard,
-            order: 1,
-            onPressed: () => Navigator.pop(menu, 'paste'),
-          ),
-          GlassMenuItem(
-            label: '从文件导入',
-            icon: CupertinoIcons.folder,
-            order: 2,
-            onPressed: () => Navigator.pop(menu, 'file'),
-          ),
-          GlassMenuItem(
-            label: '导入内置净化规则',
-            icon: CupertinoIcons.star,
-            order: 3,
-            onPressed: () => Navigator.pop(menu, 'builtin'),
-          ),
-          GlassMenuItem(
-            label: '导出全部规则',
-            icon: CupertinoIcons.square_arrow_up,
-            order: 4,
-            onPressed: () => Navigator.pop(menu, 'export'),
-          ),
-          GlassMenuItem(
-            label: '测试规则',
-            icon: CupertinoIcons.play_rectangle,
-            order: 5,
-            onPressed: () => Navigator.pop(menu, 'test'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    switch (action) {
-      case 'add':
-        await _edit();
-      case 'paste':
-        await _importFromClipboard();
-      case 'file':
-        await _importFromFile();
-      case 'builtin':
-        await _importBuiltin();
-      case 'export':
-        await _export();
-      case 'test':
-        await _test();
     }
   }
 
@@ -403,7 +315,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
                           rule.displayName,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                          style: appListTitleStyle(context),
                         ),
                       ),
                       if (rule.regex) ...[
@@ -678,9 +590,7 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
               _field(
                 '替换内容',
                 _pattern,
-                hint: _regex
-                    ? r'Legado 正则，例如 (?m)^\s*请收藏本站.*$'
-                    : '要查找的原文',
+                hint: _regex ? r'Legado 正则，例如 (?m)^\s*请收藏本站.*$' : '要查找的原文',
                 maxLines: 3,
                 onChanged: (_) => setState(() {}),
               ),

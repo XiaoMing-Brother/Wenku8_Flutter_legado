@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'app_interactions.dart';
 import 'app_ui.dart';
+import 'ui_skin.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
 import 'reading_keepsake_theme.dart';
@@ -159,6 +160,7 @@ class ReadingMomentsSettingsPage extends StatelessWidget {
                       ? null
                       : '已珍藏 ${state.readingMoments.moments.length} 个时刻',
                   icon: CupertinoIcons.bookmark,
+                  showIconBackground: false,
                   onTap: () => showReadingMomentsHistory(
                     context,
                     store: state.readingMoments,
@@ -188,7 +190,9 @@ class ReadingMomentsSettingsPage extends StatelessWidget {
           children: [
             AppText(
               title,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              style: UiSkinTokens.of(context).modern
+                  ? ModernTypography.settingTitle
+                  : const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 6),
             AppText(

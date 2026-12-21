@@ -5,6 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_easy/liquid_glass_easy.dart' as easy;
 import 'app_haptics.dart';
+import 'glass_palette.dart';
+import 'modern_theme.dart';
+import 'motion_ui.dart';
+import 'ui_skin.dart';
 
 /// App adapters add controlled values, disabled states and accessibility to the
 /// package's own glass controls; the package still owns touch and lens motion.
@@ -77,26 +81,42 @@ class _AppGlassSwitchState extends State<AppGlassSwitch> {
               child: Listener(
                 onPointerUp: _released,
                 onPointerCancel: _released,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 48),
-                  child: easy.LiquidGlassSwitch(
-                    value: _value,
-                    enableHaptics: false,
-                    horizontalDragOnly: true,
-                    onChanged: _change,
-                    activeColor: enabled
-                        ? widget.activeColor
-                        : widget.activeColor.withValues(alpha: .4),
-                    inactiveColor: enabled
-                        ? widget.inactiveColor
-                        : widget.inactiveColor.withValues(alpha: .5),
-                    thumbColor: enabled
-                        ? widget.thumbColor
-                        : widget.thumbColor.withValues(alpha: .55),
-                    style: widget.style,
-                    layout: const easy.LiquidGlassSwitchLayout().scaled(.9),
-                    reserveSwellRoom: true,
-                    reduceMotion: widget.reduceMotion,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTap: enabled ? () => _change(!_value) : null,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: easy.LiquidGlassSwitch(
+                      value: _value,
+                      enableHaptics: false,
+                      horizontalDragOnly: true,
+                      onChanged: _change,
+                      activeColor: enabled
+                          ? widget.activeColor
+                          : widget.activeColor.withValues(alpha: .4),
+                      inactiveColor: enabled
+                          ? widget.inactiveColor
+                          : widget.inactiveColor.withValues(alpha: .5),
+                      thumbColor: enabled
+                          ? widget.thumbColor
+                          : widget.thumbColor.withValues(alpha: .55),
+                      style: widget.style,
+                      layout: UiSkinTokens.of(context).modern
+                          ? const easy.LiquidGlassSwitchLayout(
+                              width: 52,
+                              height: 32,
+                              padding: 3,
+                              thumbWidth: 26,
+                              thumbHeight: 26,
+                              expandedThumbWidth: 30,
+                              expandedThumbHeight: 30,
+                              pinchedHeight: 25,
+                            )
+                          : const easy.LiquidGlassSwitchLayout().scaled(.9),
+                      reserveSwellRoom: true,
+                      reduceMotion: widget.reduceMotion,
+                    ),
                   ),
                 ),
               ),
@@ -248,7 +268,16 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
                   width: constraints.maxWidth,
                   height: widget.compact ? 48 : 52,
                   minimumTouchHeight: 48,
-                  layout: widget.compact
+                  layout: UiSkinTokens.of(context).modern
+                      ? const easy.LiquidGlassSliderLayout(
+                          trackHeight: 4,
+                          thumbWidth: 20,
+                          thumbHeight: 20,
+                          liftedThumbWidth: 23,
+                          liftedThumbHeight: 23,
+                          horizontalInset: 12,
+                        )
+                      : widget.compact
                       ? const easy.LiquidGlassSliderLayout(
                           thumbWidth: 24,
                           thumbHeight: 24,
@@ -257,7 +286,7 @@ class _AppGlassSliderState extends State<AppGlassSlider> {
                           horizontalInset: 8,
                         )
                       : const easy.LiquidGlassSliderLayout(),
-                  motion: widget.compact
+                  motion: widget.compact || UiSkinTokens.of(context).modern
                       ? const easy.LiquidGlassLensMotionSpec(maxDeformation: 0)
                       : const easy.LiquidGlassLensMotionSpec(),
                   activeColor: enabled
@@ -290,9 +319,11 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
     required this.foregroundColor,
     this.disabledChildren = const {},
     this.haptics = true,
+    this.compact = false,
   });
   final T? groupValue;
   final bool haptics;
+  final bool compact;
   final Map<T, Widget> children;
   final ValueChanged<T?> onValueChanged;
   final Set<T> disabledChildren;
@@ -308,9 +339,15 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
           child is Text ? child.data ?? '' : '',
       ];
       final textOnly = children.values.every((child) => child is Text);
-      final textStyle = DefaultTextStyle.of(
-        context,
-      ).style.copyWith(fontSize: 14, height: 1.4, color: foregroundColor);
+      final modern = UiSkinTokens.of(context).modern;
+      final fontSize = modern
+          ? (compact ? 13.0 : ModernTypography.pillLabel.fontSize!)
+          : (compact ? 12.5 : 14.0);
+      final textStyle = DefaultTextStyle.of(context).style.copyWith(
+        fontSize: fontSize,
+        height: compact ? 1.2 : 1.4,
+        color: foregroundColor,
+      );
       // Reserve the package pill's complete bulge, including two-item selectors.
       final growth = pillStyle.growHeight;
       final gutter = math
@@ -322,7 +359,7 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
           .ceilToDouble();
       final width = math.max(1.0, constraints.maxWidth - gutter * 2);
       final cellWidth = math.max(1.0, (width - 8) / keys.length);
-      var height = 48.0;
+      var height = compact ? 38.0 : 48.0;
       for (final label in labels) {
         final painter = TextPainter(
           text: TextSpan(text: label, style: textStyle),
@@ -332,8 +369,27 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
         height = math.max(height, painter.height + 12);
         painter.dispose();
       }
-      return Padding(
-        padding: EdgeInsets.symmetric(horizontal: gutter, vertical: 4),
+      return _GlassSegmentTapSurface(
+        padding: EdgeInsets.symmetric(
+          horizontal: gutter,
+          vertical: compact ? 5 : 4,
+        ),
+        onTapAt: keys.every(disabledChildren.contains)
+            ? null
+            : (position) {
+                final localX = (position.dx - gutter).clamp(0.0, width);
+                final index = ((localX - 4) / cellWidth).floor().clamp(
+                  0,
+                  keys.length - 1,
+                );
+                if (!disabledChildren.contains(keys[index]) &&
+                    keys[index] != groupValue) {
+                  if (haptics) {
+                    AppHaptics.play(context, HapticCue.selection);
+                  }
+                  onValueChanged(keys[index]);
+                }
+              },
         child: easy.LiquidGlassSegmented(
           segments: labels,
           selectedIndex: math.max(
@@ -359,7 +415,7 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
           labelStyle: easy.LiquidGlassSegmentedLabelStyle(
             selectedColor: foregroundColor,
             unselectedColor: foregroundColor.withValues(alpha: .72),
-            fontSize: 14,
+            fontSize: fontSize,
           ),
           segmentBuilder: textOnly
               ? null
@@ -368,4 +424,60 @@ class AppGlassSegments<T extends Object> extends StatelessWidget {
       );
     },
   );
+}
+
+class _GlassSegmentTapSurface extends StatefulWidget {
+  const _GlassSegmentTapSurface({
+    required this.child,
+    required this.onTapAt,
+    required this.padding,
+  });
+
+  final Widget child;
+  final ValueChanged<Offset>? onTapAt;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<_GlassSegmentTapSurface> createState() =>
+      _GlassSegmentTapSurfaceState();
+}
+
+class _GlassSegmentTapSurfaceState extends State<_GlassSegmentTapSurface> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final visual = _pressed && reduceMotion
+        ? ColorFiltered(
+            colorFilter: ColorFilter.mode(
+              GlassSurfaceTokens.pressedOverlay(Theme.of(context).brightness),
+              BlendMode.srcATop,
+            ),
+            child: widget.child,
+          )
+        : widget.child;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      excludeFromSemantics: true,
+      onTapDown: widget.onTapAt == null
+          ? null
+          : (_) => setState(() => _pressed = true),
+      onTapCancel: widget.onTapAt == null
+          ? null
+          : () => setState(() => _pressed = false),
+      onTapUp: widget.onTapAt == null
+          ? null
+          : (details) {
+              setState(() => _pressed = false);
+              widget.onTapAt!(details.localPosition);
+            },
+      child: AnimatedScale(
+        scale: _pressed && !reduceMotion ? .985 : 1,
+        duration: reduceMotion ? Duration.zero : NovelMotion.contact,
+        curve: NovelMotion.settle,
+        child: Padding(padding: widget.padding, child: visual),
+      ),
+    );
+  }
 }

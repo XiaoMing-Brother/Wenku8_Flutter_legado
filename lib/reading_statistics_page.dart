@@ -406,11 +406,13 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage>
       title: '统计',
       code: 'PERSONAL / READING RECORDS',
       actions: [
-        GlassIconButton(
-          key: const ValueKey('statistics-make-report'),
-          icon: CupertinoIcons.doc_text,
-          label: '制作图片报告',
-          onPressed: _report,
+        GlassMenuAnchor(
+          child: GlassIconButton(
+            key: const ValueKey('statistics-make-report'),
+            icon: CupertinoIcons.doc_text,
+            label: '制作图片报告',
+            onPressed: _report,
+          ),
         ),
       ],
       child: LayoutBuilder(
@@ -476,6 +478,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage>
                       const SizedBox(height: 8),
                       GlassDock(
                         key: const ValueKey('statistics-dock'),
+                        floatingDock: true,
                         itemWidth: laneWidth,
                         selectedIndex: categories.indexOf(_category),
                         reduceMotion: widget.state.reduceMotion,

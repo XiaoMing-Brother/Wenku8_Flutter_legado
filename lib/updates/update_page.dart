@@ -181,6 +181,7 @@ class _AppUpdateMonitorState extends State<AppUpdateMonitor>
       final answer = await showJellySheet<bool>(
         context: overlay,
         barrierLabel: '稍后提醒',
+        confirmation: true,
         reduceMotion: reduceMotion,
         maxWidth: 440,
         maxHeight: 640,
@@ -280,7 +281,7 @@ class _AppUpdatePromptSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+    padding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -288,12 +289,17 @@ class _AppUpdatePromptSheet extends StatelessWidget {
         Flexible(
           child: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 ArchiveSection(
                   title: '发现新版本',
                   code: 'SYSTEM / UPDATE',
-                  subtitle: '文库阅读 ${release.version.name}',
+                  centeredTitle: true,
+                  centeredTitleStyle: confirmationTitleStyle,
+                ),
+                AppText(
+                  '文库阅读 ${release.version.name}',
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
                 ReleaseNotes(
@@ -305,6 +311,7 @@ class _AppUpdatePromptSheet extends StatelessWidget {
                 const SizedBox(height: 12),
                 AppText(
                   '选择稍后提醒，24 小时内不再提示此版本。',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.4,
@@ -316,36 +323,13 @@ class _AppUpdatePromptSheet extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 18),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final later = GlassTextButton(
-              key: const ValueKey('postpone-app-update'),
-              onPressed: () => Navigator.pop(context, false),
-              child: const AppText('稍后提醒'),
-            );
-            final update = GlassTextButton(
-              key: const ValueKey('confirm-app-update'),
-              onPressed: () => Navigator.pop(context, true),
-              child: AppText(
-                canDownload ? '立即更新' : '查看更新',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-            );
-            if (constraints.maxWidth < 300 ||
-                MediaQuery.textScalerOf(context).scale(14) > 19) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [update, const SizedBox(height: 4), later],
-              );
-            }
-            return Row(
-              children: [
-                Expanded(child: later),
-                const SizedBox(width: 12),
-                Expanded(child: update),
-              ],
-            );
-          },
+        ConfirmationActions(
+          cancelKey: const ValueKey('postpone-app-update'),
+          confirmKey: const ValueKey('confirm-app-update'),
+          cancelLabel: '稍后提醒',
+          confirmLabel: canDownload ? '立即更新' : '查看更新',
+          onCancel: () => Navigator.pop(context, false),
+          onConfirm: () => Navigator.pop(context, true),
         ),
       ],
     ),
@@ -534,6 +518,7 @@ class AppUpdatePage extends StatelessWidget {
                 ),
                 GlassTextButton(
                   key: const ValueKey('app-open-source-licenses'),
+                  textOnly: true,
                   onPressed: () => showLicensePage(
                     context: context,
                     applicationName: '文库阅读',
@@ -547,6 +532,7 @@ class AppUpdatePage extends StatelessWidget {
                   const SizedBox(height: 12),
                   GlassTextButton(
                     key: const ValueKey('app-project-download'),
+                    textOnly: true,
                     onPressed: () =>
                         _open(context, () => service.openProjectPage()),
                     child: AppText(service.checksEnabled ? '项目介绍与下载' : '项目介绍'),

@@ -9,8 +9,9 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_interactions.dart';
-import 'app_search_field.dart';
+import 'archive_search_page.dart';
 import 'app_ui.dart';
+import 'ui_skin.dart';
 import 'book_documents.dart';
 import 'feature_pages.dart';
 import 'local_platform.dart';
@@ -267,6 +268,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       context,
       title: '删除订阅源？',
       message: '「${source.title}」会从本机的订阅列表移除，原网站文章和本机书架会保留。如需再次查看，请重新添加订阅地址。',
+      destructive: true,
       confirmLabel: '删除订阅源',
       reduceMotion: widget.reduceMotion,
     );
@@ -576,6 +578,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       context: context,
       reduceMotion: widget.reduceMotion,
       heightFactor: .76,
+      confirmation: true,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -583,11 +586,14 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           children: [
             const ArchiveSection(
               title: '导入 Legado 订阅源',
+              centeredTitle: true,
+              centeredTitleStyle: confirmationTitleStyle,
               code: 'SUBSCRIPTIONS / IMPORT',
             ),
             const SizedBox(height: 12),
             AppText(
               '${items.length} 个可导入 · $updates 个更新 · ${result.skipped.length} 个跳过',
+              textAlign: TextAlign.center,
             ),
             const SizedBox(height: 8),
             const _RowDetail(text: '已存在的订阅源会更新规则与分组，保留本机的启用状态和排序；视频、音频订阅源会跳过。'),
@@ -615,9 +621,10 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
               ),
             ),
             const SizedBox(height: 14),
-            GlassTextButton(
-              onPressed: () => Navigator.pop(sheet, true),
-              child: AppText('导入 ${items.length} 个订阅源'),
+            ConfirmationActions(
+              onCancel: () => Navigator.pop(sheet),
+              onConfirm: () => Navigator.pop(sheet, true),
+              confirmLabel: '导入 ${items.length} 个订阅源',
             ),
           ],
         ),
@@ -721,103 +728,115 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     return '$visibleCount/$total 个订阅源 · ${scopes.join(' · ')}';
   }
 
-  Widget _filterBar(List<String> groups) => SingleChildScrollView(
-    key: const ValueKey('subscription-filter-bar'),
-    scrollDirection: Axis.horizontal,
-    child: Row(
-      children: [
-        for (final filter in const [
-          _SubscriptionFilter.all,
-          _SubscriptionFilter.enabled,
-          _SubscriptionFilter.disabled,
-          _SubscriptionFilter.login,
-        ])
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GlassTextButton(
-              key: ValueKey('subscription-filter-${filter.name}'),
-              compact: true,
-              selected: _filter == filter,
-              onPressed: _busy ? null : () => setState(() => _filter = filter),
-              child: AppText(filter.label),
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Container(
-            width: 1,
-            height: 22,
-            color: Theme.of(
-              context,
-            ).colorScheme.outlineVariant.withValues(alpha: .7),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: GlassTextButton(
-            key: const ValueKey('subscription-group-all'),
-            compact: true,
-            selected:
-                _groupFilter == null &&
-                _filter != _SubscriptionFilter.ungrouped,
-            onPressed: _busy
-                ? null
-                : () => setState(() {
-                    _groupFilter = null;
-                    if (_filter == _SubscriptionFilter.ungrouped) {
-                      _filter = _SubscriptionFilter.all;
-                    }
-                  }),
-            child: const AppText('全部分组'),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(right: 8),
-          child: GlassTextButton(
-            key: const ValueKey('subscription-group-ungrouped'),
-            compact: true,
-            selected: _filter == _SubscriptionFilter.ungrouped,
-            onPressed: _busy
-                ? null
-                : () => setState(() {
-                    _groupFilter = null;
-                    _filter = _filter == _SubscriptionFilter.ungrouped
-                        ? _SubscriptionFilter.all
-                        : _SubscriptionFilter.ungrouped;
-                  }),
-            child: const AppText('未分组'),
-          ),
-        ),
-        for (final group in groups)
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: GlassTextButton(
-              key: ValueKey('subscription-group-$group'),
-              compact: true,
-              selected:
-                  _filter != _SubscriptionFilter.ungrouped &&
-                  _groupFilter == group,
-              onPressed: _busy
-                  ? null
-                  : () => setState(() {
-                      if (_filter == _SubscriptionFilter.ungrouped) {
-                        _filter = _SubscriptionFilter.all;
-                      }
-                      _groupFilter = _groupFilter == group ? null : group;
-                    }),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: AppText(
-                  group,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+  Future<void> _chooseFilters(List<String> groups) async {
+    var filter = _filter;
+    var group = _groupFilter;
+    final result = await showJellySheet<(_SubscriptionFilter, String?)>(
+      context: context,
+      reduceMotion: widget.reduceMotion,
+      heightFactor: .65,
+      maxWidth: 560,
+      builder: (sheet) => StatefulBuilder(
+        builder: (context, update) => Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ArchiveSection(
+                title: '筛选订阅源',
+                code: 'SUBSCRIPTIONS / FILTERS',
+              ),
+              const SizedBox(height: 16),
+              Expanded(
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final value in _SubscriptionFilter.values)
+                          if (value != _SubscriptionFilter.ungrouped)
+                            GlassTextButton(
+                              key: ValueKey(
+                                'subscription-filter-${value.name}',
+                              ),
+                              compact: true,
+                              selected: filter == value,
+                              onPressed: () => update(() => filter = value),
+                              child: AppText(value.label),
+                            ),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        GlassTextButton(
+                          key: const ValueKey('subscription-group-all'),
+                          compact: true,
+                          selected:
+                              group == null &&
+                              filter != _SubscriptionFilter.ungrouped,
+                          onPressed: () => update(() {
+                            group = null;
+                            if (filter == _SubscriptionFilter.ungrouped) {
+                              filter = _SubscriptionFilter.all;
+                            }
+                          }),
+                          child: const AppText('全部分组'),
+                        ),
+                        GlassTextButton(
+                          key: const ValueKey('subscription-group-ungrouped'),
+                          compact: true,
+                          selected: filter == _SubscriptionFilter.ungrouped,
+                          onPressed: () => update(() {
+                            group = null;
+                            filter = filter == _SubscriptionFilter.ungrouped
+                                ? _SubscriptionFilter.all
+                                : _SubscriptionFilter.ungrouped;
+                          }),
+                          child: const AppText('未分组'),
+                        ),
+                        for (final value in groups)
+                          GlassTextButton(
+                            key: ValueKey('subscription-group-$value'),
+                            compact: true,
+                            selected: group == value,
+                            onPressed: () => update(() {
+                              if (filter == _SubscriptionFilter.ungrouped) {
+                                filter = _SubscriptionFilter.all;
+                              }
+                              group = group == value ? null : value;
+                            }),
+                            child: AppText(
+                              value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-            ),
+              const SizedBox(height: 12),
+              GlassTextButton(
+                onPressed: () => Navigator.pop(sheet, (filter, group)),
+                child: const AppText('应用筛选'),
+              ),
+            ],
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+    if (!mounted || result == null) return;
+    setState(() {
+      _filter = result.$1;
+      _groupFilter = result.$2;
+    });
+  }
 
   void _clearFilters() {
     setState(() {
@@ -866,12 +885,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              AppText(
-                                group,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                              AppText(group, style: appListTitleStyle(context)),
                               const SizedBox(height: 4),
                               _RowDetail(text: '${counts[group]} 个订阅源'),
                             ],
@@ -1002,6 +1016,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       context,
       title: '删除分组？',
       message: '「$group」会从 $count 个订阅源移除，订阅源和文章都会保留。',
+      destructive: true,
       confirmLabel: '删除分组',
       reduceMotion: widget.reduceMotion,
     );
@@ -1032,7 +1047,13 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
         query.isNotEmpty ||
         _filter != _SubscriptionFilter.all ||
         _groupFilter != null;
-    return ArchiveFeaturePage(
+    final padding = ArchiveSearchPage.listPadding(
+      context,
+      hasDock: sources != null,
+      hasSearch: sources != null,
+      hasStatus: UiSkinTokens.of(context).modern,
+    );
+    return ArchiveSearchPage(
       title: '订阅',
       code: 'SUBSCRIPTIONS / SOURCES',
       actions: [
@@ -1052,11 +1073,6 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             GlassMenuItem(
-                              label: '添加订阅源',
-                              icon: CupertinoIcons.add,
-                              onPressed: () => Navigator.pop(menu, 'add'),
-                            ),
-                            GlassMenuItem(
                               label: '网络导入',
                               icon: CupertinoIcons.link,
                               order: 1,
@@ -1074,193 +1090,173 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                               order: 3,
                               onPressed: () => Navigator.pop(menu, 'export'),
                             ),
-                            GlassMenuItem(
-                              label: '分组管理',
-                              icon: CupertinoIcons.folder_badge_plus,
-                              order: 4,
-                              onPressed: () => Navigator.pop(menu, 'groups'),
-                            ),
                           ],
                         ),
                       );
                       if (!mounted) return;
                       switch (action) {
-                        case 'add':
-                          await _add();
                         case 'online':
                           await _importOnline();
                         case 'local':
                           await _importLocal();
                         case 'export':
                           await _export();
-                        case 'groups':
-                          await _manageGroups();
                       }
                     },
             ),
           ),
         ),
       ],
-      child: Padding(
-        padding: featurePadding(context),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (sources != null) ...[
-              AppSearchField(
-                controller: _search,
-                hint: '搜索名称、地址或分组',
-                onChanged: (_) => setState(() {}),
-              ),
-              const SizedBox(height: 10),
-              _filterBar(groups),
-              const SizedBox(height: 6),
-              _RowDetail(
-                text: _statusText(visible.length, searching: query.isNotEmpty),
-              ),
-              const SizedBox(height: 14),
-            ],
-            Expanded(
-              child: _loading
-                  ? const Center(child: CupertinoActivityIndicator())
-                  : sources == null
-                  ? ContentNotice(
-                      icon: CupertinoIcons.exclamationmark_circle,
-                      title: '读取订阅列表失败',
-                      onRetry: () {
-                        setState(() => _loading = true);
-                        _load();
-                      },
-                    )
-                  : visible.isEmpty
-                  ? ContentNotice(
-                      icon: filtering
-                          ? CupertinoIcons.search
-                          : CupertinoIcons.antenna_radiowaves_left_right,
-                      title: filtering ? '未找到订阅源' : '还没有订阅源',
-                      message: filtering
-                          ? null
-                          : '添加 RSS 或 Atom 地址，或从 Legado 导入订阅源 JSON。',
-                      actionLabel: filtering ? '清除筛选' : '添加订阅源',
-                      onRetry: filtering
-                          ? _clearFilters
-                          : (_busy ? null : _add),
-                    )
-                  : ListView.separated(
-                      padding: EdgeInsets.zero,
-                      itemCount: visible.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 14),
-                      itemBuilder: (context, index) {
-                        final source = visible[index];
-                        final isTop =
-                            _sources!.isNotEmpty &&
-                            _sources!.first.uri == source.uri;
-                        return _SubscriptionRow(
-                          title: source.title,
-                          detail: _detailOf(source),
-                          onTap: () => _openSubscription(source),
-                          trailing: _busy
-                              ? null
-                              : GlassMenuAnchor(
-                                  child: Builder(
-                                    builder: (anchor) => CompactRowMenuButton(
-                                      label: '订阅源操作',
-                                      onPressed: () async {
-                                        final action =
-                                            await showGlassMenu<String>(
-                                              context: anchor,
-                                              reduceMotion: widget.reduceMotion,
-                                              builder: (menu) => Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.stretch,
-                                                children: [
-                                                  if (!isTop)
-                                                    GlassMenuItem(
-                                                      label: '置顶',
-                                                      icon: CupertinoIcons
-                                                          .arrow_up_to_line,
-                                                      onPressed: () =>
-                                                          Navigator.pop(
-                                                            menu,
-                                                            'top',
-                                                          ),
-                                                    ),
-                                                  GlassMenuItem(
-                                                    label: '编辑名称与分组',
-                                                    icon: CupertinoIcons.pencil,
-                                                    order: 1,
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                          menu,
-                                                          'edit',
-                                                        ),
-                                                  ),
-                                                  if (source.needsLogin)
-                                                    GlassMenuItem(
-                                                      label: '登录订阅源',
-                                                      icon: CupertinoIcons
-                                                          .person_crop_circle,
-                                                      order: 2,
-                                                      onPressed: () =>
-                                                          Navigator.pop(
-                                                            menu,
-                                                            'login',
-                                                          ),
-                                                    ),
-                                                  GlassMenuItem(
-                                                    order: 3,
-                                                    label: source.enabled
-                                                        ? '停用订阅源'
-                                                        : '启用订阅源',
-                                                    icon: source.enabled
-                                                        ? CupertinoIcons
-                                                              .pause_fill
-                                                        : CupertinoIcons
-                                                              .play_circle,
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                          menu,
-                                                          'toggle',
-                                                        ),
-                                                  ),
-                                                  GlassMenuItem(
-                                                    order: 4,
-                                                    label: '删除订阅源',
-                                                    icon: CupertinoIcons.delete,
-                                                    onPressed: () =>
-                                                        Navigator.pop(
-                                                          menu,
-                                                          'remove',
-                                                        ),
-                                                  ),
-                                                ],
-                                              ),
-                                            );
-                                        if (!mounted) return;
-                                        switch (action) {
-                                          case 'top':
-                                            await _top(source);
-                                          case 'edit':
-                                            await _edit(source);
-                                          case 'login':
-                                            await _login(source);
-                                          case 'toggle':
-                                            await _toggleEnabled(source);
-                                          case 'remove':
-                                            await _remove(source);
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ),
-                        );
-                      },
-                    ),
-            ),
-          ],
+      reduceMotion: widget.reduceMotion,
+      showSearch: sources != null,
+      showStatus: UiSkinTokens.of(context).modern,
+      controller: _search,
+      hint: '搜索名称、地址或分组',
+      onChanged: (_) => setState(() {}),
+      status: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: _RowDetail(
+          text: _statusText(visible.length, searching: query.isNotEmpty),
         ),
       ),
+      dock: sources == null
+          ? null
+          : ArchiveActionDock(
+              addLabel: '添加订阅源',
+              onAdd: _busy ? null : (_) => _add(),
+              actions: [
+                ArchiveDockAction(
+                  icon: CupertinoIcons.line_horizontal_3_decrease,
+                  label: '筛选',
+                  selected:
+                      _filter != _SubscriptionFilter.all ||
+                      _groupFilter != null,
+                  onPressed: _busy ? null : (_) => _chooseFilters(groups),
+                ),
+                ArchiveDockAction(
+                  icon: CupertinoIcons.folder,
+                  label: '分组',
+                  onPressed: _busy ? null : (_) => _manageGroups(),
+                ),
+              ],
+            ),
+      child: _loading
+          ? const Center(child: CupertinoActivityIndicator())
+          : sources == null
+          ? ContentNotice(
+              icon: CupertinoIcons.exclamationmark_circle,
+              title: '读取订阅列表失败',
+              onRetry: () {
+                setState(() => _loading = true);
+                _load();
+              },
+            )
+          : visible.isEmpty
+          ? Padding(
+              padding: padding,
+              child: ContentNotice(
+                icon: filtering
+                    ? CupertinoIcons.search
+                    : CupertinoIcons.antenna_radiowaves_left_right,
+                title: filtering ? '未找到订阅源' : '还没有订阅源',
+                message: filtering
+                    ? null
+                    : '添加 RSS 或 Atom 地址，或从 Legado 导入订阅源 JSON。',
+                actionLabel: filtering ? '清除筛选' : '添加订阅源',
+                onRetry: filtering ? _clearFilters : (_busy ? null : _add),
+              ),
+            )
+          : ListView.separated(
+              padding: padding,
+              itemCount: visible.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 14),
+              itemBuilder: (context, index) {
+                final source = visible[index];
+                final isTop =
+                    _sources!.isNotEmpty && _sources!.first.uri == source.uri;
+                return _SubscriptionRow(
+                  title: source.title,
+                  detail: _detailOf(source),
+                  onTap: () => _openSubscription(source),
+                  trailing: _busy
+                      ? null
+                      : GlassMenuAnchor(
+                          child: Builder(
+                            builder: (anchor) => CompactRowMenuButton(
+                              label: '订阅源操作',
+                              onPressed: () async {
+                                final action = await showGlassMenu<String>(
+                                  context: anchor,
+                                  reduceMotion: widget.reduceMotion,
+                                  builder: (menu) => Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (!isTop)
+                                        GlassMenuItem(
+                                          label: '置顶',
+                                          icon: CupertinoIcons.arrow_up_to_line,
+                                          onPressed: () =>
+                                              Navigator.pop(menu, 'top'),
+                                        ),
+                                      GlassMenuItem(
+                                        label: '编辑名称与分组',
+                                        icon: CupertinoIcons.pencil,
+                                        order: 1,
+                                        onPressed: () =>
+                                            Navigator.pop(menu, 'edit'),
+                                      ),
+                                      if (source.needsLogin)
+                                        GlassMenuItem(
+                                          label: '登录订阅源',
+                                          icon:
+                                              CupertinoIcons.person_crop_circle,
+                                          order: 2,
+                                          onPressed: () =>
+                                              Navigator.pop(menu, 'login'),
+                                        ),
+                                      GlassMenuItem(
+                                        order: 3,
+                                        label: source.enabled
+                                            ? '停用订阅源'
+                                            : '启用订阅源',
+                                        icon: source.enabled
+                                            ? CupertinoIcons.pause_fill
+                                            : CupertinoIcons.play_circle,
+                                        onPressed: () =>
+                                            Navigator.pop(menu, 'toggle'),
+                                      ),
+                                      GlassMenuItem(
+                                        order: 4,
+                                        label: '删除订阅源',
+                                        icon: CupertinoIcons.delete,
+                                        onPressed: () =>
+                                            Navigator.pop(menu, 'remove'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (!mounted) return;
+                                switch (action) {
+                                  case 'top':
+                                    await _top(source);
+                                  case 'edit':
+                                    await _edit(source);
+                                  case 'login':
+                                    await _login(source);
+                                  case 'toggle':
+                                    await _toggleEnabled(source);
+                                  case 'remove':
+                                    await _remove(source);
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                );
+              },
+            ),
     );
   }
 }
@@ -1660,7 +1656,7 @@ class _SubscriptionRow extends StatelessWidget {
                 title,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w600),
+                style: appListTitleStyle(context),
               ),
               if (detail.isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -1685,10 +1681,6 @@ class _RowDetail extends StatelessWidget {
     text,
     maxLines: 2,
     overflow: TextOverflow.ellipsis,
-    style: TextStyle(
-      fontSize: 12,
-      height: 1.4,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    ),
+    style: appListDetailStyle(context),
   );
 }

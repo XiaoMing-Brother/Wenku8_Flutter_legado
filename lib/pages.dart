@@ -1427,51 +1427,46 @@ class _ReaderLoaderPageState extends State<ReaderLoaderPage> {
         state: widget.state,
         bookId: widget.novel.id,
         appTheme: Theme.of(context),
-        child: Scaffold(
-          body: Atmosphere(
-            archiveBackdrop: false,
-            child: GlassHeaderLayout(
-              showHeader: snapshot.hasError,
-              header: ArchiveHeaderBar(
-                leading: GlassIconButton(
-                  icon: CupertinoIcons.back,
-                  label: '返回',
-                  onPressed: () => Navigator.pop(context),
-                ),
-                title: ArchiveRouteTitle(
-                  title: widget.novel.title,
-                  code: 'READER / BOOK DETAIL',
-                ),
-              ),
-              body: snapshot.hasError
-                  ? ContentNotice(
-                      icon: CupertinoIcons.exclamationmark_triangle,
-                      title: '暂时无法打开本书',
-                      message: snapshot.error is FormatException
-                          ? (snapshot.error as FormatException).message
-                          : '请检查网络或本机缓存后重试',
-                      onRetry: () => setState(() => _book = _load()),
-                    )
-                  : SafeArea(
-                      top:
-                          !(preferences.hideSystemStatus &&
-                              preferences.mode == ReaderMode.scroll),
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          preferences.leftMargin,
-                          preferences.marginTop + 16,
-                          preferences.rightMargin,
-                          preferences.marginBottom + 24,
-                        ),
-                        child: ReaderSkeleton(
-                          vertical:
-                              _readerPreferences.mode == ReaderMode.vertical,
-                          expand: _readerPreferences.mode.paginated,
-                        ),
-                      ),
-                    ),
+        child: ArchiveFeaturePage.immersive(
+          archiveBackdrop: false,
+          showHeader: snapshot.hasError,
+          header: ArchiveHeaderBar(
+            leading: GlassIconButton(
+              icon: CupertinoIcons.back,
+              label: '返回',
+              onPressed: () => Navigator.pop(context),
+            ),
+            title: ArchiveRouteTitle(
+              title: widget.novel.title,
+              code: 'READER / BOOK DETAIL',
             ),
           ),
+          child: snapshot.hasError
+              ? ContentNotice(
+                  icon: CupertinoIcons.exclamationmark_triangle,
+                  title: '暂时无法打开本书',
+                  message: snapshot.error is FormatException
+                      ? (snapshot.error as FormatException).message
+                      : '请检查网络或本机缓存后重试',
+                  onRetry: () => setState(() => _book = _load()),
+                )
+              : SafeArea(
+                  top:
+                      !(preferences.hideSystemStatus &&
+                          preferences.mode == ReaderMode.scroll),
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      preferences.leftMargin,
+                      preferences.marginTop + 16,
+                      preferences.rightMargin,
+                      preferences.marginBottom + 24,
+                    ),
+                    child: ReaderSkeleton(
+                      vertical: _readerPreferences.mode == ReaderMode.vertical,
+                      expand: _readerPreferences.mode.paginated,
+                    ),
+                  ),
+                ),
         ),
       );
     },
@@ -1547,112 +1542,112 @@ class NovelRow extends StatelessWidget {
   final bool reduceMotion;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 14),
-    child: ContentPanel(
-      onTap: onTap,
-      child: Row(
-        children: [
-          Stack(
-            children: [
-              Semantics(
-                label: novel.title,
-                image: true,
-                child: NovelCover(
-                  novel,
-                  width: 56,
-                  height: 76,
-                  heroTag: coverHeroTag,
-                ),
-              ),
-              if (sourceLabel != null)
-                Positioned(
-                  top: 3,
-                  right: 3,
-                  child: BookSourceBadge(sourceLabel!),
-                ),
-            ],
-          ),
-          const SizedBox(width: 15),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+  Widget build(BuildContext context) {
+    final modern = UiSkinTokens.of(context).modern;
+    final secondaryStyle = TextStyle(
+      fontSize: modern ? 13 : 12,
+      height: 1.4,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: ContentPanel(
+        onTap: onTap,
+        child: Row(
+          children: [
+            Stack(
               children: [
-                ArchiveCode(code ?? ArchiveDesign.fileCode(novel.id)),
-                const SizedBox(height: 4),
-                AppText(
-                  novel.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 15,
+                Semantics(
+                  label: novel.title,
+                  image: true,
+                  child: NovelCover(
+                    novel,
+                    width: 56,
+                    height: 76,
+                    heroTag: coverHeroTag,
                   ),
                 ),
-                if (showAuthor || (sourceText?.trim().isNotEmpty ?? false)) ...[
-                  const SizedBox(height: 7),
-                  AppText(
-                    // 作者与分类合并成一行副信息，确保副信息不超过规范要求的两行。
-                    switch (sourceText) {
-                      final text? when text.trim().isNotEmpty =>
-                        !showAuthor || novel.author.trim().isEmpty
-                            ? text
-                            : '${novel.author} · $text',
-                      _ => novel.author,
-                    },
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                if (sourceLabel != null)
+                  Positioned(
+                    top: 3,
+                    right: 3,
+                    child: BookSourceBadge(sourceLabel!),
                   ),
-                ],
-                if (supportingText case final text?
-                    when text.trim().isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  AppText(
-                    text,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                if (meta case final line? when line.trim().isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  AppText(
-                    line,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.4,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                if (progress != null) ...[
-                  const SizedBox(height: 8),
-                  ThinReadingProgress(
-                    value: progress,
-                    label: progressLabel,
-                    bar: progressBar,
-                    reduceMotion: reduceMotion,
-                  ),
-                ],
               ],
             ),
-          ),
-          trailing ?? const ArchiveIcon(CupertinoIcons.chevron_right, size: 15),
-        ],
+            const SizedBox(width: 15),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ArchiveCode(code ?? ArchiveDesign.fileCode(novel.id)),
+                  const SizedBox(height: 4),
+                  AppText(
+                    novel.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: modern
+                        ? ModernTypography.listTitle
+                        : const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 15,
+                          ),
+                  ),
+                  if (showAuthor ||
+                      (sourceText?.trim().isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 7),
+                    AppText(
+                      // 作者与分类合并成一行副信息，确保副信息不超过规范要求的两行。
+                      switch (sourceText) {
+                        final text? when text.trim().isNotEmpty =>
+                          !showAuthor || novel.author.trim().isEmpty
+                              ? text
+                              : '${novel.author} · $text',
+                        _ => novel.author,
+                      },
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: secondaryStyle,
+                    ),
+                  ],
+                  if (supportingText case final text?
+                      when text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    AppText(
+                      text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: secondaryStyle,
+                    ),
+                  ],
+                  if (meta case final line? when line.trim().isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    AppText(
+                      line,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: secondaryStyle,
+                    ),
+                  ],
+                  if (progress != null) ...[
+                    const SizedBox(height: 8),
+                    ThinReadingProgress(
+                      value: progress,
+                      label: progressLabel,
+                      bar: progressBar,
+                      reduceMotion: reduceMotion,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            trailing ??
+                const ArchiveIcon(CupertinoIcons.chevron_right, size: 15),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class ShelfPage extends StatefulWidget {
@@ -1715,10 +1710,7 @@ class ShelfPage extends StatefulWidget {
       unawaited(
         pushNovelPage<void>(
           context,
-          PendingCoverMatchPage(
-            state: state,
-            repository: repository,
-          ),
+          PendingCoverMatchPage(state: state, repository: repository),
           reduceMotion: state.reduceMotion,
         ),
       );
@@ -2500,18 +2492,20 @@ class _ShelfPageState extends State<ShelfPage>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const AppText(
+                        AppText(
                           '隐藏空分类',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: UiSkinTokens.of(context).modern
+                              ? ModernTypography.settingTitle
+                              : const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                         ),
                         const SizedBox(height: 2),
                         AppText(
                           '分类选择器不再列出没有书籍的分类，管理页仍可查看',
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: UiSkinTokens.of(context).modern ? 13 : 11,
                             height: 1.3,
                             color: Theme.of(
                               context,
@@ -2680,13 +2674,12 @@ class SettingsPage extends StatelessWidget {
       header: buildHeader(context),
       body: ListView(
         key: const PageStorageKey('settings'),
-        padding: EdgeInsets.fromLTRB(
-          24,
-          MediaQuery.paddingOf(context).top + FrostedHeader.toolbarHeight + 20,
-          24,
-          MediaQuery.paddingOf(context).bottom + 120,
-        ),
+        padding: featurePadding(context),
         children: [
+          if (UiSkinTokens.of(context).modern && !showHeader) ...[
+            const ArchiveMasthead(title: '设置', code: 'SYSTEM / PREFERENCES'),
+            const SizedBox(height: 18),
+          ],
           _sectionEntry(
             context,
             id: 'usage',
@@ -2707,11 +2700,16 @@ class SettingsPage extends StatelessWidget {
             options: _readingOptions,
           ),
           const SizedBox(height: 14),
+          if (UiSkinTokens.of(context).modern) ...[
+            const ArchiveSection(title: '阅读规则', code: 'SYSTEM / READING RULES'),
+            const SizedBox(height: 14),
+          ],
           FeatureEntry(
             key: const ValueKey('settings-replace-rules'),
             title: '替换净化',
             subtitle: '按书名或书源批量替换章节标题与正文',
             icon: CupertinoIcons.wand_stars,
+            showIconBackground: false,
             onTap: () => pushNovelPage<void>(
               context,
               ReplaceRulesPage(
@@ -2728,6 +2726,7 @@ class SettingsPage extends StatelessWidget {
             title: '字典规则',
             subtitle: '管理在线查词规则，并与离线词典合并显示',
             icon: CupertinoIcons.globe,
+            showIconBackground: false,
             onTap: () => pushNovelPage<void>(
               context,
               DictRulesPage(
@@ -2744,6 +2743,7 @@ class SettingsPage extends StatelessWidget {
             title: 'TXT 目录规则',
             subtitle: '管理分章、分卷正则并选择用于本地 TXT 导入',
             icon: CupertinoIcons.list_bullet,
+            showIconBackground: false,
             onTap: () => pushNovelPage<void>(
               context,
               TxtTocRulesPage(
@@ -2755,6 +2755,10 @@ class SettingsPage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 14),
+          if (UiSkinTokens.of(context).modern) ...[
+            const ArchiveSection(title: '系统与数据', code: 'SYSTEM / SERVICES'),
+            const SizedBox(height: 14),
+          ],
           _sectionEntry(
             context,
             id: 'effects',
@@ -2771,6 +2775,7 @@ class SettingsPage extends StatelessWidget {
               title: '局域网续读',
               subtitle: '连接自己的设备，接着上次的位置阅读',
               icon: CupertinoIcons.wifi,
+              showIconBackground: false,
               onTap: () => pushNovelPage<void>(
                 context,
                 LanReadingPage(sync: sync, reduceMotion: state.reduceMotion),
@@ -2785,6 +2790,7 @@ class SettingsPage extends StatelessWidget {
             title: '小组件',
             subtitle: '配置桌面上的阅读主题与隐私',
             icon: CupertinoIcons.square_grid_2x2,
+            showIconBackground: false,
             onTap: () => pushNovelPage<void>(
               context,
               ReadingWidgetSettingsPage(state: state),
@@ -2815,6 +2821,7 @@ class InlineSearchResults extends StatelessWidget {
     required this.repository,
     required this.feed,
     required this.onOpenBook,
+    required this.onClearSearch,
     this.onRecall,
     this.emptyQueryTitle = '你可能会喜欢',
     this.showSources = false,
@@ -2829,6 +2836,7 @@ class InlineSearchResults extends StatelessWidget {
   final NovelRepository repository;
   final NovelFeedController feed;
   final VoidCallback onOpenBook;
+  final VoidCallback onClearSearch;
   final ValueChanged<String>? onRecall;
   final String emptyQueryTitle;
   final bool showSources, fromCache, allowBlockedTags, allowShelfQuickAdd;
@@ -2916,14 +2924,14 @@ class InlineSearchResults extends StatelessWidget {
                           child: Row(
                             children: [
                               Expanded(
-                                child: AppText(
-                                  group.searchField.label,
+                                child: ArchiveSection(
+                                  title: group.searchField.label,
+                                  code:
+                                      group.searchField == BookSearchField.title
+                                      ? 'SEARCH / TITLE'
+                                      : 'SEARCH / AUTHOR',
                                   key: ValueKey(
                                     'search-group-heading-${group.searchField.name}',
-                                  ),
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
@@ -2991,6 +2999,7 @@ class InlineSearchResults extends StatelessWidget {
                       SliverToBoxAdapter(
                         child: _SearchGroupFooter(
                           feed: group,
+                          onClearSearch: onClearSearch,
                           reduceMotion: state.reduceMotion,
                           onManageBlockedTags: allowBlockedTags
                               ? () => showBlockedTagsSettings(
@@ -3074,6 +3083,8 @@ class InlineSearchResults extends StatelessWidget {
         return ContentNotice(
           icon: CupertinoIcons.eye_slash,
           title: '当前结果已被标签屏蔽',
+          onRetry: feed.query.isEmpty ? null : onClearSearch,
+          actionLabel: '清除搜索',
           message: '可管理屏蔽标签，或继续加载后续结果。',
           secondaryAction: Column(
             mainAxisSize: MainAxisSize.min,
@@ -3118,13 +3129,23 @@ class InlineSearchResults extends StatelessWidget {
         title: feed.searchNotice == null ? '没有找到相关故事' : '部分书源搜索失败',
         message: (feed.searchNotice ?? '试试更短的书名或作者名') + scopeHint,
         onRetry: feed.searchNotice == null ? null : feed.refresh,
-        secondaryAction: sourceScopeLabel == null || onOpenSourceScope == null
-            ? null
-            : GlassTextButton(
+        secondaryAction: Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          children: [
+            GlassTextButton(
+              compact: true,
+              onPressed: onClearSearch,
+              child: const AppText('清除搜索'),
+            ),
+            if (sourceScopeLabel != null && onOpenSourceScope != null)
+              GlassTextButton(
                 compact: true,
                 onPressed: onOpenSourceScope,
                 child: const AppText('调整搜索范围'),
               ),
+          ],
+        ),
       );
     }
     return NotificationListener<ScrollNotification>(
@@ -3147,12 +3168,7 @@ class InlineSearchResults extends StatelessWidget {
           leadingCount: 1,
           trailingCount: 1,
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(
-            22,
-            _topInset(context),
-            22,
-            MediaQuery.paddingOf(context).bottom + 32,
-          ),
+          padding: featurePadding(context).copyWith(top: _topInset(context)),
           itemCount: books.length + 2,
           itemBuilder: (context, index) {
             if (index == 0) {
@@ -3177,10 +3193,12 @@ class InlineSearchResults extends StatelessWidget {
                                   : feed.hasBlockedTags
                                   ? '已显示 ${books.length} 个结果'
                                   : '找到 ${feed.totalItems ?? books.length} 个结果',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 18,
-                              ),
+                              style: UiSkinTokens.of(context).modern
+                                  ? ModernTypography.sectionTitle
+                                  : const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 18,
+                                    ),
                             ),
                           ),
                           if (allowBlockedTags)
@@ -3356,10 +3374,12 @@ class _SearchGroupFooter extends StatelessWidget {
   const _SearchGroupFooter({
     required this.feed,
     required this.reduceMotion,
+    required this.onClearSearch,
     this.onManageBlockedTags,
   });
   final NovelFeedController feed;
   final bool reduceMotion;
+  final VoidCallback onClearSearch;
   final VoidCallback? onManageBlockedTags;
 
   @override
@@ -3420,23 +3440,17 @@ class _SearchGroupFooter extends StatelessWidget {
               child: const AppText('重试'),
             ),
           ] else if (feed.items.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            ContentNotice(
+              key: ValueKey('search-group-empty-${feed.searchField.name}'),
+              icon: CupertinoIcons.search,
+              title: feed.blockedItemCount > 0
+                  ? '当前页结果已被标签屏蔽'
+                  : '没有匹配的${feed.searchField.label}',
+              onRetry: feed.query.isEmpty ? null : onClearSearch,
+              actionLabel: '清除搜索',
+              secondaryAction: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  AppText(
-                    feed.blockedItemCount > 0
-                        ? '当前页结果已被标签屏蔽'
-                        : '没有匹配的${feed.searchField.label}',
-                    key: ValueKey(
-                      'search-group-empty-${feed.searchField.name}',
-                    ),
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
                   if (feed.blockedItemCount > 0) ...[
                     if (onManageBlockedTags != null)
                       GlassTextButton(
@@ -3821,7 +3835,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
       setState(() => _introStarted = true);
       _intro.forward();
     }
-    if (!isLoading && loadError == null && !_contentStarted) {
+    if (!isLoading && !_contentStarted) {
       _contentStarted = true;
       if (_reduceMotion) {
         _contentIntro.value = 1;
@@ -3879,7 +3893,11 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final contentPending = isLoading || (!_introStarted && !_reduceMotion);
+    final entering = !_introStarted && !_reduceMotion;
+    final contentPending = isLoading || entering;
+    // 现代转场结束后再统计分卷，避免长目录占用入场帧。
+    final showDirectoryInfo =
+        loadError == null && (!entering || !UiSkinTokens.of(context).modern);
     _resumeChapter = _recordedChapter;
     final resumePosition = state.positionFor(novel.id);
     _resumeDirectory = !_catalogueExpanded || _resumeChapter == null
@@ -3894,227 +3912,217 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     final edge = MediaQuery.sizeOf(context).width >= 700 ? 40.0 : 24.0;
     return PopScope(
       canPop: !_sourceSwitching,
-      child: Scaffold(
+      child: ArchiveFeaturePage.immersive(
         // This page has no inline field: every editor is a glass overlay route
         // that tracks the keyboard itself. Resizing the page would relayout the
         // whole sliver tree on each frame of the IME's inset animation.
         resizeToAvoidBottomInset: false,
-        body: Atmosphere(
-          // 极简皮肤用封面主色铺一层很淡的氛围光，经典档案保持网格底。
-          headerBackground: UiSkinTokens.of(context).modern
-              ? CoverAmbientGlow(novel: _coverNovel)
-              : null,
-          child: GlassHeaderLayout(
-            header: _header(context),
-            body: AbsorbPointer(
-              absorbing: _sourceSwitching,
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: _directoryMotion(
-                      CustomScrollView(
-                        key: PageStorageKey('detail-scroll-${novel.id}'),
-                        controller: _detailScroll,
-                        clipBehavior: _directoryReflow.active
-                            ? Clip.none
-                            : Clip.hardEdge,
-                        slivers: [
-                          SliverPadding(
-                            padding: EdgeInsets.fromLTRB(
-                              edge + safe.left,
-                              safe.top + FrostedHeader.toolbarHeight + 24,
-                              edge + safe.right,
-                              0,
-                            ),
-                            sliver: SliverToBoxAdapter(
-                              child: RepaintBoundary(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _identity(context),
-                                    if (contentPending) ...[
-                                      const SizedBox(height: 28),
-                                      const DetailSkeleton(),
-                                    ] else if (loadError != null) ...[
-                                      const SizedBox(height: 28),
-                                      _detailFailure(context),
-                                    ] else ...[
-                                      if (novel.tags.isNotEmpty) ...[
-                                        const SizedBox(height: 20),
-                                        _tags(context),
-                                      ],
-                                      if (_resumeChapter != null) ...[
-                                        const SizedBox(height: 24),
-                                        _resumeInformation(context),
-                                      ],
-                                      RevealFromTop(
-                                        key: const ValueKey(
-                                          'detail-summary-reveal',
-                                        ),
-                                        animation: _contentIntro,
-                                        start: .27,
-                                        end: .76,
-                                        placeholder: const LoadingSkeleton(
-                                          layout: SkeletonLayout.detail,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 28,
-                                          ),
-                                          child: _synopsis(context),
-                                        ),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 24),
-                                        child: _bookFacts(context),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 14),
-                                        child: _quickActions(context),
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 24),
-                                        child: RevealFromTop(
-                                          key: const ValueKey(
-                                            'detail-catalogue-toggle-reveal',
-                                          ),
-                                          animation: _contentIntro,
-                                          start: .34,
-                                          placeholder: const LoadingSkeleton(
-                                            layout: SkeletonLayout.actions,
-                                          ),
-                                          child: _catalogueToggle(context),
-                                        ),
-                                      ),
-                                      if (_catalogueExpanded)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 24,
-                                          ),
-                                          child: RevealFromTop(
-                                            key: const ValueKey(
-                                              'detail-directory-reveal',
-                                            ),
-                                            animation: _contentIntro,
-                                            start: .43,
-                                            placeholder: const LoadingSkeleton(
-                                              layout: SkeletonLayout.actions,
-                                            ),
-                                            child: Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                _directoryHeading(context),
-                                                if (novel.chapters.isEmpty) ...[
-                                                  const SizedBox(height: 14),
-                                                  const SizedBox(
-                                                    height: 180,
-                                                    child: ContentNotice(
-                                                      icon: CupertinoIcons
-                                                          .list_bullet,
-                                                      title: '暂无章节',
-                                                      message: '目录加载后会显示在这里。',
-                                                    ),
-                                                  ),
-                                                ],
-                                                const SizedBox(height: 8),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                    ],
+        // 极简皮肤用封面主色铺一层很淡的氛围光，经典档案保持网格底。
+        headerBackground: UiSkinTokens.of(context).modern
+            ? CoverAmbientGlow(novel: _coverNovel)
+            : null,
+        header: _header(context),
+        child: AbsorbPointer(
+          absorbing: _sourceSwitching,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: _directoryMotion(
+                  CustomScrollView(
+                    key: PageStorageKey('detail-scroll-${novel.id}'),
+                    controller: _detailScroll,
+                    clipBehavior: _directoryReflow.active
+                        ? Clip.none
+                        : Clip.hardEdge,
+                    slivers: [
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          edge + safe.left,
+                          safe.top + FrostedHeader.toolbarHeight + 24,
+                          edge + safe.right,
+                          0,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: RepaintBoundary(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _identity(context),
+                                if (contentPending) ...[
+                                  const SizedBox(height: 28),
+                                  const DetailSkeleton(),
+                                ] else if (loadError != null) ...[
+                                  const SizedBox(height: 28),
+                                  _detailFailure(context),
+                                ] else ...[
+                                  if (novel.tags.isNotEmpty) ...[
+                                    const SizedBox(height: 20),
+                                    _tags(context),
                                   ],
-                                ),
+                                  if (_resumeChapter != null) ...[
+                                    const SizedBox(height: 24),
+                                    _resumeInformation(context),
+                                  ],
+                                ],
+                                if (!contentPending)
+                                  RevealFromTop(
+                                    key: const ValueKey(
+                                      'detail-summary-reveal',
+                                    ),
+                                    animation: _contentIntro,
+                                    start: .27,
+                                    end: .76,
+                                    placeholder: const LoadingSkeleton(
+                                      layout: SkeletonLayout.detail,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 28),
+                                      child: _synopsis(context),
+                                    ),
+                                  ),
+                                if (showDirectoryInfo)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 24),
+                                    child: _bookFacts(context),
+                                  ),
+                                if (loadError == null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: _quickActions(context),
+                                  ),
+                                if (showDirectoryInfo)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 24),
+                                    child: RevealFromTop(
+                                      key: const ValueKey(
+                                        'detail-catalogue-toggle-reveal',
+                                      ),
+                                      animation: _contentIntro,
+                                      start: .34,
+                                      placeholder: const LoadingSkeleton(
+                                        layout: SkeletonLayout.actions,
+                                      ),
+                                      child: _catalogueToggle(context),
+                                    ),
+                                  ),
+                                if (showDirectoryInfo && _catalogueExpanded)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 24),
+                                    child: RevealFromTop(
+                                      key: const ValueKey(
+                                        'detail-directory-reveal',
+                                      ),
+                                      animation: _contentIntro,
+                                      start: .43,
+                                      placeholder: const LoadingSkeleton(
+                                        layout: SkeletonLayout.actions,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          _directoryHeading(context),
+                                          if (novel.chapters.isEmpty) ...[
+                                            const SizedBox(height: 14),
+                                            const SizedBox(
+                                              height: 180,
+                                              child: ContentNotice(
+                                                icon:
+                                                    CupertinoIcons.list_bullet,
+                                                title: '暂无章节',
+                                                message: '目录加载后会显示在这里。',
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 8),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (_catalogueExpanded &&
+                          !contentPending &&
+                          loadError == null)
+                        SliverPadding(
+                          padding: EdgeInsets.symmetric(horizontal: edge)
+                              .copyWith(
+                                left: edge + safe.left,
+                                right: edge + safe.right,
+                              ),
+                          sliver: SliverList.builder(
+                            itemCount: directory.length,
+                            itemBuilder: (context, index) => RevealFromTop(
+                              key: ValueKey('detail-chapter-$index'),
+                              animation: _contentIntro,
+                              start: .48 + index.clamp(0, 8) * .025,
+                              placeholder: const LoadingSkeleton(
+                                layout: SkeletonLayout.inline,
+                              ),
+                              end: .78 + index.clamp(0, 8) * .025,
+                              child: LibraryReflowPart(
+                                id: directory[index].volume != null
+                                    ? ('volume', directory[index].volume!.key)
+                                    : ('chapter', directory[index].chapter!),
+                                child: directory[index].volume != null
+                                    ? _volumeRow(
+                                        context,
+                                        directory[index].volume!,
+                                      )
+                                    : _chapterRow(
+                                        context,
+                                        directory[index].chapter!,
+                                      ),
                               ),
                             ),
                           ),
-                          if (_catalogueExpanded &&
-                              !contentPending &&
-                              loadError == null)
-                            SliverPadding(
-                              padding: EdgeInsets.symmetric(horizontal: edge)
-                                  .copyWith(
-                                    left: edge + safe.left,
-                                    right: edge + safe.right,
-                                  ),
-                              sliver: SliverList.builder(
-                                itemCount: directory.length,
-                                itemBuilder: (context, index) => RevealFromTop(
-                                  key: ValueKey('detail-chapter-$index'),
-                                  animation: _contentIntro,
-                                  start: .48 + index.clamp(0, 8) * .025,
-                                  placeholder: const LoadingSkeleton(
-                                    layout: SkeletonLayout.inline,
-                                  ),
-                                  end: .78 + index.clamp(0, 8) * .025,
-                                  child: LibraryReflowPart(
-                                    id: directory[index].volume != null
-                                        ? (
-                                            'volume',
-                                            directory[index].volume!.key,
-                                          )
-                                        : (
-                                            'chapter',
-                                            directory[index].chapter!,
-                                          ),
-                                    child: directory[index].volume != null
-                                        ? _volumeRow(
-                                            context,
-                                            directory[index].volume!,
-                                          )
-                                        : _chapterRow(
-                                            context,
-                                            directory[index].chapter!,
-                                          ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          SliverToBoxAdapter(
-                            child: SizedBox(
-                              height: _footerGeometry(context).extent + 20,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    child: DockUnderlay(
-                      contentHeight: _footerGeometry(context).height,
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.bottomCenter,
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        DockLayout.actionSideInset + safe.left,
-                        0,
-                        DockLayout.actionSideInset + safe.right,
-                        DockLayout.bottomPaddingOf(context, viewPadding: true),
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: DockLayout.actionMaxWidth,
                         ),
-                        child: RevealFromTop(
-                          key: const ValueKey('detail-footer-reveal'),
-                          animation: _intro,
-                          start: .52,
-                          child: AnimatedBuilder(
-                            animation: state,
-                            builder: (context, _) => _footerActions(context),
-                          ),
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: _footerGeometry(context).extent + 20,
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: DockUnderlay(
+                  contentHeight: _footerGeometry(context).height,
+                ),
+              ),
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    DockLayout.actionSideInset + safe.left,
+                    0,
+                    DockLayout.actionSideInset + safe.right,
+                    DockLayout.bottomPaddingOf(context, viewPadding: true),
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: DockLayout.actionMaxWidth,
+                    ),
+                    child: RevealFromTop(
+                      key: const ValueKey('detail-footer-reveal'),
+                      animation: _intro,
+                      start: .52,
+                      child: AnimatedBuilder(
+                        animation: state,
+                        builder: (context, _) => _footerActions(context),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -5562,6 +5570,8 @@ class _ReaderPageState extends State<ReaderPage>
       typeface: position.typeface,
       layout: position.layout,
       contentRevision: position.contentRevision,
+      legadoCharOffset: position.legadoCharOffset,
+      legadoChapterTitle: position.legadoChapterTitle,
     );
   }
 
@@ -6067,23 +6077,18 @@ class _ReaderPageState extends State<ReaderPage>
       value: _chromeTarget ? 1 : 0,
     );
     WidgetsBinding.instance.addObserver(this);
-    final saved =
-        widget.initialBookmark?.position ??
-        widget.initialPosition ??
-        widget.state.positionFor(widget.novel.id);
+    final saved = _readerPosition(
+      widget.initialBookmark?.position ??
+          widget.initialPosition ??
+          widget.state.positionFor(widget.novel.id),
+    );
     _bookmarkLandingPending = widget.initialBookmark != null;
-    if (widget.initialBookmark != null || widget.initialPosition != null) {
-      final target = saved == null
-          ? null
-          : widget.state.chapterForPosition(_sourceBook, saved);
-      if (target != null) _chapter = target;
-    }
     if (saved != null &&
-        _sourceBook.chapters.isNotEmpty &&
-        (saved.chapterId > 0
-            ? saved.chapterId == _sourceBook.chapters[_chapter].id
-            : saved.chapter == _chapter)) {
-      _restorePending = _readerPosition(saved);
+        (widget.initialBookmark != null || widget.initialPosition != null)) {
+      _chapter = saved.chapter;
+    }
+    if (saved != null && saved.chapter == _chapter) {
+      _restorePending = saved;
       _restoreAlignStart = _alignIosResumeStart(saved);
     }
   }
