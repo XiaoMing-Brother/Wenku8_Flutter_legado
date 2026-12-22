@@ -20,7 +20,7 @@ const updateRepository = String.fromEnvironment(
   defaultValue: defaultUpdateRepository,
 );
 const currentAppVersion = '0.5.38.261222.1625';
-const currentAppBuild = 2026132102;
+const currentAppBuild = 2026140206;
 
 class ReleaseVersion implements Comparable<ReleaseVersion> {
   const ReleaseVersion(this.parts, [this.build = 0]);
