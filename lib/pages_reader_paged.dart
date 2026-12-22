@@ -377,6 +377,7 @@ extension _ReaderPagedBuilders on _ReaderPageState {
             index: fragment.paragraph,
             chapter: chapter,
             sourceStart: fragment.start,
+            sourceParagraph: content.paragraphs[fragment.paragraph],
             continuesParagraph:
                 fragment.end < content.paragraphs[fragment.paragraph].length,
             match: _findMatch,

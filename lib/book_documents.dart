@@ -127,6 +127,7 @@ class BookScanSnapshot {
 class BookDocuments {
   BookDocuments({PortableBookPreparer? preparer}) : _preparer = preparer;
   final PortableBookPreparer? _preparer;
+  String pdfMode = 'auto';
   static Future<PortableBookPreparer>? _portable;
   static const channel = MethodChannel('org.mewx.wenku8/book_documents');
 
@@ -169,9 +170,11 @@ class BookDocuments {
 
   static Future<List<PreparedBookDocument>> _prepareNative(
     String name,
-    String path,
-  ) async {
+    String path, {
+    String pdfMode = 'auto',
+  }) async {
     final values = await channel.invokeListMethod<dynamic>('prepareBook', {
+      'pdfMode': pdfMode,
       'name': name,
       'path': path,
     });
@@ -473,6 +476,14 @@ class BookDocuments {
         RegExp(r'\.(txt|epub)$', caseSensitive: false).hasMatch(book.name)) {
       return [book];
     }
+    if (!Platform.isAndroid && isAndroidOnlyBookImport(book.name)) {
+      return [
+        BookDocumentSelection(
+          name: book.name,
+          error: 'CBZ / UMD 漫画目前仅支持 Android 导入',
+        ),
+      ];
+    }
     try {
       final portableFormat =
           RegExp(
@@ -499,7 +510,7 @@ class BookDocuments {
         } else if (book.reference != null) {
           final converted = await channel.invokeListMethod<dynamic>(
             'prepareLinkedDocument',
-            {'name': book.name, 'reference': book.reference},
+            {'name': book.name, 'reference': book.reference, 'pdfMode': pdfMode},
           );
           values = [
             for (final value in converted ?? const [])
@@ -510,7 +521,7 @@ class BookDocuments {
               ),
           ];
         } else {
-          values = await _prepareNative(book.name, book.path!);
+          values = await _prepareNative(book.name, book.path!, pdfMode: pdfMode);
         }
         return [
           for (final value in values)
@@ -540,6 +551,12 @@ class BookDocuments {
         'path': path,
         'encoding': encoding,
       }))!;
+  Future<String> decodeStoredText(int id, String encoding) async =>
+      (await channel.invokeMethod<String>('decodeTextFile', {
+        'storedBook': id,
+        'encoding': encoding,
+      }))!;
+
   Future<String> decodeTextFile(
     String path, {
     String encoding = 'auto',

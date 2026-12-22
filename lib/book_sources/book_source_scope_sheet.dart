@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import '../app_interactions.dart';
 import '../app_palette.dart';
 import '../app_ui.dart';
+import '../app_search_field.dart';
+import 'book_sources_page.dart';
 import 'book_source.dart';
 import 'book_source_library.dart';
 import 'book_source_search_scope.dart';
@@ -56,6 +58,8 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
   @override
   void initState() {
     super.initState();
+    _indexSources();
+    widget.library.changes.addListener(_refreshSources);
     _prepare();
   }
 
@@ -68,23 +72,30 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
           if (!_edited && widget.initialScope == null) {
             _scope = widget.library.searchScope;
           }
+          _indexSources();
           _preparing = false;
         });
       }
     }
   }
 
-  List<BookSource> get _enabled => [
-    for (final source in widget.library.sources)
-      if (source.enabled && source.supported && source.canSearch) source,
-  ];
+  final _query = TextEditingController();
+  String _term = '';
 
-  List<String> get _groups {
-    final groups = <String>{};
-    for (final source in _enabled) {
-      groups.addAll(source.groups);
-    }
-    return groups.toList()..sort();
+  @override
+  void dispose() {
+    widget.library.changes.removeListener(_refreshSources);
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _manage() async {
+    await pushNovelPage<void>(
+      context,
+      BookSourcesPage(library: widget.library),
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+    );
+    if (mounted) _refreshSources();
   }
 
   void _selectAll() {
@@ -129,11 +140,45 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
     }
   }
 
+  final _available = <BookSource>[];
+  final _counts = <String, int>{};
+  List<String> _groupNames = [];
+
+  void _refreshSources() => setState(_indexSources);
+
+  void _indexSources() {
+    _available.clear();
+    _counts.clear();
+    for (final source in widget.library.sources) {
+      if (!source.enabled || !source.supported || !source.canSearch) continue;
+      _available.add(source);
+      for (final group in source.groups) {
+        _counts[group] = (_counts[group] ?? 0) + 1;
+      }
+    }
+    _groupNames = _counts.keys.toList()..sort();
+  }
+
   @override
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final sources = _enabled;
-    final groups = _groups;
+    final total = _available.length;
+    final sources = _term.isEmpty
+        ? _available
+        : _available
+              .where(
+                (source) => '${source.name} ${source.group} ${source.key}'
+                    .toLowerCase()
+                    .contains(_term),
+              )
+              .toList();
+    final groups = _term.isEmpty
+        ? _groupNames
+        : _groupNames
+              .where((name) => name.toLowerCase().contains(_term))
+              .toList();
+    final groupStart = _term.isEmpty ? 1 : 0;
+    final sourceStart = groupStart + (groups.isEmpty ? 0 : groups.length + 1);
     return SizedBox(
       height: math.min(680, MediaQuery.sizeOf(context).height * .78),
       child: Column(
@@ -166,52 +211,93 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
             child: AppText(
               '当前：${_scope.describe(widget.library.sources)} · '
-              '${sources.length} 个可搜索书源 · 仅影响导入书源',
+              '$total 个可搜索书源 · 仅影响导入书源',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 12, height: 1.5, color: muted),
             ),
           ),
+          if (total > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+              child: AppSearchField(
+                controller: _query,
+                hint: '搜索书源、分组或地址',
+                onChanged: (text) =>
+                    setState(() => _term = text.trim().toLowerCase()),
+              ),
+            ),
           Expanded(
-            child: sources.isEmpty
-                ? SizedBox(
-                    height: 180,
-                    child: ContentNotice(
-                      icon: CupertinoIcons.search,
-                      title: '还没有可用书源',
-                      message: '先在书源页导入并启用文字书源，再回来设置搜索范围。',
-                    ),
+            child: total == 0
+                ? ContentNotice(
+                    icon: CupertinoIcons.search,
+                    title: _preparing ? '正在读取书源' : '还没有可用书源',
+                    message: _preparing ? null : '导入书源并启用搜索后，即可选择搜索范围。',
+                    actionLabel: '管理书源',
+                    onRetry: _preparing ? null : _manage,
                   )
-                : ListView(
+                : sources.isEmpty && groups.isEmpty
+                ? ContentNotice(
+                    icon: CupertinoIcons.search,
+                    title: '没有匹配的书源或分组',
+                    actionLabel: '清除搜索',
+                    onRetry: () => setState(() {
+                      _query.clear();
+                      _term = '';
+                    }),
+                  )
+                : ListView.builder(
+                    key: ValueKey(_term),
                     padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-                    children: [
-                      _scopeRow(
-                        title: '全部书源',
-                        subtitle: '包含所有已启用且支持搜索的书源',
-                        selected: _scope.isAll,
-                        onTap: _selectAll,
-                      ),
-                      if (groups.isNotEmpty) ...[
-                        _sectionTitle(context, '按分组'),
-                        for (final group in groups)
-                          _scopeRow(
-                            title: group,
-                            subtitle: _groupSubtitle(group),
-                            selected: _scope.groupNames.contains(group),
-                            onTap: () => _toggleGroup(group),
+                    itemCount:
+                        sourceStart +
+                        (sources.isEmpty ? 0 : sources.length + 1),
+                    itemBuilder: (context, index) {
+                      if (index < groupStart) {
+                        return _scopeRow(
+                          title: '全部书源',
+                          subtitle: '包含所有已启用且支持搜索的书源',
+                          selected: _scope.isAll,
+                          onTap: _selectAll,
+                        );
+                      }
+                      if (index == groupStart && groups.isNotEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.only(bottom: 14),
+                          child: ArchiveSection(
+                            title: '按分组',
+                            code: 'SOURCE / GROUPS',
                           ),
-                      ],
-                      _sectionTitle(context, '按书源'),
-                      for (final source in sources)
-                        _scopeRow(
-                          title: source.name,
-                          subtitle: source.group.isEmpty
-                              ? source.typeLabel
-                              : '${source.typeLabel} · ${source.group}',
-                          selected: _scope.sourceKeys.contains(source.key),
-                          onTap: () => _toggleSource(source.key),
-                        ),
-                    ],
+                        );
+                      }
+                      if (index < sourceStart) {
+                        final group = groups[index - groupStart - 1];
+                        return _scopeRow(
+                          title: group,
+                          subtitle: '${_counts[group]} 个书源',
+                          selected: _scope.groupNames.contains(group),
+                          onTap: () => _toggleGroup(group),
+                        );
+                      }
+                      if (index == sourceStart) {
+                        return const Padding(
+                          padding: EdgeInsets.only(bottom: 14),
+                          child: ArchiveSection(
+                            title: '按书源',
+                            code: 'SOURCE / SOURCES',
+                          ),
+                        );
+                      }
+                      final source = sources[index - sourceStart - 1];
+                      return _scopeRow(
+                        title: source.name,
+                        subtitle: source.group.isEmpty
+                            ? source.typeLabel
+                            : '${source.typeLabel} · ${source.group}',
+                        selected: _scope.sourceKeys.contains(source.key),
+                        onTap: () => _toggleSource(source.key),
+                      );
+                    },
                   ),
           ),
           Padding(
@@ -246,18 +332,6 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
       ),
     );
   }
-
-  String _groupSubtitle(String group) {
-    final count = _enabled
-        .where((source) => source.groups.contains(group))
-        .length;
-    return '$count 个书源';
-  }
-
-  Widget _sectionTitle(BuildContext context, String title) => Padding(
-    padding: const EdgeInsets.fromLTRB(0, 18, 0, 6),
-    child: Text(title, style: ArchiveDesign.codeStyle(context)),
-  );
 
   Widget _scopeRow({
     required String title,

@@ -99,6 +99,7 @@ class Novel {
           volumeId: volumeId,
           volumeTitle: volumeTitle,
           isLocked: chapter.isLocked,
+          payable: chapter.payable,
         ),
       );
     }
@@ -309,6 +310,7 @@ Novel projectNovelTitles(Novel base, List<String> titles) {
           volumeId: base.chapters[i].volumeId,
           volumeTitle: titles[count + i],
           isLocked: base.chapters[i].isLocked,
+          payable: base.chapters[i].payable,
           sourceUrl: base.chapters[i].sourceUrl,
           sourceNextUrl: base.chapters[i].sourceNextUrl,
         ),
@@ -342,6 +344,7 @@ class NovelChapter {
     this.sourceUrl,
     this.sourceNextUrl,
     this.isLocked = false,
+    this.payable = false,
   });
 
   final String title;
@@ -349,7 +352,7 @@ class NovelChapter {
   final int id;
   final int volumeId;
   final String volumeTitle;
-  final bool isLocked;
+  final bool isLocked, payable;
   final String? sourceUrl;
   final String? sourceNextUrl;
 }

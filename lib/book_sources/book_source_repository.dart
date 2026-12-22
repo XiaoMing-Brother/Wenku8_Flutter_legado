@@ -409,17 +409,37 @@ class BookSourceRepository extends NovelRepository
     String keyword, {
     required bool Function() cancelled,
     required void Function(String) onStage,
+    SourceCheckMode mode = SourceCheckMode.standard,
   }) async {
     if (cancelled()) return null;
     if (source.type != 0) return '跳过：非文字书源';
-    if (!source.canSearch) return '跳过：未配置搜索地址';
+    if (!source.canSearch && !source.canExplore) return '跳过：未配置搜索或发现';
     final term = source.checkKeyword(keyword);
-    if (term.isEmpty) return '跳过：缺少校验关键词';
+    if (source.canSearch && term.isEmpty) return '跳过：缺少校验关键词';
+    Future<String?> discovery() async {
+      onStage('发现');
+      final kinds = await exploreKinds(source);
+      if (cancelled()) return null;
+      final kind = kinds
+          .where((item) => item.opensBooks && !item.isError)
+          .firstOrNull;
+      if (kind == null) return '发现失败：没有可直接打开的榜单';
+      final page = await transport
+          .explore(sourceKey: source.key, url: kind.url, page: 1)
+          .timeout(requestTimeout);
+      if (cancelled()) return null;
+      return page.items.isEmpty ? '未命中：发现榜单为空' : '通过：发现 · ${kind.title}';
+    }
+
     var stage = '准备';
     try {
       await prepare();
       if (cancelled()) return null;
       _requireEngine();
+      if (!source.canSearch) {
+        stage = '发现';
+        return await discovery();
+      }
       stage = '搜索';
       onStage('$stage「$term」');
       final page = await transport
@@ -427,6 +447,9 @@ class BookSourceRepository extends NovelRepository
           .timeout(requestTimeout);
       if (cancelled()) return null;
       if (page.items.isEmpty) return '未命中：「$term」没有搜索结果';
+      if (mode == SourceCheckMode.quick) {
+        return '通过：搜索命中 ${page.items.length} 项';
+      }
       final bookUrl = _string(page.items.first['bookUrl']);
       if (bookUrl.isEmpty) throw const FormatException('首本书缺少详情地址');
       stage = '详情';
@@ -469,9 +492,14 @@ class BookSourceRepository extends NovelRepository
           .timeout(requestTimeout * 4);
       if (cancelled()) return null;
       final body = await _readerBody(content ?? '', url, source.key);
-      return cancelled()
-          ? null
-          : '通过：${_string(detail['name'])} · ${_string(rows[index]['title'])}（${body.length} 字符）';
+      if (cancelled()) return null;
+      final summary =
+          "通过：${_string(detail['name'])} · ${_string(rows[index]['title'])}（${body.length} 字符）";
+      if (mode != SourceCheckMode.deep || !source.canExplore) return summary;
+      stage = '正文通过，发现';
+      final result = await discovery();
+      if (result == null) return null;
+      return result.startsWith('通过') ? '$summary · 发现通过' : '部分可用：正文通过，$result';
     } on Object catch (error) {
       if (cancelled()) return null;
       final message = switch (error) {
@@ -641,7 +669,9 @@ class BookSourceRepository extends NovelRepository
     }
     final pendingSources = sources.toList();
     // 整名搜不到时换短关键词再试；全量搜索会同时打上千个源，因此只在小范围启用。
-    final alternatives = bookSourceSearchTerms(term).skip(1).toList(growable: false);
+    final alternatives = bookSourceSearchTerms(
+      term,
+    ).skip(1).toList(growable: false);
     final allowAlternatives = alternatives.isNotEmpty && sources.length <= 100;
     final found = <int, Novel>{};
     final failures = <String, Object>{};
@@ -696,7 +726,11 @@ class BookSourceRepository extends NovelRepository
             for (final alternative in alternatives) {
               if (result.items.isNotEmpty || stopped()) break;
               result = await transport
-                  .search(sourceKey: source.key, keyword: alternative, page: page)
+                  .search(
+                    sourceKey: source.key,
+                    keyword: alternative,
+                    page: page,
+                  )
                   .timeout(requestTimeout);
               hasMore = hasMore || result.hasMore;
             }
@@ -1238,6 +1272,7 @@ class BookSourceRepository extends NovelRepository
           volumeId: volumeId,
           volumeTitle: volumeTitle,
           sourceUrl: url.isEmpty ? null : url,
+          payable: row['isVip'] == true && row['isPay'] != true,
           sourceNextUrl: _nextChapterUrl(rows, index),
         ),
       );
@@ -1706,8 +1741,7 @@ String _decodeEntities(String value) {
     RegExp(r'&([a-zA-Z]+);'),
     (match) => named[match.group(1)!.toLowerCase()] ?? match.group(0)!,
   );
-  String fromCode(int? code) =>
-      code == null || code <= 0 || code > 0x10FFFF
+  String fromCode(int? code) => code == null || code <= 0 || code > 0x10FFFF
       ? ''
       : String.fromCharCode(code);
   text = text.replaceAllMapped(

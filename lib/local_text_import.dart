@@ -78,8 +78,9 @@ Stream<LocalTextLine> localTextLines(
 
 Stream<({String text, int heading, int start, int end})> _classified(
   Stream<String> chunks,
-  LocalImportOptions options,
-) async* {
+  LocalImportOptions options, {
+  Duration timeout = const Duration(seconds: 2),
+}) async* {
   if (!options.customToc) {
     await for (final line in localTextLines(chunks)) {
       final text = line.text.trim();
@@ -103,12 +104,11 @@ Stream<({String text, int heading, int start, int end})> _classified(
     }
     return;
   }
-  final matcher = await LocalTextRuleMatcher.start(options);
+  final matcher = await LocalTextRuleMatcher.start(options, timeout: timeout);
   final batch = <LocalTextLine>[];
   Future<List<({String text, int heading, int start, int end})>> match() async {
     final matches = await matcher.classify([
-      for (final line in batch)
-        line.heading && line.text.trim().length <= 90 ? line.text : '',
+      for (final line in batch) line.heading ? line.text : '',
     ]);
     return [
       for (var i = 0; i < batch.length; i++)
@@ -169,12 +169,14 @@ indexTextChapters(
   String name, {
   LocalImportOptions options = const LocalImportOptions(),
   void Function(int index, String body)? save,
+  List<(int, int)>? paragraphRanges,
 }) async {
   final chapters = <NovelChapter>[];
   final ranges = <List<int>>[];
   final paragraphs = <String>[];
   var length = 0, volume = '', volumeId = 0, part = 0;
   var rangeStart = 0, rangeEnd = 0;
+  var lineNumber = 0, firstLine = 0, lastLine = 0;
   var hasTitle = false;
   var title = name
       .replaceAll('\\', '/')
@@ -204,6 +206,7 @@ indexTextChapters(
       ),
     );
     ranges.add([rangeStart, rangeEnd]);
+    paragraphRanges?.add((firstLine, lastLine));
     save?.call(chapters.length, paragraphs.join('\n\n'));
     part++;
     length = 0;
@@ -211,6 +214,7 @@ indexTextChapters(
   }
 
   await for (final line in _classified(chunks, options)) {
+    lineNumber++;
     final value = line.text;
     if (line.heading == localHeadingVolume) {
       flush(atHeading: true);
@@ -225,7 +229,11 @@ indexTextChapters(
       hasTitle = true;
       part = 0;
     } else {
-      if (length == 0) rangeStart = line.start;
+      if (length == 0) {
+        rangeStart = line.start;
+        firstLine = lineNumber;
+      }
+      lastLine = lineNumber;
       rangeEnd = line.end;
       if (save != null) paragraphs.add(value);
       length += value.length + 2;
@@ -235,4 +243,18 @@ indexTextChapters(
   flush();
   if (chapters.isEmpty) throw const FormatException('文件中没有可阅读的正文');
   return (chapters: chapters, ranges: ranges);
+}
+
+Future<List<({String title, bool volume})>> previewLocalDirectory(
+  LocalImportOptions options,
+  String sample, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  if (sample.length > 20000) throw const FormatException('预览文字最多 20000 个字符');
+  final lines = _classified(Stream.value(sample), options, timeout: timeout);
+  return [
+    await for (final line in lines)
+      if (line.heading != localHeadingNone)
+        (title: line.text, volume: line.heading == localHeadingVolume),
+  ];
 }

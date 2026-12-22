@@ -22,21 +22,27 @@ class BookSourceImageAction {
     this.html = '',
     this.title = '',
     this.message = '',
+    this.paid = false,
   });
 
   final String url;
+
   /// 书源用 `showBrowser(url, html)` 直接给的内嵌页面。
   final String html;
   final String title;
   final String message;
+  final bool paid;
 }
 
 /// Stable boundary to the Android Legado engine. Rule fields are never
 /// interpreted on the Flutter side.
 class BookSourceTransport {
   const BookSourceTransport({
+    BookSource? draft,
     this.channel = const MethodChannel('org.mewx.wenku8/book_sources'),
-  });
+  }) : _draft = draft;
+
+  final BookSource? _draft;
 
   static const channelName = 'org.mewx.wenku8/book_sources';
   final MethodChannel channel;
@@ -106,6 +112,7 @@ class BookSourceTransport {
     required String sourceKey,
     required String action,
     String actionKind = '',
+    String? readerAction,
     required String src,
     required String bookUrl,
     required String chapterUrl,
@@ -114,20 +121,25 @@ class BookSourceTransport {
     String chapterTitle = '',
     int chapterIndex = 0,
   }) async {
-    final value = await _invoke<Map<Object?, Object?>>('imageAction', {
-      'sourceKey': sourceKey,
-      'action': action,
-      'actionKind': actionKind,
-      'src': src,
-      'bookUrl': bookUrl,
-      'chapterUrl': chapterUrl,
-      'bookTitle': bookTitle,
-      'bookAuthor': bookAuthor,
-      'chapterTitle': chapterTitle,
-      'chapterIndex': chapterIndex,
-    });
+    final value = await _invoke<Map<Object?, Object?>>(
+      readerAction == null ? 'imageAction' : 'readerAction',
+      {
+        'readerAction': ?readerAction,
+        'sourceKey': sourceKey,
+        'action': action,
+        'actionKind': actionKind,
+        'src': src,
+        'bookUrl': bookUrl,
+        'chapterUrl': chapterUrl,
+        'bookTitle': bookTitle,
+        'bookAuthor': bookAuthor,
+        'chapterTitle': chapterTitle,
+        'chapterIndex': chapterIndex,
+      },
+    );
     if (value == null) return const BookSourceImageAction();
     return BookSourceImageAction(
+      paid: value['paid'] == true,
       url: '${value['url'] ?? ''}'.trim(),
       html: '${value['html'] ?? ''}',
       title: '${value['title'] ?? ''}'.trim(),
@@ -157,6 +169,7 @@ class BookSourceTransport {
 
   /// 让原生 Rhino 执行净化规则里的 `@js:` 替换，语义与 Legado 一致。
   Future<String?> applyReplaceRules({
+    void Function(int, String)? trace,
     required String text,
     required List<Map<String, Object?>> rules,
     String bookTitle = '',
@@ -176,6 +189,9 @@ class BookSourceTransport {
       'chapterTitle': chapterTitle,
       'chapterIndex': chapterIndex,
     });
+    if (value?['trace'] case final Map info) {
+      trace?.call(info['hits'] as int? ?? 0, info['error'] as String? ?? '');
+    }
     final result = value?['text'];
     return result is String ? result : null;
   }
@@ -512,6 +528,10 @@ class BookSourceTransport {
 
   Future<T?> _invoke<T>(String method, Map<String, Object?> arguments) async {
     try {
+      final draft = _draft;
+      if (draft != null && arguments['sourceKey'] == draft.key) {
+        arguments = {...arguments, 'sourceDraft': draft.raw};
+      }
       return await channel.invokeMethod<T>(method, arguments);
     } on MissingPluginException {
       throw const BookSourceEngineUnavailable();

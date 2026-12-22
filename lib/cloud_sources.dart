@@ -292,7 +292,10 @@ class CloudBookEntry {
   final String id, name;
   final bool folder;
   final int size;
-  bool get isBook => !folder && supportsBookImport(name);
+  bool get isBook =>
+      !folder &&
+      supportsBookImport(name) &&
+      (Platform.isAndroid || !isAndroidOnlyBookImport(name));
 }
 
 class CloudBookListing {

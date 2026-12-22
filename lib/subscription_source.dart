@@ -90,6 +90,27 @@ class SubscriptionSource {
 
   bool get isAudioVideo => type == 2;
 
+  /// Legado 的整页订阅源：点击后直接在网页视图打开，不解析文章列表。
+  bool get singleUrl {
+    final value = raw['singleUrl'];
+    if (value is bool) return value;
+    return '${value ?? ''}'.trim().toLowerCase() == 'true';
+  }
+
+  /// 整页订阅源的目标地址；`sortUrl` 里的 `名称::地址` 取地址部分。
+  Uri? get singleUrlTarget {
+    var value = address;
+    final sort = '${raw['sortUrl'] ?? ''}'.trim();
+    final lower = sort.toLowerCase();
+    if (sort.isNotEmpty &&
+        !lower.startsWith('<js>') &&
+        !lower.startsWith('@js:')) {
+      final separator = sort.indexOf('::');
+      value = separator >= 0 ? sort.substring(separator + 2).trim() : sort;
+    }
+    return subscriptionUri(value);
+  }
+
   bool get enabled {
     final value = raw['enabled'];
     if (value is bool) return value;

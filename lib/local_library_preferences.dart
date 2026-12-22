@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
@@ -147,18 +148,27 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (category == local) {
       return isLocal?.call(book.id) ?? isLocalBook(book.id);
     }
-    final assigned = groupOf(book.id);
-    if (isReadingFilter(assigned)) return assigned == category;
-    switch (category) {
-      case unread:
-        return !(hasRead?.call(book.id) ?? false);
-      case reading:
-        return (hasRead?.call(book.id) ?? false) &&
-            !(finishedReading?.call(book) ?? false);
-      case finished:
-        return finishedReading?.call(book) ?? false;
+    final groups = groupsOf(book.id);
+    if (isReadingFilter(category)) {
+      String? assigned;
+      for (final group in groups) {
+        if (isReadingFilter(group)) {
+          assigned = group;
+          break;
+        }
+      }
+      if (assigned != null) return assigned == category;
+      switch (category) {
+        case unread:
+          return !(hasRead?.call(book.id) ?? false);
+        case reading:
+          return (hasRead?.call(book.id) ?? false) &&
+              !(finishedReading?.call(book) ?? false);
+        case finished:
+          return finishedReading?.call(book) ?? false;
+      }
     }
-    return groupsOf(book.id).contains(category);
+    return groups.contains(category);
   }
 
   final SharedPreferences preferences;
@@ -327,6 +337,84 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  List<Map<String, dynamic>> get homepageModules {
+    final raw = preferences.getString('homepageModules.v1');
+    if (raw == null) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return [];
+      final modules = [
+        for (final (index, item) in decoded.whereType<Map>().indexed)
+          (index: index, value: Map<String, dynamic>.from(item)),
+      ];
+      modules.sort((a, b) {
+        final left = num.tryParse('${a.value['sortOrder']}') ?? 0;
+        final right = num.tryParse('${b.value['sortOrder']}') ?? 0;
+        final order = left.compareTo(right);
+        return order != 0 ? order : a.index.compareTo(b.index);
+      });
+      return [for (final item in modules) item.value];
+    } on FormatException {
+      return [];
+    }
+  }
+
+  Future<int> mergeHomepageModules(List<dynamic> modules, Map<String,String> groups) async {
+    final existing = homepageModules;
+    final ids = existing.map((item) => item['id']).toSet();
+    final before = existing.length;
+    for (final item in modules.whereType<Map>()) {
+      final source = item['sourceUrl']?.toString().trim() ?? '';
+      final url = item['url']?.toString().trim() ?? '';
+      final title = [
+        item['customTitle'],
+        item['title'],
+        item['moduleKey'],
+      ].map((value) => value?.toString().trim() ?? '')
+       .firstWhere((name) => name.isNotEmpty, orElse: () => '');
+      if (source.isEmpty || title.isEmpty) continue;
+      final id = item['id']?.toString().trim() ?? '';
+      final key = id.isEmpty ? jsonEncode([source,url,title]) : id;
+      if (!ids.add(key)) continue;
+      final setId = item['customSetId']?.toString() ?? '';
+      existing.add({
+        'id': key,
+        'sourceUrl': source,
+        'url': url,
+        'title': title,
+        'moduleKey': item['moduleKey']?.toString() ?? '',
+        'type': item['type']?.toString() ?? '',
+        'group': groups[setId] ?? item['customSetTitle']?.toString() ?? '',
+        'isEnabled': _legadoModuleEnabled(item['isEnabled']),
+        'sortOrder': int.tryParse('${item['sortOrder']}') ?? 0,
+        'args': item['args'],
+      });
+    }
+    if (existing.length == before) return 0;
+    if (!await preferences.setString('homepageModules.v1', jsonEncode(existing))) {
+      throw const FormatException('首页模块保存失败');
+    }
+    if (!_disposed) notifyListeners();
+    return existing.length - before;
+  }
+
+  static bool _legadoModuleEnabled(dynamic value) {
+    if (value == null) return true;
+    if (value is bool) return value;
+    if (value is num) return value != 0;
+    return !const {'false', '0', 'no'}.contains(value.toString().trim().toLowerCase());
+  }
+
+  String get pdfMode => preferences.getString('localPdfMode') ?? 'auto';
+
+  Future<void> setPdfMode(String value) async {
+    if (!const {'auto', 'original', 'reflow'}.contains(value) ||
+        !await preferences.setString('localPdfMode', value)) {
+      throw const FormatException('PDF 导入设置保存失败');
+    }
+    if (!_disposed) notifyListeners();
+  }
+
   String get encoding {
     final value = preferences.getString('localTxtEncoding');
     return localTextEncodingOptions.containsKey(value) ? value! : 'auto';
@@ -403,6 +491,11 @@ class LocalLibraryPreferences extends ChangeNotifier {
         ? raw['readingFilter'] as String
         : 'all';
     _accept(raw['organization']);
+    final legacyFinished = _mergeLegadoFinishedGroups();
+    if (legacyFinished.contains(shelfContent.category)) {
+      shelfContent = shelfContent.copyWith(category: finished);
+    }
+    if (legacyFinished.isNotEmpty) unawaited(_save());
     _disabledBuiltins
       ..clear()
       ..addAll([
@@ -450,6 +543,59 @@ class LocalLibraryPreferences extends ChangeNotifier {
       );
     }
     _loadLocalRecord();
+  }
+
+  /// 合并旧版导入生成的「已读完（Legado）」分类。
+  ///
+  /// 新导入会直接使用内置阅读完成分类；这里同时迁移已经写入的本机数据，
+  /// 保留书籍的其他分类，并写下删除记录，防止同步重新带回旧分类。
+  Set<String> _mergeLegadoFinishedGroups() {
+    final legacyIds = <String>{
+      for (final entry in _groups.entries)
+        if (entry.value['deleted'] != true &&
+            entry.value['name'] == '已读完（Legado）')
+          entry.key,
+    };
+    if (legacyIds.isEmpty) return legacyIds;
+
+    final at = _stamp();
+    for (final id in legacyIds) {
+      _groups[id] = {..._groups[id]!, 'deleted': true, 'at': at};
+    }
+    _groupOrder.removeWhere(legacyIds.contains);
+    for (final entry in _assignments.entries.toList()) {
+      final groups = <String>{};
+      if (entry.value['groups'] case final List<dynamic> values) {
+        for (final value in values) {
+          if (value is String &&
+              (hasBookCategory(value) || legacyIds.contains(value))) {
+            groups.add(value);
+          }
+        }
+      }
+      if (groups.isEmpty && entry.value['group'] is String) {
+        final primary = entry.value['group'] as String;
+        if (hasBookCategory(primary) || legacyIds.contains(primary)) {
+          groups.add(primary);
+        }
+      }
+      if (!groups.any(legacyIds.contains)) continue;
+
+      groups.removeAll(legacyIds);
+      groups.add(finished);
+      final ordered = [
+        for (final category in orderedCategories)
+          if (groups.contains(category)) category,
+      ];
+      if (ordered.isEmpty) continue;
+      _assignments[entry.key] = {
+        'group': ordered.first,
+        'at': at,
+        if (ordered.length > 1) 'groups': ordered,
+      };
+      _assignmentChanged(entry.key);
+    }
+    return legacyIds;
   }
 
   BookShelfContentPreferences _visibleShelfContent(

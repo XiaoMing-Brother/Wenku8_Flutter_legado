@@ -3,6 +3,8 @@ import 'dart:isolate';
 import 'local_import_options.dart';
 import 'txt_toc_rules/txt_toc_rule_engine.dart';
 
+export 'local_text_import.dart' show previewLocalDirectory;
+
 const localHeadingNone = 0, localHeadingVolume = 1, localHeadingChapter = 2;
 
 final _decoratedDefaultHeading = RegExp(r'^(={2,})\s*(.*?)\s*\1$');
@@ -161,32 +163,4 @@ void _ruleWorker((SendPort, Map<String, Object>) job) {
     reply.send(<int>[for (final line in lines) classify(line)]);
   });
   reply.send(requests.sendPort);
-}
-
-Future<List<({String title, bool volume})>> previewLocalDirectory(
-  LocalImportOptions options,
-  String sample, {
-  Duration timeout = const Duration(seconds: 2),
-}) async {
-  if (sample.length > 20000) throw const FormatException('预览文字最多 20000 个字符');
-  final sourceLines = sample.split(RegExp(r'\r\n?|\n'));
-  final lines = options.customToc
-      ? sourceLines
-      : [for (final line in sourceLines) line.trim()];
-  final matcher = await LocalTextRuleMatcher.start(options, timeout: timeout);
-  try {
-    final matches = await matcher.classify(lines);
-    return [
-      for (var i = 0; i < matches.length; i++)
-        if (matches[i] != localHeadingNone)
-          (
-            title: options.customToc
-                ? lines[i].trim()
-                : defaultLocalHeadingCandidate(lines[i].trim()),
-            volume: matches[i] == localHeadingVolume,
-          ),
-    ];
-  } finally {
-    await matcher.close();
-  }
 }

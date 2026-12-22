@@ -70,6 +70,11 @@ class PortableBookPreparer {
   }
 
   Future<List<PreparedBookDocument>> prepare(String name, String path) async {
+    if (!Platform.isAndroid && isAndroidOnlyBookImport(name)) {
+      return [
+        (name: name, path: null, error: 'CBZ / UMD 漫画目前仅支持 Android 导入'),
+      ];
+    }
     await directory.create(recursive: true);
     final work = await Directory(
       await directory.resolveSymbolicLinks(),
@@ -332,6 +337,7 @@ _UnpackedBooks _unpackBooks(({String source, String directory}) job) {
               .split('/')
               .any((part) => part.startsWith('.') || part == '__MACOSX') &&
           supportsBookImport(label) &&
+          (Platform.isAndroid || !isAndroidOnlyBookImport(label)) &&
           !label.toLowerCase().endsWith('.zip')) {
         candidates.add(index);
       }

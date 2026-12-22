@@ -114,112 +114,138 @@ extension _ReaderScaffold on _ReaderPageState {
     // The catalogue owns the keyboard inset; keep the obscured article and
     // its saved scroll geometry fixed while searching in the drawer.
     resizeToAvoidBottomInset: false,
-    body: Atmosphere(
-      shareGlass: true,
-      archiveBackdrop: false,
-      child: Stack(
-        children: [
-          ReaderScreenBinding(
-            state: widget.state,
-            onPage: _pageBy,
-            readerOverlayOpen: () =>
-                _toolsOpen ||
-                _catalogueOpen ||
-                _findOpen ||
-                _noteOpen ||
-                _reviewOpen,
-          ),
-          Positioned.fill(
-            child: NativeGlassGroup(
-              enabled: false,
-              inherit: false,
-              child: ReaderArticleBoundary(
-                key: const ValueKey('reader-article-boundary'),
-                child: ColoredBox(
-                  color: Theme.of(context).colorScheme.surface,
-                  child: CallbackShortcuts(
-                    bindings: {
-                      const SingleActivator(LogicalKeyboardKey.pageDown): () =>
-                          _pageBy(1),
-                      const SingleActivator(LogicalKeyboardKey.space): () =>
-                          _pageBy(1),
-                      const SingleActivator(LogicalKeyboardKey.pageUp): () =>
-                          _pageBy(-1),
-                      const SingleActivator(LogicalKeyboardKey.home): () =>
-                          _seekProgress(0),
-                      const SingleActivator(LogicalKeyboardKey.end): () =>
-                          _seekProgress(1),
-                      const SingleActivator(
-                        LogicalKeyboardKey.keyF,
-                        control: true,
-                      ): _findInChapter,
-                      const SingleActivator(
-                        LogicalKeyboardKey.keyF,
-                        meta: true,
-                      ): _findInChapter,
-                    },
-                    child: Focus(
-                      autofocus: true,
-                      child: Semantics(
-                        customSemanticsActions: {
-                          const CustomSemanticsAction(label: '切换阅读控件'):
-                              _toggleChrome,
+    body: ReaderEyeFilter(
+      eye: _readerPreferences.extras.eye,
+      dark: _readerPreferences.usesNight(appDark),
+      child: ReaderRulesScope(
+        rules: _readerPreferences.extras.rules,
+        night: _readerPreferences.usesNight(appDark),
+        child: Atmosphere(
+          shareGlass: true,
+          archiveBackdrop: false,
+          child: Stack(
+            children: [
+              ReaderScreenBinding(
+                state: widget.state,
+                onPage: _pageBy,
+                readerOverlayOpen: () =>
+                    _toolsOpen ||
+                    _catalogueOpen ||
+                    _findOpen ||
+                    _noteOpen ||
+                    _reviewOpen,
+              ),
+              Positioned.fill(
+                child: NativeGlassGroup(
+                  enabled: false,
+                  inherit: false,
+                  child: ReaderArticleBoundary(
+                    key: const ValueKey('reader-article-boundary'),
+                    child: ColoredBox(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: CallbackShortcuts(
+                        bindings: {
+                          const SingleActivator(
+                            LogicalKeyboardKey.pageDown,
+                          ): () =>
+                              _pageBy(1),
+                          const SingleActivator(LogicalKeyboardKey.space): () =>
+                              _pageBy(1),
+                          const SingleActivator(
+                            LogicalKeyboardKey.pageUp,
+                          ): () =>
+                              _pageBy(-1),
+                          const SingleActivator(LogicalKeyboardKey.home): () =>
+                              _seekProgress(0),
+                          const SingleActivator(LogicalKeyboardKey.end): () =>
+                              _seekProgress(1),
+                          const SingleActivator(
+                            LogicalKeyboardKey.keyF,
+                            control: true,
+                          ): _findInChapter,
+                          const SingleActivator(
+                            LogicalKeyboardKey.keyF,
+                            meta: true,
+                          ): _findInChapter,
                         },
-                        child: ReaderSelection(
-                          controller: _selection,
-                          vertical: _readerMode == ReaderMode.vertical,
-                          onBookmark: _saveQuote,
-                          onDictionary: _lookupQuote,
-                          onReplace: (selection) {
-                            _selection.clear();
-                            showReaderReplaceEditor(
-                              context,
-                              bookTitle: _sourceBook.title,
-                              selectedText: selection.text,
-                              reduceMotion: widget.state.reduceMotion,
-                              active: _replaceRulesActive,
-                            );
-                          },
-                          onIllustrations: _volumeIllustrations,
-                          onSelect: () {
-                            _stopAutoScroll();
-                            _suspendListeningFollow();
-                          },
-                          child: ReaderTouchSurface(
-                            canRecord: () =>
-                                _activityEligible && !_selection.value,
-                            child: ReaderTapSurface(
-                              key: const ValueKey('reader-content-tap'),
-                              controller: _contentTapSurface,
-                              onTapUp: _contentTap,
-                              onPreview: _previewContentTap,
-                              child: MediaQuery(
-                                data: _contentMedia(context),
-                                child: Builder(
-                                  builder: (context) => _opening
-                                      ? ReaderBackground(
-                                          night: _readerPreferences.usesNight(
-                                            appDark,
-                                          ),
-                                          store: widget.state.backgrounds,
-                                          preferences: _readerPreferences,
-                                          paper: _readerPreferences.background(
-                                            appDark,
-                                          ),
-                                          reduceMotion:
-                                              widget.state.reduceMotion,
-                                          child: BookOpeningPage(
-                                            novel: _sourceBook,
-                                            mode: _readerMode,
-                                            onOpen: _openReader,
-                                            fontFamily: _readerFontFamily,
-                                            fontFamilyFallback: widget.state
-                                                .readerFallbackFontFamiliesFor(
-                                                  widget.novel.id,
-                                                ),
-                                          ),
-                                        )
-                                      : _article(context, chapter, appDark),
+                        child: Focus(
+                          autofocus: true,
+                          child: Semantics(
+                            customSemanticsActions: {
+                              const CustomSemanticsAction(label: '切换阅读控件'):
+                                  _toggleChrome,
+                            },
+                            child: ReaderSelection(
+                              controller: _selection,
+                              vertical: _readerMode == ReaderMode.vertical,
+                              config: _readerPreferences.extras.menu,
+                              onHighlight: (selection) => _readerExtra(
+                                'rules',
+                                selected: selection.text.trim(),
+                              ),
+                              onUnderline: (selection) => _editQuoteAnnotation(
+                                selection,
+                                ReaderMarkStyle.underline,
+                              ),
+                              onFind: (selection) {
+                                _selection.clear();
+                                _findInChapter(
+                                  wholeBook: true,
+                                  query: selection.text.trim(),
+                                );
+                              },
+                              onBookmark: _saveQuote,
+                              onDictionary: _lookupQuote,
+                              onReplace: (selection) {
+                                _selection.clear();
+                                showReaderReplaceEditor(
+                                  context,
+                                  bookTitle: _sourceBook.title,
+                                  selectedText: selection.text,
+                                  reduceMotion: widget.state.reduceMotion,
+                                  active: _replaceRulesActive,
+                                );
+                              },
+                              onIllustrations: _volumeIllustrations,
+                              onSelect: () {
+                                _stopAutoScroll();
+                                _suspendListeningFollow();
+                              },
+                              child: ReaderTouchSurface(
+                                canRecord: () =>
+                                    _activityEligible && !_selection.value,
+                                child: ReaderTapSurface(
+                                  key: const ValueKey('reader-content-tap'),
+                                  controller: _contentTapSurface,
+                                  onTapUp: _contentTap,
+                                  onPreview: _previewContentTap,
+                                  child: MediaQuery(
+                                    data: _contentMedia(context),
+                                    child: Builder(
+                                      builder: (context) => _opening
+                                          ? ReaderBackground(
+                                              night: _readerPreferences
+                                                  .usesNight(appDark),
+                                              store: widget.state.backgrounds,
+                                              preferences: _readerPreferences,
+                                              paper: _readerPreferences
+                                                  .background(appDark),
+                                              reduceMotion:
+                                                  widget.state.reduceMotion,
+                                              child: BookOpeningPage(
+                                                novel: _sourceBook,
+                                                mode: _readerMode,
+                                                onOpen: _openReader,
+                                                fontFamily: _readerFontFamily,
+                                                fontFamilyFallback: widget.state
+                                                    .readerFallbackFontFamiliesFor(
+                                                      widget.novel.id,
+                                                    ),
+                                              ),
+                                            )
+                                          : _article(context, chapter, appDark),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -230,120 +256,125 @@ extension _ReaderScaffold on _ReaderPageState {
                   ),
                 ),
               ),
-            ),
-          ),
-          if (_chromeTarget)
-            Positioned.fill(
-              child: GestureDetector(
-                key: const ValueKey('reader-chrome-dismiss'),
-                behavior: HitTestBehavior.opaque,
-                onTap: _toggleChrome,
+              if (_chromeTarget)
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const ValueKey('reader-chrome-dismiss'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _toggleChrome,
+                  ),
+                ),
+              Positioned.fill(
+                child: ReaderChromeLayer(
+                  key: const ValueKey('reader-chrome-edge-blur'),
+                  animation: _chrome,
+                  child: ReaderEdgeBlur(
+                    animation: _chrome,
+                    topInset:
+                        _readerHeaderTop(context) -
+                        MediaQuery.viewPaddingOf(context).top,
+                    headerExtent: _readerHeaderExtent(context),
+                    compact: _hideSystemStatus,
+                    blurBottom: true,
+                  ),
+                ),
               ),
-            ),
-          Positioned.fill(
-            child: ReaderChromeLayer(
-              key: const ValueKey('reader-chrome-edge-blur'),
-              animation: _chrome,
-              child: ReaderEdgeBlur(
+              AnimatedBuilder(
                 animation: _chrome,
-                topInset:
-                    _readerHeaderTop(context) -
-                    MediaQuery.viewPaddingOf(context).top,
-                headerExtent: _readerHeaderExtent(context),
-                compact: _hideSystemStatus,
-                blurBottom: true,
-              ),
-            ),
-          ),
-          AnimatedBuilder(
-            animation: _chrome,
-            builder: (context, _) {
-              final v = _chrome.value.clamp(0.0, 1.0);
-              if (v <= 0.01) return const SizedBox.shrink();
-              final paper = _readerPreferences.background(appDark);
-              return Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: IgnorePointer(
-                  child: Opacity(
-                    opacity: v,
-                    child: Container(
-                      height:
-                          DockLayout.heightOf(context) +
-                          MediaQuery.paddingOf(context).bottom +
-                          96,
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            paper.withValues(alpha: 0),
-                            paper.withValues(alpha: .55),
-                            paper.withValues(alpha: .94),
-                            paper,
-                          ],
-                          stops: const [0, .45, .8, 1],
+                builder: (context, _) {
+                  final v = _chrome.value.clamp(0.0, 1.0);
+                  if (v <= 0.01) return const SizedBox.shrink();
+                  final paper = _readerPreferences.background(appDark);
+                  return Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: v,
+                        child: Container(
+                          height:
+                              DockLayout.heightOf(context) +
+                              MediaQuery.paddingOf(context).bottom +
+                              96,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                paper.withValues(alpha: 0),
+                                paper.withValues(alpha: .55),
+                                paper.withValues(alpha: .94),
+                                paper,
+                              ],
+                              stops: const [0, .45, .8, 1],
+                            ),
+                          ),
                         ),
                       ),
                     ),
+                  );
+                },
+              ),
+              if (LocalPlatform.readerAppearance)
+                Positioned(
+                  left: 0,
+                  width: 20,
+                  top: MediaQuery.paddingOf(context).top + 80,
+                  bottom: MediaQuery.paddingOf(context).bottom + 116,
+                  child: ReaderBrightnessGesture(
+                    state: widget.state,
+                    onChanged: _applyReaderPreferences,
+                    onExitSwipe: LocalPlatform.ios ? _requestExit : null,
                   ),
                 ),
-              );
-            },
-          ),
-          if (LocalPlatform.readerAppearance)
-            Positioned(
-              left: 0,
-              width: 20,
-              top: MediaQuery.paddingOf(context).top + 80,
-              bottom: MediaQuery.paddingOf(context).bottom + 116,
-              child: ReaderBrightnessGesture(
-                state: widget.state,
-                onChanged: _applyReaderPreferences,
-                onExitSwipe: LocalPlatform.ios ? _requestExit : null,
+              _readerScrollInformation(chapter),
+              _readerScrollInformation(chapter, footer: true),
+              // 听书进行中时浮在正文上方；控件收起也保留，方便随时暂停或停止。
+              if (_listening case final listening?)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom:
+                      readerDockBottomPadding(context) +
+                      DockLayout.heightOf(context) +
+                      8,
+                  child: IgnorePointer(
+                    ignoring: false,
+                    child: ListeningMiniBar(
+                      key: const ValueKey('listening-mini-bar'),
+                      controller: listening,
+                      reduceMotion: widget.state.reduceMotion,
+                      onOpenPanel: _listen,
+                    ),
+                  ),
+                ),
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _readerHeader(context),
               ),
-            ),
-          _readerScrollInformation(chapter),
-          _readerScrollInformation(chapter, footer: true),
-          // 听书进行中时浮在正文上方；控件收起也保留，方便随时暂停或停止。
-          if (_listening case final listening?)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom:
-                  readerDockBottomPadding(context) +
-                  DockLayout.heightOf(context) +
-                  8,
-              child: IgnorePointer(
-                ignoring: false,
-                child: ListeningMiniBar(
-                  key: const ValueKey('listening-mini-bar'),
-                  controller: listening,
-                  reduceMotion: widget.state.reduceMotion,
-                  onOpenPanel: _listen,
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    MediaQuery.paddingOf(context).left,
+                    0,
+                    MediaQuery.paddingOf(context).right,
+                    readerDockBottomPadding(context) -
+                        (LocalPlatform.ios ? readerDockPaintPadding.bottom : 0),
+                  ),
+                  child: Padding(
+                    key: const ValueKey('reader-chrome-dock'),
+                    padding: readerDockPaintPadding,
+                    child: _readerBottomControls(context),
+                  ),
                 ),
               ),
-            ),
-          Positioned(top: 0, left: 0, right: 0, child: _readerHeader(context)),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                MediaQuery.paddingOf(context).left,
-                0,
-                MediaQuery.paddingOf(context).right,
-                readerDockBottomPadding(context) -
-                    (LocalPlatform.ios ? readerDockPaintPadding.bottom : 0),
-              ),
-              child: Padding(
-                key: const ValueKey('reader-chrome-dock'),
-                padding: readerDockPaintPadding,
-                child: _readerBottomControls(context),
-              ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     ),
   );

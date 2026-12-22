@@ -42,6 +42,12 @@ class BookSource {
   int get customOrder => _int('customOrder') ?? 0;
 
   bool get enabled => _bool('enabled', fallback: true);
+  bool get hasReaderButton =>
+      _bool('customButton', fallback: false) &&
+      _bool('eventListener', fallback: false) &&
+      ('${_ruleGroup('ruleContent')?['callBackJs'] ?? ''}').trim().isNotEmpty;
+  bool get hasChapterPay =>
+      ('${_ruleGroup('ruleContent')?['payAction'] ?? ''}').trim().isNotEmpty;
   bool get enabledExplore => _bool('enabledExplore', fallback: true);
 
   Map? _ruleGroup(String field) {

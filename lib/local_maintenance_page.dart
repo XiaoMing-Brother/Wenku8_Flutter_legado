@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_ui.dart';
+import 'app_interactions.dart';
+import 'local_import_settings_page.dart';
 import 'archive_progress.dart';
 import 'feature_pages.dart';
 import 'library_state.dart';
@@ -40,7 +42,7 @@ class _LocalMaintenancePageState extends State<LocalMaintenancePage> {
     LocalMaintenanceTask.covers: '从原书恢复缺失封面，不覆盖你选过的封面。',
     LocalMaintenanceTask.storage: '压缩 TXT 阅读副本，清理 EPUB 重复资源；原书与阅读记录保留。',
     LocalMaintenanceTask.directory:
-        '按当前目录规则重排 TXT 章节（如把盗版头/简介归入「前言」）；仅在章节数不变时改写，阅读位置按章节序号保留。',
+        '按当前 TXT 规则预览新目录，确认后按原文段落迁移进度、书签和划线。自动编码沿用原解码结果。',
   };
   Future<void> _run() async {
     if (_busy || _tasks.isEmpty) return;
@@ -69,7 +71,18 @@ class _LocalMaintenancePageState extends State<LocalMaintenancePage> {
                 failed: false,
               ));
             } else {
-              final result = await widget.books.maintain(id, task);
+              final result = await widget.books.maintain(id, task,
+                options:widget.library.organization.importOptions.effective,
+                encoding:widget.library.organization.encoding,
+                preview:(change) async {
+                  if(!mounted || _stop) return false;
+                  final sample=change.chapters.take(5).map((c)=>c.title).join('\n');
+                  return confirmNovelAction(context,title:'重新解析「$title」？',
+                    message:'${change.before.length} → ${change.after.length} 章，目录开头如下。\n$sample\n原书保留。变为标题的段落将定位到附近正文。',
+                    confirmLabel:'应用新目录', reduceMotion:widget.library.reduceMotion);
+                },
+                remap:(resolve)=>widget.library.remapBookCoordinates(id,resolve),
+              );
               _freed += result.freedBytes;
               _results.add((
                 title: title,
@@ -167,6 +180,10 @@ class _LocalMaintenancePageState extends State<LocalMaintenancePage> {
                               ],
                             ),
                             const SizedBox(height: 8),
+                            if(task==LocalMaintenanceTask.directory && _tasks.contains(task))
+                              GlassTextButton(fullWidth:true,
+                                onPressed:_busy ? null : ()=>pushNovelPage<bool>(context,LocalImportSettingsPage(library:widget.library),reduceMotion:widget.library.reduceMotion),
+                                child:const AppText('选择目录规则与编码')),
                             AppText(
                               _descriptions[task]!,
                               style: TextStyle(

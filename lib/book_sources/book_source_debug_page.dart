@@ -27,8 +27,7 @@ class BookSourceDebugStage {
 
   bool get ok => error == null;
 
-  String get label =>
-      '${ok ? '✓' : '✗'} $name · ${elapsed.inMilliseconds} ms';
+  String get label => '${ok ? '✓' : '✗'} $name · ${elapsed.inMilliseconds} ms';
 
   @override
   String toString() => '$label\n$detail${error == null ? '' : '\n$error'}';
@@ -86,10 +85,7 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
       _running = true;
       _stages.clear();
     });
-    Future<void> stage(
-      String name,
-      Future<String> Function() body,
-    ) async {
+    Future<void> stage(String name, Future<String> Function() body) async {
       final watch = Stopwatch()..start();
       try {
         final detail = await body();
@@ -124,6 +120,7 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
     Map<String, Object?>? book;
     String? chapterUrl;
     String? chapterTitle;
+    String? nextChapterUrl;
     final sourceKey = widget.source.key;
 
     await stage('搜索', () async {
@@ -137,13 +134,14 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
       }
       final first = page.items.first;
       bookUrl = '${first['bookUrl'] ?? ''}'.trim();
+      if (bookUrl!.isEmpty) throw const FormatException('首本书缺少详情地址');
       book = first;
       return '关键词：$keyword\n共 ${page.items.length} 条，'
           '下一页：${page.hasMore ? '有' : '无'}\n'
           '首条：${first['name'] ?? ''} / ${first['author'] ?? ''}\n'
           '${bookUrl ?? ''}';
     });
-    if (bookUrl == null || bookUrl!.isEmpty) {
+    if (!mounted || bookUrl == null || bookUrl!.isEmpty) {
       if (mounted) setState(() => _running = false);
       return;
     }
@@ -154,24 +152,33 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
         book: book ?? const {},
       );
       if (detail == null) throw const FormatException('详情规则没有返回数据');
+      book = {...?book, ...detail};
       return _preview(detail);
     });
+    if (!mounted || !_stages.last.ok) {
+      if (mounted) setState(() => _running = false);
+      return;
+    }
     await stage('目录', () async {
       final chapters = await widget.transport.chapters(
         sourceKey: sourceKey,
+        tocUrl: book?['tocUrl']?.toString(),
         bookUrl: bookUrl!,
         book: book ?? const {},
       );
-      if (chapters.isEmpty) throw const FormatException('目录为空');
-      final first = chapters.first;
+      final readable = chapters.where((row) => row['isVolume'] != true);
+      if (readable.isEmpty) throw const FormatException('目录没有可读章节');
+      final first = readable.first;
+      nextChapterUrl = readable.skip(1).firstOrNull?['url']?.toString();
       chapterUrl = '${first['url'] ?? first['chapterUrl'] ?? ''}'.trim();
       chapterTitle = '${first['title'] ?? first['name'] ?? ''}'.trim();
-      final last = chapters.last;
-      return '共 ${chapters.length} 章\n'
+      if (chapterUrl!.isEmpty) throw const FormatException('首章缺少正文地址');
+      final last = readable.last;
+      return '共 ${readable.length} 章\n'
           '第一章：${chapterTitle ?? ''}\n${chapterUrl ?? ''}\n'
           '最后一章：${last['title'] ?? last['name'] ?? ''}';
     });
-    if (chapterUrl == null || chapterUrl!.isEmpty) {
+    if (!mounted || chapterUrl == null || chapterUrl!.isEmpty) {
       if (mounted) setState(() => _running = false);
       return;
     }
@@ -180,6 +187,7 @@ class _BookSourceDebugPageState extends State<BookSourceDebugPage> {
         sourceKey: sourceKey,
         bookUrl: bookUrl!,
         chapterUrl: chapterUrl!,
+        nextChapterUrl: nextChapterUrl,
         chapterTitle: chapterTitle,
         book: book ?? const {},
       );

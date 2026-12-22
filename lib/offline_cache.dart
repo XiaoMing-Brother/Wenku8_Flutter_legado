@@ -282,6 +282,7 @@ class OfflineCacheStore extends ChangeNotifier {
             '',
             id: cid,
             isLocked: value['isLocked'] == true,
+            payable: value['payable'] == true,
             volumeId: value['volumeId'] is int ? value['volumeId'] as int : 0,
             volumeTitle: value['volumeTitle'] is String
                 ? value['volumeTitle'] as String
@@ -363,6 +364,7 @@ class OfflineCacheStore extends ChangeNotifier {
               'id': chapter.id,
               'title': chapter.title,
               if (chapter.isLocked) 'isLocked': true,
+              if (chapter.payable) 'payable': true,
               if (chapter.volumeId != 0) 'volumeId': chapter.volumeId,
               if (chapter.volumeTitle.isNotEmpty)
                 'volumeTitle': chapter.volumeTitle,

@@ -5,6 +5,7 @@ import 'chinese_conversion.dart';
 import 'personal_images.dart' show validBackgroundId;
 import 'reader_theme_presets.dart';
 import 'reader_tip.dart';
+import 'reader_extras.dart';
 import 'user_fonts.dart' show validFontChoice;
 
 const minimumReaderFontSize = 10.0;
@@ -396,6 +397,8 @@ class ReaderPreferences {
       vertical: 8,
     ),
     this.dockActions = defaultDockActions,
+    this.headerActions = const [],
+    this.extras = const ReaderExtras(),
   });
 
   factory ReaderPreferences.initial() =>
@@ -674,6 +677,9 @@ class ReaderPreferences {
 
   /// 底部阅读栏显示的动作 id 列表（可自定义、可增删，见阅读器「更多」）。
   final List<String> dockActions;
+  final List<String> headerActions;
+  final ReaderExtras extras;
+  static const maxHeaderActions = 2;
 
   /// 底部栏最多能放几个动作；超过这个数量在窄屏上会挤到不可点。
   static const maxDockActions = 6;
@@ -1025,6 +1031,8 @@ class ReaderPreferences {
       footerPadding.bottom,
     ],
     'dockActions': dockActions,
+    if (headerActions.isNotEmpty) 'headerActions': headerActions,
+    'extras': extras.toJson(),
   };
   factory ReaderPreferences.fromJson(Map<String, dynamic> json) {
     const defaults = ReaderPreferences();
@@ -1222,6 +1230,14 @@ class ReaderPreferences {
           ? defaults.footerPadding
           : _edgeInsetsFromJson(json['footerPadding']),
       dockActions: _dockActionsFromJson(json['dockActions']),
+      extras: ReaderExtras.fromJson(json['extras']),
+      headerActions: (json['headerActions'] is List)
+          ? (json['headerActions'] as List)
+                .whereType<String>()
+                .toSet()
+                .take(maxHeaderActions)
+                .toList()
+          : const [],
     );
   }
 
@@ -1382,6 +1398,8 @@ class ReaderPreferences {
     bool? showFooter,
     double? tipFontSize,
     List<String>? dockActions,
+    List<String>? headerActions,
+    ReaderExtras? extras,
     EdgeInsets? headerPadding,
     EdgeInsets? footerPadding,
   }) => ReaderPreferences(
@@ -1470,6 +1488,8 @@ class ReaderPreferences {
     showFooter: showFooter ?? this.showFooter,
     tipFontSize: tipFontSize ?? this.tipFontSize,
     dockActions: dockActions ?? this.dockActions,
+    headerActions: headerActions ?? this.headerActions,
+    extras: extras ?? this.extras,
     headerPadding: headerPadding ?? this.headerPadding,
     footerPadding: footerPadding ?? this.footerPadding,
   );
@@ -1555,5 +1575,39 @@ class ReaderPreferences {
     headerPadding: headerPadding,
     footerPadding: footerPadding,
     dockActions: dockActions,
+    headerActions: headerActions,
+    extras: extras,
   );
+}
+
+ReaderTapAction readerTapAt(ReaderPreferences prefs, double x, double y) {
+    final isSide = x < .28 || x > .72;
+    if (!prefs.tapPaging) {
+      return isSide ? ReaderTapAction.none : ReaderTapAction.controls;
+    }
+    if (!prefs.tapBothSidesNext && prefs.tapLayout == ReaderTapLayout.custom) {
+      return prefs.tapGrid[ReaderTapAction.cell(x, y)];
+    }
+    final direction = prefs.tapBothSidesNext
+        ? (isSide ? 1 : 0)
+        : switch (prefs.tapLayout) {
+            ReaderTapLayout.standard =>
+              x < .28
+                  ? -1
+                  : x > .72
+                  ? 1
+                  : 0,
+            ReaderTapLayout.rightHand => x > .4 ? (y < .3 ? -1 : 1) : 0,
+            ReaderTapLayout.leftHand => x < .6 ? (y < .3 ? -1 : 1) : 0,
+            ReaderTapLayout.custom => 0,
+          };
+    final page =
+        !prefs.tapBothSidesNext &&
+            prefs.mode == ReaderMode.vertical &&
+            prefs.tapLayout == ReaderTapLayout.standard
+        ? -direction
+        : direction;
+    if (page < 0) return ReaderTapAction.previous;
+    if (page > 0) return ReaderTapAction.next;
+    return ReaderTapAction.controls;
 }

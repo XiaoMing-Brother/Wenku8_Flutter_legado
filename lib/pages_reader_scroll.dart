@@ -49,7 +49,7 @@ extension _ReaderScrollBuilders on _ReaderPageState {
           ),
           if (showTitle && prefs.showTitle) ...[
             const SizedBox(height: 12),
-            AppText(
+            ReaderRuleTitle(
               readerChapterDisplayName(
                 _displayBook.readingTitleFor(index),
                 _displayBook.readingTitleFor(index),

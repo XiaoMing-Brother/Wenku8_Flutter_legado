@@ -29,7 +29,20 @@ enum DownloadPhase {
 }
 
 class ChapterDownload {
-  ChapterDownload(this.novel, this.chapterIds, this.epoch);
+  ChapterDownload(
+    this.novel,
+    this.chapterIds,
+    this.epoch, {
+    this.refresh = false,
+    this.useReaderDirectory = false,
+  });
+  final bool refresh, useReaderDirectory;
+  final _done = Completer<void>();
+  Future<void> get done => _done.future;
+  void _finish() {
+    if (!_done.isCompleted) _done.complete();
+  }
+
   Novel novel;
   final Set<int>? chapterIds;
   final CacheEpoch epoch;
@@ -503,6 +516,7 @@ class OfflineNovelRepository extends FrameChangeNotifier
       if (a[index].id != b[index].id ||
           a[index].title != b[index].title ||
           a[index].isLocked != b[index].isLocked ||
+          a[index].payable != b[index].payable ||
           a[index].volumeId != b[index].volumeId ||
           a[index].volumeTitle != b[index].volumeTitle) {
         return false;
@@ -587,17 +601,83 @@ class OfflineNovelRepository extends FrameChangeNotifier
   }
 
   void download(Novel novel, {Set<int>? chapterIds}) {
-    if (isLocalBook(novel.id)) return;
-    if (_disposed || jobFor(novel.id)?.active == true) return;
+    _enqueue(novel, chapterIds);
+  }
+
+  ChapterDownload? readerRange(
+    Novel novel,
+    Set<int> ids, {
+    required bool refresh,
+  }) {
+    if (ids.isEmpty ||
+        !novel.chapters.map((c) => c.id).toSet().containsAll(ids)) {
+      throw const FormatException('所选章节已不在当前目录中');
+    }
+    return _enqueue(novel, ids, refresh: refresh, useReaderDirectory: true);
+  }
+
+  ChapterDownload? _enqueue(
+    Novel novel,
+    Set<int>? ids, {
+    bool refresh = false,
+    bool useReaderDirectory = false,
+  }) {
+    if (isLocalBook(novel.id) ||
+        _disposed ||
+        jobFor(novel.id)?.active == true) {
+      return null;
+    }
     final job = ChapterDownload(
       novel,
-      chapterIds == null ? null : Set.unmodifiable(chapterIds),
+      ids == null ? null : Set.unmodifiable(ids),
       cache.epochFor(novel.id),
+      refresh: refresh,
+      useReaderDirectory: useReaderDirectory,
     );
     _jobs[novel.id] = job;
     _queue.add(job);
     _changed(novel.id);
     if (!_draining) unawaited(_drain());
+    return job;
+  }
+
+  /// 候选书的正文只写入原书目标章节，绝不调用整书换源的身份替换逻辑。
+  Future<void> replaceReaderChapter(
+    Novel original,
+    int index,
+    Novel candidate,
+    NovelChapter selected,
+  ) async {
+    if (offline ||
+        isLocalBook(original.id) ||
+        candidate.id == original.id ||
+        index < 0 ||
+        index >= original.chapters.length ||
+        selected.id <= 0 ||
+        !candidate.chapters.any((chapter) => chapter.id == selected.id)) {
+      throw const FormatException('当前章节无法换源');
+    }
+    if (_disposed || jobFor(original.id)?.active == true) {
+      throw const FormatException('本书已有缓存任务，请稍后再换源');
+    }
+    final epoch = cache.epochFor(original.id);
+    final chapter = original.chapters[index];
+    final body = await remote.chapterContent(candidate.id, selected);
+    if (body.trim().isEmpty) throw const FormatException('候选章节正文为空');
+    if (_disposed ||
+        jobFor(original.id)?.active == true ||
+        !cache.isCurrent(original.id, epoch)) {
+      throw const FormatException('缓存任务或当前书籍已变化，请稍后重试');
+    }
+    if (cache.book(original.id)?.chapterIds.contains(chapter.id) != true) {
+      if (!await cache.saveBook(original, epoch: epoch)) {
+        throw const FormatException('当前目录已变化');
+      }
+    }
+    if (!await cache.saveChapter(original.id, chapter.id, body, epoch: epoch)) {
+      throw const FormatException('保存候选正文失败');
+    }
+    _changed(original.id);
   }
 
   void cancel(int id) {
@@ -610,7 +690,12 @@ class OfflineNovelRepository extends FrameChangeNotifier
   void retry(int id) {
     final previous = _jobs[id];
     if (previous == null || previous.active) return;
-    download(previous.novel, chapterIds: previous.chapterIds);
+    _enqueue(
+      previous.novel,
+      previous.chapterIds,
+      refresh: previous.refresh,
+      useReaderDirectory: previous.useReaderDirectory,
+    );
   }
 
   bool _current(ChapterDownload job) {
@@ -628,11 +713,20 @@ class OfflineNovelRepository extends FrameChangeNotifier
     try {
       while (_queue.isNotEmpty && !_disposed) {
         final job = _queue.removeFirst();
-        if (!_current(job)) continue;
-        await _run(job);
+        try {
+          if (_current(job)) await _run(job);
+        } finally {
+          job._finish();
+        }
       }
     } finally {
       _draining = false;
+      // 应用退出时尚未轮到或仍在末尾排队的任务不会再有结果，
+      // 统一结束等待，避免调用方永久停在 job.done。
+      for (final job in _queue) {
+        job._finish();
+      }
+      _queue.clear();
     }
   }
 
@@ -641,10 +735,14 @@ class OfflineNovelRepository extends FrameChangeNotifier
       job.phase = DownloadPhase.preparing;
       _changed(job.novel.id);
       if (offline) throw const FormatException('当前无网络连接，联网后可继续缓存');
-      // Refresh through the same legacy calls before an explicit book download.
-      final meta = await remote.detail(job.novel);
+      // 阅读中使用选择范围时的目录，避免网络目录变化后刷新到其他章节。
+      final meta = job.useReaderDirectory
+          ? job.novel
+          : await remote.detail(job.novel);
       if (!_current(job)) return;
-      final chapters = await remote.chapters(meta.id);
+      final chapters = job.useReaderDirectory
+          ? meta.chapters
+          : await remote.chapters(meta.id);
       if (!_current(job)) return;
       final full = meta.withChapters(chapters);
       if (chapters.isEmpty) throw const FormatException('目录为空');
@@ -678,7 +776,9 @@ class OfflineNovelRepository extends FrameChangeNotifier
           );
           if (!_current(job)) return;
           var text = saved;
-          if (text == null || readerHasMissingIllustrations(text)) {
+          if (job.refresh ||
+              text == null ||
+              readerHasMissingIllustrations(text)) {
             text = await _fetch(meta.id, chapter, request);
             if (saved != null && readerHasMissingIllustrations(text)) {
               job.cachingIllustrations = true;
@@ -813,6 +913,7 @@ class OfflineNovelRepository extends FrameChangeNotifier
     _disposed = true;
     for (final job in _jobs.values) {
       if (job.active) job.phase = DownloadPhase.cancelled;
+      job._finish();
     }
     cache.removeListener(_cacheChanged);
     local?.removeListener(_cacheChanged);

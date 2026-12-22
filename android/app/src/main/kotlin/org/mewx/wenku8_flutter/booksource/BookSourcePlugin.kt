@@ -161,6 +161,7 @@ class BookSourcePlugin :
                 }
                 "search" -> runAsync(worker, result) {
                     engine.search(
+                        draft = arguments["sourceDraft"],
                         sourceKey = stringArg(arguments, "sourceKey"),
                         keyword = stringArg(arguments, "keyword"),
                         page = intArg(arguments, "page", 1),
@@ -190,6 +191,7 @@ class BookSourcePlugin :
                 }
                 "detail" -> runAsync(worker, result) {
                     engine.detail(
+                        draft = arguments["sourceDraft"],
                         metadata = bookMetadata(arguments),
                         sourceKey = stringArg(arguments, "sourceKey"),
                         bookUrl = stringArg(arguments, "bookUrl"),
@@ -197,6 +199,7 @@ class BookSourcePlugin :
                 }
                 "chapters" -> runAsync(worker, result) {
                     engine.chapters(
+                        draft = arguments["sourceDraft"],
                         metadata = bookMetadata(arguments),
                         sourceKey = stringArg(arguments, "sourceKey"),
                         bookUrl = stringArg(arguments, "bookUrl"),
@@ -205,6 +208,7 @@ class BookSourcePlugin :
                 }
                 "content" -> runAsync(worker, result) {
                     engine.content(
+                        draft = arguments["sourceDraft"],
                         metadata = bookMetadata(arguments),
                         sourceKey = stringArg(arguments, "sourceKey"),
                         bookUrl = stringArg(arguments, "bookUrl"),
@@ -281,8 +285,9 @@ class BookSourcePlugin :
                             ?.associate { it.key.toString() to it.value },
                     )
                 }
-                "imageAction" -> runAsync(worker, result) {
+                "imageAction", "readerAction" -> runAsync(worker, result) {
                     engine.imageAction(
+                        readerAction = if (call.method == "readerAction") stringArg(arguments, "readerAction") else null,
                         sourceKey = stringArg(arguments, "sourceKey"),
                         action = stringArg(arguments, "action"),
                         src = arguments["src"]?.toString().orEmpty(),

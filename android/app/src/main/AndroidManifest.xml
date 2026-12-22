@@ -79,6 +79,9 @@
                 <data android:mimeType="application/x-fictionbook+xml" />
                 <data android:mimeType="application/fb2+xml" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/vnd.comicbook+zip" />
+                <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/x-umd" />
                 <data android:mimeType="application/msword" />
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
                 <data android:mimeType="application/rtf" />

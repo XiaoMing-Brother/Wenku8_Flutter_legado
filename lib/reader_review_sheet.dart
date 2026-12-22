@@ -13,11 +13,14 @@ class ReaderWebReviewSheet extends StatefulWidget {
     super.key,
     required this.url,
     this.html = '',
+    this.failureTitle = '段评网页加载失败',
   });
 
   final Uri url;
+
   /// 书源 `showBrowser(url, html)` 直接给的页面内容；为空时按 [url] 联网加载。
   final String html;
+  final String failureTitle;
 
   @override
   State<ReaderWebReviewSheet> createState() => _ReaderWebReviewSheetState();
@@ -52,7 +55,7 @@ class _ReaderWebReviewSheetState extends State<ReaderWebReviewSheet> {
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
         child: ContentNotice(
           icon: CupertinoIcons.exclamationmark_circle,
-          title: '段评网页加载失败',
+          title: widget.failureTitle,
           onRetry: () => setState(() {
             _failed = false;
             _loading = true;
@@ -62,61 +65,61 @@ class _ReaderWebReviewSheetState extends State<ReaderWebReviewSheet> {
     }
     // 段评页本身就是完整网页，直接铺满弹层，不再叠 App 的标题壳。
     return Stack(
-        fit: StackFit.expand,
-        children: [
-          ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-            child: InAppWebView(
-              initialData: widget.html.isEmpty
-                  ? null
-                  : InAppWebViewInitialData(
-                      data: widget.html,
-                      baseUrl: WebUri(widget.url.toString()),
-                      mimeType: 'text/html',
-                      encoding: 'utf-8',
-                    ),
-              initialUrlRequest: widget.html.isEmpty
-                  ? URLRequest(url: WebUri(widget.url.toString()))
-                  : null,
-              initialSettings: InAppWebViewSettings(
-                useShouldOverrideUrlLoading: true,
-                allowFileAccess: false,
-                allowContentAccess: false,
-                javaScriptCanOpenWindowsAutomatically: false,
-                thirdPartyCookiesEnabled: false,
-              ),
-              shouldOverrideUrlLoading: (_, action) async {
-                final url = action.request.url;
-                // 段评页常从接口域名跳转到正文域名；只拦截
-                // 自定义协议和带凭据的链接，http(s) 跳转放行。
-                final allowed =
-                    url != null &&
-                    url.hasAuthority &&
-                    url.userInfo.isEmpty &&
-                    (url.scheme == 'http' || url.scheme == 'https');
-                return allowed
-                    ? NavigationActionPolicy.ALLOW
-                    : NavigationActionPolicy.CANCEL;
-              },
-              onLoadStop: (_, _) {
-                if (mounted && _loading) {
-                  setState(() => _loading = false);
-                }
-              },
-              onReceivedError: (_, request, _) {
-                if (request.isForMainFrame == true) _fail();
-              },
-              onReceivedHttpError: (_, request, _) {
-                if (request.isForMainFrame == true) _fail();
-              },
+      fit: StackFit.expand,
+      children: [
+        ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+          child: InAppWebView(
+            initialData: widget.html.isEmpty
+                ? null
+                : InAppWebViewInitialData(
+                    data: widget.html,
+                    baseUrl: WebUri(widget.url.toString()),
+                    mimeType: 'text/html',
+                    encoding: 'utf-8',
+                  ),
+            initialUrlRequest: widget.html.isEmpty
+                ? URLRequest(url: WebUri(widget.url.toString()))
+                : null,
+            initialSettings: InAppWebViewSettings(
+              useShouldOverrideUrlLoading: true,
+              allowFileAccess: false,
+              allowContentAccess: false,
+              javaScriptCanOpenWindowsAutomatically: false,
+              thirdPartyCookiesEnabled: false,
             ),
+            shouldOverrideUrlLoading: (_, action) async {
+              final url = action.request.url;
+              // 段评页常从接口域名跳转到正文域名；只拦截
+              // 自定义协议和带凭据的链接，http(s) 跳转放行。
+              final allowed =
+                  url != null &&
+                  url.hasAuthority &&
+                  url.userInfo.isEmpty &&
+                  (url.scheme == 'http' || url.scheme == 'https');
+              return allowed
+                  ? NavigationActionPolicy.ALLOW
+                  : NavigationActionPolicy.CANCEL;
+            },
+            onLoadStop: (_, _) {
+              if (mounted && _loading) {
+                setState(() => _loading = false);
+              }
+            },
+            onReceivedError: (_, request, _) {
+              if (request.isForMainFrame == true) _fail();
+            },
+            onReceivedHttpError: (_, request, _) {
+              if (request.isForMainFrame == true) _fail();
+            },
           ),
-          if (_loading)
-            const IgnorePointer(
-              child: Center(child: CupertinoActivityIndicator()),
-            ),
-        ],
-      );
+        ),
+        if (_loading)
+          const IgnorePointer(
+            child: Center(child: CupertinoActivityIndicator()),
+          ),
+      ],
+    );
   }
 }
 

@@ -30,8 +30,10 @@ extension _ReaderActions on _ReaderPageState {
         maxWidth: 720,
         maxHeight: math.min(760, MediaQuery.sizeOf(context).height * .86),
         surfaceWrapper: _readerSurface,
-        builder: (context) => ReaderTools(
+        builder: (sheetContext) => ReaderTools(
           pausedReplaceIds: _pausedReplaceIds,
+          onReaderExtra: (kind) =>
+              _readerExtra(kind, hostContext: sheetContext),
           novel: _sourceBook,
           state: widget.state,
           position: position,
@@ -51,7 +53,7 @@ extension _ReaderActions on _ReaderPageState {
           initialBookmarks: bookmarks,
           initialTab: initialTab,
           scope: scope,
-          canHandoff: _canHandoff(context),
+          canHandoff: _canHandoff(sheetContext),
           listeningBuilder: _listening == null
               ? null
               : (sheetContext) => ListeningPanel(
@@ -76,7 +78,10 @@ extension _ReaderActions on _ReaderPageState {
           onHiddenLanguagesChanged: _applyHiddenLanguages,
           onIllustrations: isLocalBook(widget.novel.id)
               ? null
-              : () => Navigator.pop(context, const ReaderOpenIllustrations()),
+              : () => Navigator.pop(
+                  sheetContext,
+                  const ReaderOpenIllustrations(),
+                ),
         ),
       );
       if (!mounted) return;
@@ -184,7 +189,10 @@ extension _ReaderActions on _ReaderPageState {
     });
   }
 
-  Future<void> _findInChapter({bool wholeBook = false}) async {
+  Future<void> _findInChapter({
+    bool wholeBook = false,
+    String query = '',
+  }) async {
     _cancelExitRequest();
     final content = _currentContent;
     if (!_ready ||
@@ -201,6 +209,10 @@ extension _ReaderActions on _ReaderPageState {
     _pendingChapter = null;
     _findOpen = true;
     final generation = _contentGeneration;
+    final ruleNight = _readerPreferences.usesNight(
+      Theme.of(context).brightness == Brightness.dark,
+    );
+    final rules = _readerPreferences.extras.rules;
     try {
       final result = await showJellySheet<Object>(
         context: context,
@@ -210,15 +222,20 @@ extension _ReaderActions on _ReaderPageState {
             : _readerDockKey.currentContext,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
-        builder: (sheet) => ReaderTextRegion(
-          region: _readerTextRegion,
-          child: ReaderSearchPanel(
-            content: content,
-            novel: _sourceBook,
-            repository: widget.repository,
-            locale: Locale('zh', _readerTextRegion),
-            wholeBook: wholeBook,
-            transform: _filterReaderText,
+        builder: (sheet) => ReaderRulesScope(
+          rules: rules,
+          night: ruleNight,
+          child: ReaderTextRegion(
+            region: _readerTextRegion,
+            child: ReaderSearchPanel(
+              initialQuery: query,
+              content: content,
+              novel: _sourceBook,
+              repository: widget.repository,
+              locale: Locale('zh', _readerTextRegion),
+              wholeBook: wholeBook,
+              transform: _filterReaderTextAsync,
+            ),
           ),
         ),
       );

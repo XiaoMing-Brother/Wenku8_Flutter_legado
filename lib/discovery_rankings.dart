@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'book_sources/book_source.dart';
+import 'book_sources/book_sources_page.dart' show BookSourceRankingPage;
+import 'library_source_access.dart';
+import 'app_interactions.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -656,6 +661,52 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
     ),
   );
 
+  Future<void> _openModules(List<Map<String,dynamic>> modules) async {
+    final library = bookSourceLibraryOf(widget.repository);
+    if (library == null) return;
+    final sources = {for (final source in library.sources) source.key:source};
+    final module = await showJellySheet<Map<String,dynamic>>(
+      context:context, reduceMotion: widget.state.reduceMotion, heightFactor:.82,
+      builder: (sheet) => ListView.separated(
+        padding: const EdgeInsets.fromLTRB(24,8,24,24),
+        itemCount: modules.length + 1,
+        separatorBuilder: (_,_) => const SizedBox(height:14),
+        itemBuilder: (_,index) {
+          if(index == 0) return const ArchiveSection(title:'首页模块',code:'DISCOVERY / MODULES');
+          final item = modules[index-1];
+          final sourceUrl = item['sourceUrl']?.toString() ?? '';
+          final group = item['group']?.toString().trim() ?? '';
+          final source = sources[sourceUrl];
+          final ready = source != null && source.enabled && source.enabledExplore;
+          return ContentPanel(
+            onTap: ready ? () => Navigator.pop(sheet,item) : null,
+            child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+              AppText(item['title']?.toString() ?? '',style:const TextStyle(fontWeight:FontWeight.w600)),
+              AppText([if(group.isNotEmpty) group,source?.name ?? sourceUrl,if(!ready) '请导入并启用对应书源与发现'].join(' · '),
+                maxLines:2, overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:12,height:1.4,color:Theme.of(sheet).colorScheme.onSurfaceVariant)),
+            ]),
+          );
+        },
+      ),
+    );
+    if(!mounted || module == null) return;
+    final source = sources[module['sourceUrl']?.toString()];
+    if(source == null) return;
+    dynamic args = module['args'];
+    if(args is String) {
+      try { args=jsonDecode(args); } on FormatException { args=null; }
+    }
+    await pushNovelPage<void>(context,BookSourceRankingPage(
+      source:source, library:library,
+      kind:BookSourceExploreKind(
+        title:module['title']?.toString() ?? '',
+        url:module['url']?.toString() ?? '',
+      ),
+      values:{if(args is Map) for(final entry in args.entries) entry.key.toString():entry.value.toString()},
+      onOpenBook:(page,book)=>openDetail(page,book,widget.state,widget.repository),
+    ),reduceMotion:widget.state.reduceMotion);
+  }
+
   Widget _headerSection(
     BuildContext context,
     List<OfficialRanking> rankings,
@@ -671,6 +722,16 @@ class DiscoveryRankingsPageState extends State<DiscoveryRankingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        ListenableBuilder(listenable:widget.state.organization,builder:(context,_) {
+          final modules = widget.state.organization.homepageModules
+              .where((item) =>
+                  item['isEnabled'] == true &&
+                  (item['url']?.toString().trim().isNotEmpty ?? false))
+              .toList();
+          if(modules.isEmpty || bookSourceLibraryOf(widget.repository)==null) return const SizedBox.shrink();
+          return Padding(padding:const EdgeInsets.only(bottom:14),child:GlassTextButton(
+            fullWidth:true,onPressed:()=>_openModules(modules),child:const AppText('首页模块')));
+        }),
         ArchiveSegmentedControl<OfficialSite>(
           values: OfficialSite.values,
           value: _site,

@@ -37,7 +37,7 @@ Stream<BookTextSearchResult> findInBook(
   String query, {
   bool network = false,
   Locale? locale,
-  String Function(String text, int chapterIndex)? transform,
+  FutureOr<String> Function(String text, int chapterIndex)? transform,
   required bool Function() current,
 }) async* {
   final matches = <BookTextMatch>[];
@@ -45,6 +45,7 @@ Stream<BookTextSearchResult> findInBook(
     yield const BookTextSearchResult([], 0, 0, 0);
     return;
   }
+  final progress = Stopwatch()..start();
   var scanned = 0, missing = 0, failed = 0;
   for (var index = 0; index < novel.chapters.length; index++) {
     if (!current()) return;
@@ -68,9 +69,11 @@ Stream<BookTextSearchResult> findInBook(
       if (body == null) {
         missing++;
       } else {
-        var content = await ReaderContent.parse(
-          transform == null ? body : transform(body, index),
-        );
+        final filtered = transform == null
+            ? body
+            : await transform(body, index);
+        if (!current()) return;
+        var content = await ReaderContent.parse(filtered);
         if (locale != null) content = await content.localizedAsync(locale);
         final found = await findInReader(content, query);
         if (!current()) return;
@@ -106,6 +109,13 @@ Stream<BookTextSearchResult> findInBook(
       if (!current()) return;
       failed++;
     }
+    if (index > 0 &&
+        index + 1 < novel.chapters.length &&
+        progress.elapsedMilliseconds < 100) {
+      await Future<void>.delayed(Duration.zero);
+      continue;
+    }
+    progress.reset();
     yield BookTextSearchResult(
       List.unmodifiable(matches),
       scanned,
@@ -125,6 +135,7 @@ class ReaderSearchPanel extends StatefulWidget {
     required this.repository,
     this.locale,
     this.wholeBook = false,
+    this.initialQuery = '',
     this.transform,
   });
   final ReaderContent content;
@@ -132,9 +143,10 @@ class ReaderSearchPanel extends StatefulWidget {
   final NovelRepository repository;
   final Locale? locale;
   final bool wholeBook;
+  final String initialQuery;
 
   /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
-  final String Function(String text, int chapterIndex)? transform;
+  final FutureOr<String> Function(String text, int chapterIndex)? transform;
 
   @override
   State<ReaderSearchPanel> createState() => _ReaderSearchPanelState();
@@ -182,13 +194,18 @@ class _ReaderSearchPanelState extends State<ReaderSearchPanel> {
           child: IndexedStack(
             index: _tab,
             children: [
-              ReaderFindPanel(content: widget.content, embedded: true),
+              ReaderFindPanel(
+                content: widget.content,
+                embedded: true,
+                initialQuery: widget.wholeBook ? '' : widget.initialQuery,
+              ),
               ReaderBookFindPanel(
                 novel: widget.novel,
                 repository: widget.repository,
                 locale: widget.locale,
                 embedded: true,
                 transform: widget.transform,
+                initialQuery: widget.wholeBook ? widget.initialQuery : '',
               ),
             ],
           ),
@@ -206,14 +223,16 @@ class ReaderBookFindPanel extends StatefulWidget {
     this.locale,
     this.embedded = false,
     this.transform,
+    this.initialQuery = '',
   });
   final Novel novel;
   final NovelRepository repository;
   final Locale? locale;
   final bool embedded;
+  final String initialQuery;
 
   /// 与正文相同的显示变换（净化替换、简繁），整书查找按显示文本命中。
-  final String Function(String text, int chapterIndex)? transform;
+  final FutureOr<String> Function(String text, int chapterIndex)? transform;
   @override
   State<ReaderBookFindPanel> createState() => _ReaderBookFindPanelState();
 }
@@ -231,6 +250,7 @@ class _ReaderBookFindPanelState extends State<ReaderBookFindPanel> {
   void initState() {
     super.initState();
     _query.addListener(_edited);
+    if (widget.initialQuery.isNotEmpty) _query.text = widget.initialQuery;
   }
 
   void _edited() {

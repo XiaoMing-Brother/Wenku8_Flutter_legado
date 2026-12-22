@@ -947,6 +947,7 @@ class _LanguageVoicePickerState extends State<_LanguageVoicePicker> {
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                 children: [
                   GlassTextButton(
+                    fullWidth: true,
                     key: const ValueKey('listening-language-voice-default'),
                     selected: widget.selected == null,
                     onPressed: () => Navigator.pop(context, (voice: null)),
@@ -962,6 +963,7 @@ class _LanguageVoicePickerState extends State<_LanguageVoicePicker> {
                           : '音色列表暂时不可用',
                     ),
                     GlassTextButton(
+                      fullWidth: true,
                       onPressed: () => setState(() {
                         _voices = widget.controller.voicesForLanguage(
                           widget.language,
@@ -983,6 +985,7 @@ class _LanguageVoicePickerState extends State<_LanguageVoicePicker> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: GlassTextButton(
+                        fullWidth: true,
                         key: ValueKey('listening-language-option-${voice.id}'),
                         selected: widget.selected?.id == voice.id,
                         onPressed: () => Navigator.pop(context, (voice: voice)),
@@ -1236,6 +1239,7 @@ class _DialogueVoicePickerState extends State<_DialogueVoicePicker> {
                 padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
                 children: [
                   GlassTextButton(
+                    fullWidth: true,
                     key: const ValueKey('listening-dialogue-voice-same'),
                     selected: widget.selected == null,
                     onPressed: () => Navigator.pop(context, (voice: null)),
@@ -1254,6 +1258,7 @@ class _DialogueVoicePickerState extends State<_DialogueVoicePicker> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: GlassTextButton(
+                        fullWidth: true,
                         key: ValueKey('listening-dialogue-option-'),
                         selected: widget.selected?.id == voice.id,
                         onPressed: () => Navigator.pop(context, (voice: voice)),

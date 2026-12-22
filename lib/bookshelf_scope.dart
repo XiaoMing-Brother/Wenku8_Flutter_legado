@@ -53,19 +53,26 @@ bool bookshelfMatchesCategory(
         author;
   }
   if (selected == LocalLibraryPreferences.all) return true;
-  final assigned = state.organization.groupOf(id);
-  if (LocalLibraryPreferences.isReadingFilter(assigned)) {
-    return assigned == selected;
+  final groups = state.organization.groupsOf(id);
+  if (LocalLibraryPreferences.isReadingFilter(selected)) {
+    String? assigned;
+    for (final group in groups) {
+      if (LocalLibraryPreferences.isReadingFilter(group)) {
+        assigned = group;
+        break;
+      }
+    }
+    if (assigned != null) return assigned == selected;
+    switch (selected) {
+      case LocalLibraryPreferences.unread:
+        return !state.hasRead(id);
+      case LocalLibraryPreferences.reading:
+        return state.hasRead(id) && !_finishedCategory(id, state, book);
+      case LocalLibraryPreferences.finished:
+        return _finishedCategory(id, state, book);
+    }
   }
-  switch (selected) {
-    case LocalLibraryPreferences.unread:
-      return !state.hasRead(id);
-    case LocalLibraryPreferences.reading:
-      return state.hasRead(id) && !_finishedCategory(id, state, book);
-    case LocalLibraryPreferences.finished:
-      return _finishedCategory(id, state, book);
-  }
-  return state.organization.groupsOf(id).contains(selected);
+  return groups.contains(selected);
 }
 
 bool _finishedCategory(int id, LibraryState state, Novel? book) {

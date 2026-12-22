@@ -143,8 +143,11 @@ class BookDocuments internal constructor(
                     if (choosingBookList) putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/json", "text/plain", "application/zip", "application/x-zip-compressed", "application/octet-stream"))
                     if (create) { type = "application/octet-stream"; putExtra(Intent.EXTRA_TITLE, "文库同步.wenku8sync") }
                     if (call.method == "pickBook" || call.method == "pickBooks") {
-                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/epub+zip", "application/zip", "application/x-zip-compressed", "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "application/pdf", "application/rtf", "application/xml", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"))
-                        if (call.method == "pickBooks") putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/*", "application/vnd.comicbook+zip", "application/x-cbz", "application/x-umd", "application/epub+zip", "application/zip", "application/x-zip-compressed", "application/x-mobipocket-ebook", "application/vnd.amazon.ebook", "application/pdf", "application/rtf", "application/xml", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/octet-stream"))
+                        if (call.method == "pickBooks") {
+                            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                            putExtra(Intent.EXTRA_MIME_TYPES, getStringArrayExtra(Intent.EXTRA_MIME_TYPES)!!.plus("image/*"))
+                        }
                     }
                     if (choosingDictionaries) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 }
@@ -174,7 +177,7 @@ class BookDocuments internal constructor(
             "prepareLinkedDocument" -> background(result, linked = true) {
                 val lease = links.openDocument(call.argument<String>("reference") ?: "")
                 try {
-                    BookArchiveImport(importRoot).apply { documents = BookMarkupImport(importRoot, BookPdfImport(activity, importRoot)::read) }
+                    BookArchiveImport(importRoot).apply { documents = BookMarkupImport(importRoot, BookPdfImport(activity, importRoot, call.argument<String>("pdfMode") ?: "auto")::read) }
                         .prepare(call.argument<String>("name") ?: "", if (lease["descriptor"] is Int)
                             BookDocumentInput(lease["descriptor"] as Int, lease["size"] as Long)
                             else BookDocumentInput(File(lease["path"] as String)))
@@ -201,7 +204,7 @@ class BookDocuments internal constructor(
             "prepareBook" -> background(result) {
                 val source = bookTextFile(call.argument<String>("path") ?: "")
                 val staging = if (imports.initialized && source.parentFile == importRoot.canonicalFile) importRoot else root
-                BookArchiveImport(staging).apply { documents = BookMarkupImport(staging, BookPdfImport(activity, staging)::read) }
+                BookArchiveImport(staging).apply { documents = BookMarkupImport(staging, BookPdfImport(activity, staging, call.argument<String>("pdfMode") ?: "auto")::read) }
                     .prepare(call.argument<String>("name") ?: "", source)
             }
             "readSync" -> background(result) {
@@ -254,7 +257,9 @@ class BookDocuments internal constructor(
                 BookTextDecoder.decode(source.readBytes(), call.argument<String>("encoding") ?: "auto")
             }
             "decodeTextFile" -> background(result) {
-                val source = bookTextFile(call.argument<String>("path") ?: "")
+                val stored = call.argument<Number>("storedBook")?.toInt()
+                val source = if (stored == null) bookTextFile(call.argument<String>("path") ?: "")
+                    else File(activity.filesDir, "local-books-v1/$stored/original")
                 val staging = if (imports.initialized && source.parentFile == importRoot.canonicalFile) importRoot else root
                 val target = File.createTempFile("import-", ".source", staging)
                 try { BookTextDecoder.normalize(source, target, call.argument<String>("encoding") ?: "auto") }
@@ -331,11 +336,24 @@ class BookDocuments internal constructor(
                 catch (error: Exception) { target.delete(); throw error }
                 mapOf("name" to display, "path" to target.path)
             } else if (operation.method == "pickBooks") {
-                uris.map { selected ->
+                val files = uris.associateWith { runCatching { name(it) }.getOrDefault("") }
+                if (files.values.all(IllustratedImport::isImage)) {
+                    val pages = files.entries.sortedBy { IllustratedImport.sortKey(it.value) }
+                    val output = File.createTempFile("import-", ".source", root)
+                    try {
+                        IllustratedImport.pack(output, pages.map { it.value }) { index ->
+                            requireNotNull(activity.contentResolver.openInputStream(pages[index].key))
+                        }
+                        listOf(mapOf("name" to pages.first().value.substringBeforeLast('.') + ".cbz", "path" to output.path))
+                    } catch (failure: Exception) {
+                        output.delete()
+                        throw failure
+                    }
+                } else uris.map { selected ->
                     var display = "所选文件"
                     var target: File? = null
                     try {
-                        display = name(selected)
+                        display = files.getValue(selected).ifBlank { name(selected) }
                         require(BookArchiveImport.supported(display)) { "请选择支持的电子书或文档" }
                         if (operation.linkOriginals && BookArchiveImport.supported(display) || operation.linkText && display.endsWith(".txt", true)) {
                             try { activity.contentResolver.takePersistableUriPermission(selected, Intent.FLAG_GRANT_READ_URI_PERMISSION) }

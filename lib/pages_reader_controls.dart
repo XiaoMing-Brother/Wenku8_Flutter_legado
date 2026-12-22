@@ -65,7 +65,10 @@ extension _ReaderControls on _ReaderPageState {
     ]),
     builder: (context) {
       final generation = _contentGeneration;
-      final dockIds = _dockActionIds;
+      final dockEntries = readerToolbarEntries(
+        _readerEntries,
+        _readerPreferences.dockActions,
+      );
       final dockAnimation = _chrome.drive(
         CurveTween(curve: const Interval(0, .90)),
       );
@@ -189,7 +192,7 @@ extension _ReaderControls on _ReaderPageState {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
                       maxWidth: DockLayout.widthFor(
-                        dockIds.length
+                        dockEntries.length
                             .clamp(1, ReaderPreferences.maxDockActions)
                             .toInt(),
                       ),
@@ -207,8 +210,21 @@ extension _ReaderControls on _ReaderPageState {
                           ),
                           child: Row(
                             children: [
-                              for (final id in dockIds)
-                                _buildDockAction(context, id),
+                              for (final entry in dockEntries)
+                                _readerAction(
+                                  key: ValueKey(
+                                    entry.id == 'catalogue' ||
+                                            entry.id == 'bookmarks'
+                                        ? 'reader-${entry.id}-entry'
+                                        : 'reader-dock-${entry.id}',
+                                  ),
+                                  icon: entry.icon,
+                                  label: entry.label,
+                                  onPressed: entry.action,
+                                  activation: entry.id == 'night'
+                                      ? _nightIconActivation
+                                      : 0,
+                                ),
                             ],
                           ),
                         ),

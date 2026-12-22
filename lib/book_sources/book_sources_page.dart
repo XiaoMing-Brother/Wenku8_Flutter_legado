@@ -7,12 +7,14 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_interactions.dart';
 import '../app_palette.dart';
 import '../archive_search_page.dart';
 import '../app_ui.dart';
 import '../glass_palette.dart';
+import '../glass_choices.dart';
 import '../ui_skin.dart';
 import 'book_source_debug_page.dart';
 import '../book_documents.dart';
@@ -22,6 +24,7 @@ import 'book_source.dart';
 import 'book_source_downloader.dart';
 import 'book_source_explore_layout.dart';
 import 'book_source_library.dart';
+import 'book_source_transport.dart' show BookSourceTransport;
 import 'book_source_store.dart';
 import 'batch_change_source_page.dart';
 import '../catalog.dart';
@@ -226,17 +229,14 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
   }
 
   Future<void> _editSource(BookSource source) async {
-    final edited = await showJellySheet<BookSource>(
-      context: context,
-      reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .92,
-      maxWidth: 720,
-      builder: (_) => _SourceEditorSheet(source: source),
-    );
-    if (!mounted || edited == null) return;
     try {
-      await _library.updateSource(edited);
-      if (mounted) _feedback('已保存「${edited.name}」');
+      final saved = await editReaderBookSource(
+        context,
+        _library,
+        source,
+        reduceMotion: MediaQuery.disableAnimationsOf(context),
+      );
+      if (mounted && saved != null) _feedback('已保存「${saved.name}」');
     } catch (error) {
       _feedback(_sourceErrorMessage(error), error: true);
     }
@@ -1515,7 +1515,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     _cancelExploreTimers();
     pushNovelPage<void>(
       context,
-      _BookSourceRankingPage(
+      BookSourceRankingPage(
         source: source,
         kind: kind,
         library: _library,
@@ -1982,8 +1982,9 @@ class _ExploreKindTile extends StatelessWidget {
   }
 }
 
-class _BookSourceRankingPage extends StatefulWidget {
-  const _BookSourceRankingPage({
+class BookSourceRankingPage extends StatefulWidget {
+  const BookSourceRankingPage({
+    super.key,
     required this.source,
     required this.kind,
     required this.library,
@@ -1998,10 +1999,10 @@ class _BookSourceRankingPage extends StatefulWidget {
   final void Function(BuildContext context, Novel book)? onOpenBook;
 
   @override
-  State<_BookSourceRankingPage> createState() => _BookSourceRankingPageState();
+  State<BookSourceRankingPage> createState() => _BookSourceRankingPageState();
 }
 
-class _BookSourceRankingPageState extends State<_BookSourceRankingPage> {
+class _BookSourceRankingPageState extends State<BookSourceRankingPage> {
   final _books = <int, Novel>{};
   final _scrollController = ScrollController();
   int _page = 0;
@@ -2393,6 +2394,24 @@ String _trimSourceError(String value) {
   return text.length > 240 ? '${text.substring(0, 240)}…' : text;
 }
 
+Future<BookSource?> editReaderBookSource(
+  BuildContext context,
+  BookSourceLibrary library,
+  BookSource source, {
+  required bool reduceMotion,
+}) async {
+  final edited = await showJellySheet<BookSource>(
+    context: context,
+    reduceMotion: reduceMotion,
+    heightFactor: .92,
+    maxWidth: 720,
+    builder: (_) => _SourceEditorSheet(source: source),
+  );
+  if (edited == null || !context.mounted) return null;
+  await library.updateSource(edited);
+  return edited;
+}
+
 class _SourceEditorSheet extends StatefulWidget {
   const _SourceEditorSheet({required this.source});
 
@@ -2412,107 +2431,344 @@ class _SourceCheckSheet extends StatefulWidget {
   State<_SourceCheckSheet> createState() => _SourceCheckSheetState();
 }
 
-class _SourceCheckSheetState extends State<_SourceCheckSheet> {
-  final _query = TextEditingController(text: '我的');
-  final _results = <String>[];
+typedef _CheckRow = ({BookSource source, String message, int ms});
+final _checks = Expando<_CheckSession>();
+
+class _CheckSession extends ChangeNotifier {
+  _CheckSession(this.library) {
+    _historyWrites = _readHistory();
+  }
+
+  static const _historyKey = 'sourceValidation.history.v1';
+  late Future<void> _historyWrites;
+  final history = <({String label,List<String> rows})>[];
+
+  Future<void> _readHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_historyKey);
+      if (raw == null) return;
+      for (final item in (jsonDecode(raw) as List).take(5)) {
+        if (history.length >= 5) break;
+        history.add((label:item['label'] as String,rows:List<String>.from(item['rows'])));
+      }
+      notifyListeners();
+    } on Object {
+      // 旧记录损坏时仍可启动新的校验。
+    }
+  }
+
+  Future<void> _saveHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_historyKey, jsonEncode([
+        for (final item in history) {'label': item.label, 'rows':item.rows},
+      ]));
+    } on Object {
+      _status = '$_status · 记录仅保留在本次运行';
+      notifyListeners();
+    }
+  }
+  final BookSourceLibrary library;
+  List<BookSource> sources = [];
+  final _results = <String, _CheckRow>{};
+  String keyword = '我的';
   Object? _run;
   String _status = '';
+  SourceCheckMode _mode = SourceCheckMode.standard;
+
+  void update(VoidCallback action) {
+    action();
+    notifyListeners();
+  }
+
+  void _record() {
+    final now = DateTime.now().toString().substring(5,16);
+    final mode = switch (_mode) {
+      SourceCheckMode.quick => '快速',
+      SourceCheckMode.standard => '标准',
+      SourceCheckMode.deep => '深度',
+    };
+    final rows = <String>[];
+    // 保存有限的摘要，避免长错误正文或整份书源进入偏好设置。
+    for (final row in _results.values.take(200)) {
+      final line = '${row.source.name} · ${row.ms} ms · ${row.message}';
+      rows.add(line.length > 180 ? '${line.substring(0,180)}…' : line);
+    }
+    if (_results.length > rows.length) rows.add('仅展示前 200 条');
+    history.insert(0, (label: '$now · $mode · $_status · ${_results.length} 条', rows: rows));
+    if (history.length > 5) history.removeLast();
+    _historyWrites = _historyWrites.then((_) => _saveHistory());
+  }
+
+  Future<void> _start(String term, {bool retry = false}) async {
+    if (_run != null || term.isEmpty) return;
+    final run = Object();
+    bool cancelled() => !identical(_run, run);
+    final queue = <String, List<BookSource>>{};
+    for (final source in sources) {
+      final previous = _results[source.key];
+      if (retry &&
+          (previous == null ||
+              previous.message.startsWith('通过') ||
+              previous.message.startsWith('跳过'))) {
+        continue;
+      }
+      final host = Uri.tryParse(source.key)?.host ?? '';
+      queue.putIfAbsent(host.isEmpty ? source.key : host, () => []).add(source);
+    }
+    update(() {
+      keyword = term;
+      _run = run;
+      if (!retry) {
+        _results.clear();
+      }
+      _status = retry ? '正在重试' : '正在校验';
+    });
+    // 相同站点顺序请求，避免多个来源同时请求同一个域名。
+    final groups = queue.values.iterator;
+    Future<void> worker() async {
+      while (!cancelled() && groups.moveNext()) {
+        final group = groups.current;
+        for (final source in group) {
+          if (cancelled()) return;
+          final timer = Stopwatch()..start();
+          String? message;
+          try {
+            message = await library.checkTextSource(
+              source,
+              term,
+              mode: _mode,
+              cancelled: cancelled,
+              onStage: (stage) {
+                if (!cancelled()) {
+                  update(() => _status = '${source.name} · $stage');
+                }
+              },
+            );
+          } catch (error) {
+            message = '校验失败：${_sourceErrorMessage(error)}';
+          }
+          if (cancelled() || message == null) return;
+          final row = (
+            source: source,
+            message: message,
+            ms: timer.elapsedMilliseconds,
+          );
+          update(() => _results[source.key] = row);
+        }
+      }
+    }
+
+    await Future.wait(
+      List.generate(math.min(3, queue.length), (_) => worker()),
+    );
+    if (cancelled()) return;
+    update(() {
+      _run = null;
+      _status = '校验完成';
+      _record();
+    });
+  }
+
+  void _stop() => update(() {
+    _run = null;
+    _status = '已停止，未完成的书源不计入结果';
+    _record();
+  });
+
+}
+
+class _SourceCheckSheetState extends State<_SourceCheckSheet> {
+  final _query = TextEditingController(text: '我的');
+  late final _CheckSession session;
+  bool _onlyIssues = false;
+
+  @override
+  void initState() {
+    super.initState();
+    session = _checks[widget.library] ??= _CheckSession(widget.library);
+    if (session._run == null) {
+      session.sources = widget.sources;
+      final keys = widget.sources.map((source) => source.key).toSet();
+      session._results.removeWhere((key, _) => !keys.contains(key));
+    }
+    _query.text = session.keyword;
+    session.addListener(_refresh);
+  }
+
+  void _refresh() => setState(() {});
 
   @override
   void dispose() {
-    _run = null;
+    session.removeListener(_refresh);
     _query.dispose();
     super.dispose();
   }
 
-  Future<void> _start() async {
-    final term = _query.text.trim();
-    if (_run != null || term.isEmpty) return;
-    final run = Object();
-    bool cancelled() => !mounted || !identical(_run, run);
-    setState(() {
-      _run = run;
-      _results.clear();
-      _status = '';
-    });
-    for (final source in widget.sources) {
-      final result = await widget.library.checkTextSource(
-        source,
-        term,
-        cancelled: cancelled,
-        onStage: (stage) => setState(() => _status = '${source.name} · $stage'),
-      );
-      if (cancelled() || result == null) return;
-      setState(() => _results.add(result));
-    }
-    setState(() {
-      _run = null;
-      _status = '校验完成';
-    });
+  Future<void> _history() {
+    final records = session.history.toList();
+    return showJellySheet<void>(
+      context: context,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      heightFactor: .82,
+      builder: (_) => ListView.separated(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        itemCount:records.length+1,
+        separatorBuilder: (_,_)=>const SizedBox(height:14),
+        itemBuilder: (context, index) {
+          if(index==0) return const ArchiveSection(title:'最近五次校验',code:'SOURCE / HISTORY');
+          final record=records[index-1];
+          return ContentPanel(
+            onTap:()=>showJellySheet<void>(
+              context:context,reduceMotion:MediaQuery.disableAnimationsOf(context),
+              heightFactor:.82,
+              builder:(_)=>ListView.separated(
+                padding:const EdgeInsets.fromLTRB(24,8,24,24),
+                itemCount:record.rows.length+1,
+                separatorBuilder:(_,_)=>const SizedBox(height:14),
+                itemBuilder:(_,at)=>at==0
+                  ? ArchiveSection(title:'校验摘要',subtitle:record.label,code:'SOURCE / CHECK')
+                  : ContentPanel(child:SelectableText(record.rows[at-1])),
+              )),
+            child:AppText(record.label,style:const TextStyle(fontWeight:FontWeight.w600)));
+        },
+      ),
+    );
   }
 
-  void _stop() => setState(() {
-    _run = null;
-    _status = '已停止，未完成的书源不计入结果';
-  });
-
   @override
-  Widget build(BuildContext context) => ListView.separated(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    itemCount: _results.length + 1,
-    separatorBuilder: (_, _) => const SizedBox(height: 14),
-    itemBuilder: (context, index) {
-      if (index == 0) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const ArchiveSection(title: '文字书源校验', code: 'SOURCE / VALIDATION'),
-            const SizedBox(height: 12),
-            const AppText('逐源搜索并读取首本书的详情、目录和首章。优先用源内校验词；未命中不代表失效，不会更改分组或启用状态。'),
-            const SizedBox(height: 14),
-            TextField(
-              controller: _query,
-              enabled: _run == null,
-              onChanged: (_) => setState(() {}),
-              onSubmitted: (_) => _start(),
-              decoration: const InputDecoration(labelText: '默认校验关键词'),
-            ),
-            const SizedBox(height: 14),
-            AppText('已校验 ${_results.length}/${widget.sources.length}　$_status'),
-            const SizedBox(height: 8),
-            GlassTextButton(
-              onPressed: _run != null
-                  ? _stop
-                  : (_query.text.trim().isEmpty ? null : _start),
-              child: AppText(_run != null ? '停止校验' : '开始校验'),
-            ),
-          ],
-        );
-      }
-      return ContentPanel(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            AppText(
-              widget.sources[index - 1].name,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 4),
-            AppText(
-              _results[index - 1],
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+  Widget build(BuildContext context) {
+    final issues = session._results.values
+        .where(
+          (row) =>
+              !row.message.startsWith('通过') && !row.message.startsWith('跳过'),
+        )
+        .toList();
+    final rows = _onlyIssues ? issues : session._results.values.toList();
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      itemCount: rows.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 14),
+      itemBuilder: (context, index) {
+        if (index == 0) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const ArchiveSection(
+                title: '文字书源校验',
+                code: 'SOURCE / VALIDATION',
               ),
+              if (session._run != null)
+                const AppText('关闭面板后继续校验，重新打开可查看进度。'),
+              if (session.history.isNotEmpty)
+                GlassTextButton(fullWidth: true, onPressed: _history, child: const AppText('最近校验记录')),
+              const SizedBox(height: 12),
+              GlassChoiceGroup<SourceCheckMode>(
+                name: 'validation-mode',
+                label: '校验方式',
+                value: session._mode,
+                options: const {
+                  SourceCheckMode.quick: '快速',
+                  SourceCheckMode.standard: '标准',
+                  SourceCheckMode.deep: '深度',
+                },
+                enabled: session._run == null,
+                onChanged: (mode) => setState(() {
+                  session._mode = mode;
+                  session._results.clear();
+                  _onlyIssues = false;
+                  session._status = '';
+                }),
+              ),
+              AppText(switch (session._mode) {
+                SourceCheckMode.quick => '检查搜索是否有结果。仅发现源检查首个可打开的榜单。',
+                SourceCheckMode.standard => '检查搜索、详情、目录和首章。仅发现源检查榜单。',
+                SourceCheckMode.deep => '标准校验通过后，额外检查已启用的发现榜单。',
+              }),
+              const AppText('优先使用源内关键词。未命中时可更换关键词重试。'),
+              const SizedBox(height: 14),
+              TextField(
+                controller: _query,
+                enabled: session._run == null,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => session._start(_query.text.trim()),
+                decoration: const InputDecoration(labelText: '默认校验关键词'),
+              ),
+              const SizedBox(height: 14),
+              AppText(
+                '已校验 ${session._results.length}/${session.sources.length}　${session._status}',
+              ),
+              const SizedBox(height: 8),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: session._run != null
+                    ? session._stop
+                    : (_query.text.trim().isEmpty ? null : () => session._start(_query.text.trim())),
+                child: AppText(session._run != null ? '停止校验' : '开始校验'),
+              ),
+              if (issues.isNotEmpty || _onlyIssues) ...[
+                const SizedBox(height: 10),
+                GlassTextButton(
+                  fullWidth: true,
+                  onPressed: () => setState(() => _onlyIssues = !_onlyIssues),
+                  child: AppText(
+                    _onlyIssues ? '显示全部' : '只看异常和未命中（${issues.length}）',
+                  ),
+                ),
+                if (issues.isNotEmpty && session._run == null) ...[
+                  const SizedBox(height: 10),
+                  GlassTextButton(
+                    fullWidth: true,
+                    onPressed: _query.text.trim().isEmpty
+                        ? null
+                        : () => session._start(_query.text.trim(), retry: true),
+                    child: const AppText('仅重试异常和未命中'),
+                  ),
+                ],
+              ],
+            ],
+          );
+        }
+        final row = rows[index - 1];
+        return ContentPanel(
+          onTap: () => showJellySheet<void>(
+            context: context,
+            reduceMotion: MediaQuery.disableAnimationsOf(context),
+            builder: (_) => ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+              children: [
+                ArchiveSection(title: row.source.name, code: 'SOURCE / RESULT'),
+                const SizedBox(height: 14),
+                SelectableText(row.message),
+              ],
             ),
-          ],
-        ),
-      );
-    },
-  );
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AppText(
+                '${row.source.name} · ${row.ms} ms',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              AppText(
+                row.message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
 }
 
 class _SourceDebugSheet extends StatefulWidget {
@@ -2592,6 +2848,7 @@ class _SourceDebugSheetState extends State<_SourceDebugSheet> {
       ),
       const SizedBox(height: 14),
       GlassTextButton(
+        fullWidth: true,
         onPressed: _busy || _query.text.trim().isEmpty ? null : _run,
         child: AppText(_busy ? '正在调试…' : '开始调试'),
       ),
@@ -2626,30 +2883,51 @@ class _SourceEditorSheetState extends State<_SourceEditorSheet> {
     super.dispose();
   }
 
-  void _save() {
+  BookSource? _draft() {
     var source = widget.source;
     if (_rules.text != _initialRules) {
       try {
         source = source.withRuleDocument(_rules.text);
       } on FormatException catch (error) {
         setState(() => _ruleError = '规则 JSON 无效：${error.message}');
-        return;
+        return null;
       }
     }
     final groups = _groups.text
         .split(RegExp(r'[,;，；]'))
         .map((value) => value.trim())
         .where((value) => value.isNotEmpty);
-    Navigator.pop(
+    return source.withEdits(
+      name: _name.text,
+      groups: groups,
+      searchUrl: _search.text,
+      exploreUrl: _explore.text,
+      enabled: _enabled,
+      enabledExplore: _enabledExplore,
+    );
+  }
+
+  void _save() {
+    final draft = _draft();
+    if (draft != null) Navigator.pop(context, draft);
+  }
+
+  void _debugDraft() {
+    final draft = _draft();
+    if (draft == null) return;
+    if (!draft.canSearch) {
+      showNovelFeedback(context, '请先填写搜索地址');
+      return;
+    }
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    pushNovelPage<void>(
       context,
-      source.withEdits(
-        name: _name.text,
-        groups: groups,
-        searchUrl: _search.text,
-        exploreUrl: _explore.text,
-        enabled: _enabled,
-        enabledExplore: _enabledExplore,
+      BookSourceDebugPage(
+        source: draft,
+        transport: BookSourceTransport(draft: draft),
+        reduceMotion: reduceMotion,
       ),
+      reduceMotion: reduceMotion,
     );
   }
 
@@ -2738,6 +3016,12 @@ class _SourceEditorSheetState extends State<_SourceEditorSheet> {
                   helperMaxLines: 2,
                   errorText: _ruleError,
                 ),
+              ),
+              const SizedBox(height: 10),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: _debugDraft,
+                child: const AppText('调试当前草稿'),
               ),
               const SizedBox(height: 10),
               TextFormField(

@@ -7,11 +7,14 @@ import 'package:flutter/services.dart';
 
 import '../app_interactions.dart';
 import '../app_ui.dart';
+import '../app_search_field.dart';
+import '../catalog.dart';
 import '../archive_search_page.dart';
 import '../book_documents.dart';
 import '../feature_pages.dart';
 import '../rule_list_page.dart';
 import 'replace_rule.dart';
+import 'replace_rule_engine.dart';
 import 'replace_rule_store.dart';
 import 'builtin_replace_rules.dart';
 import 'legado_regex.dart';
@@ -20,10 +23,14 @@ class ReplaceRulesPage extends StatefulWidget {
   const ReplaceRulesPage({
     super.key,
     required this.store,
+    this.books = const [],
+    this.currentBook,
     this.reduceMotion = false,
   });
 
   final ReplaceRuleStore store;
+  final List<Novel> books;
+  final Novel? currentBook;
   final bool reduceMotion;
 
   @override
@@ -81,6 +88,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
       maxWidth: 720,
       builder: (_) => _ReplaceRuleEditor(
         rule: current,
+        books: widget.books,
         order:
             current?.order ??
             (_store.rules.isEmpty ? 0 : _store.rules.last.order + 10),
@@ -183,7 +191,11 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
       reduceMotion: widget.reduceMotion,
       heightFactor: .84,
       maxWidth: 720,
-      builder: (_) => _ReplaceRuleTester(store: _store),
+      builder: (_) => _ReplaceRuleTester(
+        store: _store,
+        books: widget.books,
+        currentBook: widget.currentBook,
+      ),
     );
   }
 
@@ -488,12 +500,14 @@ Future<void> showReaderReplaceEditor(
 class _ReplaceRuleEditor extends StatefulWidget {
   const _ReplaceRuleEditor({
     this.rule,
+    this.books = const [],
     required this.order,
     this.initialScope,
     this.initialText = '',
   });
 
   final ReplaceRule? rule;
+  final List<Novel> books;
   final int order;
   final String? initialScope;
   final String initialText;
@@ -534,6 +548,18 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
     super.dispose();
   }
 
+  Future<void> _addScope(
+    TextEditingController field, {
+    bool source = false,
+  }) async {
+    final book = await _chooseRuleBook(context, widget.books, source: source);
+    if (!mounted || book == null) return;
+    final value = source ? ReplaceRuleStore.originFor(book) : book.title;
+    final current = field.text.trim();
+    if (value.isEmpty || current.split(',').contains(value)) return;
+    field.text = current.isEmpty ? value : '$current,$value';
+  }
+
   void _save() {
     final rule = ReplaceRule(
       id: widget.rule?.id ?? '',
@@ -548,6 +574,9 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
       enabled: _enabled,
       regex: _regex,
       order: widget.order,
+      timeoutMilliseconds:
+          widget.rule?.timeoutMilliseconds ??
+          ReplaceRule.defaultTimeoutMilliseconds,
     );
     final error = rule.validationError;
     if (error != null) {
@@ -602,7 +631,36 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
                 maxLines: 3,
               ),
               _field('作用范围', _scope, hint: '填写完整书名或书源地址；本地书填 loc_book，留空为全部'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ArchiveFilterChip(label: '全部书籍', onPressed: _scope.clear),
+                  ArchiveFilterChip(
+                    label: '本地书籍',
+                    onPressed: () => _scope.text = 'loc_book',
+                  ),
+                  if (widget.books.isNotEmpty) ...[
+                    ArchiveFilterChip(
+                      label: '添加书名',
+                      onPressed: () => _addScope(_scope),
+                    ),
+                    ArchiveFilterChip(
+                      label: '添加书源',
+                      onPressed: () => _addScope(_scope, source: true),
+                    ),
+                  ],
+                ],
+              ),
               _field('排除范围', _exclude, hint: '命中这些书时不应用此规则'),
+              if (widget.books.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ArchiveFilterChip(
+                    label: '排除书籍',
+                    onPressed: () => _addScope(_exclude),
+                  ),
+                ),
               const SizedBox(height: 6),
               _switch('使用正则表达式', _regex, (value) {
                 setState(() => _regex = value);
@@ -709,8 +767,123 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
       );
 }
 
+Future<Novel?> _chooseRuleBook(
+  BuildContext context,
+  List<Novel> books, {
+  bool source = false,
+}) {
+  var term = '';
+  var reset = 0;
+  final origins = <String>{};
+  final options = source
+      ? books.where((book) {
+          final origin = ReplaceRuleStore.originFor(book);
+          return origin.isNotEmpty &&
+              origin != 'loc_book' &&
+              origins.add(origin);
+        }).toList()
+      : books;
+  return showJellySheet<Novel>(
+    context: context,
+    reduceMotion: MediaQuery.disableAnimationsOf(context),
+    heightFactor: .8,
+    builder: (sheet) => StatefulBuilder(
+      builder: (context, update) {
+        final matches = options
+            .where(
+              (book) =>
+                  '${book.title} ${book.author} ${ReplaceRuleStore.originFor(book)}'
+                      .toLowerCase()
+                      .contains(term),
+            )
+            .toList();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ArchiveSection(
+                title: source ? '选择书源' : '选择书籍',
+                code: source ? 'RULES / SOURCES' : 'RULES / BOOKS',
+              ),
+              const SizedBox(height: 14),
+              AppSearchField(
+                key: ValueKey(reset),
+                hint: source ? '搜索书源地址' : '搜索书名、作者或书源',
+                onChanged: (query) =>
+                    update(() => term = query.trim().toLowerCase()),
+              ),
+              const SizedBox(height: 14),
+              Expanded(
+                child: matches.isEmpty
+                    ? ContentNotice(
+                        icon: CupertinoIcons.search,
+                        title: source ? '没有匹配的书源' : '没有匹配的书籍',
+                        actionLabel: '清除搜索',
+                        onRetry: term.isEmpty
+                            ? null
+                            : () => update(() {
+                                term = '';
+                                reset++;
+                              }),
+                      )
+                    : ListView.separated(
+                        itemCount: matches.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 14),
+                        itemBuilder: (_, index) {
+                          final book = matches[index];
+                          final origin = ReplaceRuleStore.originFor(book);
+                          return ContentPanel(
+                            onTap: () => Navigator.pop(sheet, book),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                AppText(
+                                  source ? origin : book.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                AppText(
+                                  source
+                                      ? book.title
+                                      : [book.author, origin]
+                                            .where((text) => text.isNotEmpty)
+                                            .join(' · '),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.4,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+}
+
 class _ReplaceRuleTester extends StatefulWidget {
-  const _ReplaceRuleTester({required this.store});
+  const _ReplaceRuleTester({
+    required this.store,
+    required this.books,
+    this.currentBook,
+  });
+  final List<Novel> books;
+  final Novel? currentBook;
 
   final ReplaceRuleStore store;
 
@@ -719,75 +892,132 @@ class _ReplaceRuleTester extends StatefulWidget {
 }
 
 class _ReplaceRuleTesterState extends State<_ReplaceRuleTester> {
-  final _book = TextEditingController(text: '测试书籍');
-  final _text = TextEditingController(
-    text: '第1章 测试\n这是正文第一句。\n请收藏本站：example.com\n这是正文最后一句。',
+  late final _book = TextEditingController(
+    text: widget.currentBook?.title ?? '测试书籍',
   );
-  String _result = '';
+  late final _origin = TextEditingController(
+    text: widget.currentBook == null
+        ? ''
+        : ReplaceRuleStore.originFor(widget.currentBook!),
+  );
+  late String _author = widget.currentBook?.author ?? '';
+
+  Future<void> _chooseBook() async {
+    final book = await _chooseRuleBook(context, widget.books);
+    if (!mounted || book == null) return;
+    setState(() {
+      _book.text = book.title;
+      _author = book.author;
+      _origin.text = ReplaceRuleStore.originFor(book);
+      _result = null;
+    });
+  }
+
+  final _title = TextEditingController(text: '第1章 测试');
+  final _text = TextEditingController(
+    text: '这是正文第一句。\n请收藏本站：example.com\n这是正文最后一句。',
+  );
+  String? _result;
+  bool _busy = false;
 
   @override
   void dispose() {
     _book.dispose();
+    _origin.dispose();
+    _title.dispose();
     _text.dispose();
     super.dispose();
   }
 
   Future<void> _run() async {
-    // 含 `@js:` 的规则要等原生 Rhino 返回，测试结果才能和阅读器一致。
-    final result = await widget.store.applyContentAsync(
-      _text.text,
-      bookTitle: _book.text.trim(),
-      origin: '',
-    );
-    if (mounted) setState(() => _result = result);
+    if (_busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _busy = true);
+    final book = _book.text.trim();
+    final origin = _origin.text.trim();
+    try {
+      final rawTitle = _title.text;
+      final rawBody = _text.text;
+      final log = <String>[];
+      final titles = widget.store.rulesFor(
+        titles: true,
+        bookTitle: book,
+        origin: origin,
+      );
+      final content = widget.store.rulesFor(
+        titles: false,
+        bookTitle: book,
+        origin: origin,
+      );
+      final title = await ReplaceRuleEngine.diagnose(rawTitle,titles,log,titles:true,
+        bookTitle:book,bookAuthor:_author,origin:origin,chapterTitle:rawTitle);
+      final body = await ReplaceRuleEngine.diagnose(rawBody,content,log,titles:false,
+        bookTitle:book,bookAuthor:_author,origin:origin,chapterTitle:rawTitle);
+      if (mounted && rawBody == _text.text && rawTitle == _title.text && book == _book.text.trim() && origin == _origin.text.trim()) {
+        setState(
+          () => _result =
+              '适用规则 · 标题 ${titles.length} 条 · 正文 ${content.length} 条\n\n$title\n\n$body\n\n' '${log.join('\n')}',
+        );
+      }
+    } catch (error) {
+      if (mounted) showNovelFeedback(context, _message(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
+  Widget _field(
+    String label,
+    TextEditingController controller, {
+    String? hint,
+    int lines = 1,
+  }) => TextField(
+    controller: controller,
+    enabled: !_busy,
+    minLines: lines,
+    maxLines: lines == 1 ? 1 : 8,
+    onChanged: (_) {
+      if (controller == _book) _author = '';
+      if (_result != null) setState(() => _result = null);
+    },
+    decoration: InputDecoration(labelText: label, hintText: hint),
+  );
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const ArchiveSection(title: '测试替换规则', code: 'READER / PREVIEW'),
-        const SizedBox(height: 12),
-        const AppText(
-          '使用当前已启用且匹配这本书的正文规则。标题规则请在目录中查看效果。',
-          style: TextStyle(fontSize: 12, height: 1.6),
+    children: [
+      const ArchiveSection(title: '测试替换规则', code: 'READER / PREVIEW'),
+      const SizedBox(height: 12),
+      const AppText('按书名和来源筛选已启用的规则，分别处理标题与正文。'),
+      if (widget.books.isNotEmpty)
+        GlassTextButton(
+          fullWidth: true,
+          onPressed: _busy ? null : _chooseBook,
+          child: const AppText('选择书籍'),
         ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _book,
-          decoration: const InputDecoration(labelText: '书名'),
-        ),
+      _field('书名', _book),
+      _field('书源地址（可选）', _origin, hint: '完整书源地址，本地书填 loc_book'),
+      _field('章节标题', _title),
+      _field('正文示例', _text, lines: 3),
+      const SizedBox(height: 14),
+      GlassTextButton(
+        fullWidth: true,
+        onPressed: _busy ? null : _run,
+        child: AppText(_busy ? '正在测试…' : '执行测试'),
+      ),
+      if (_result case final result?) ...[
+        const SizedBox(height: 14),
+        const ArchiveSection(title: '处理结果', code: 'READER / RESULT'),
         const SizedBox(height: 10),
-        Expanded(
-          child: TextField(
-            controller: _text,
-            maxLines: null,
-            expands: true,
-            textAlignVertical: TextAlignVertical.top,
-            decoration: const InputDecoration(
-              labelText: '正文示例',
-              alignLabelWithHint: true,
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        GlassTextButton(onPressed: _run, child: const AppText('执行测试')),
-        const SizedBox(height: 10),
-        Expanded(
-          child: ContentPanel(
-            padding: const EdgeInsets.all(12),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                _result.isEmpty ? '结果会显示在这里' : _result,
-                style: const TextStyle(fontSize: 14, height: 1.65),
-              ),
-            ),
+        ContentPanel(
+          child: SelectableText(
+            result,
+            style: const TextStyle(fontSize: 14, height: 1.65),
           ),
         ),
       ],
-    ),
+    ],
   );
 }
 

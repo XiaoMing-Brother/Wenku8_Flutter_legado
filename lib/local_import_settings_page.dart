@@ -1,9 +1,13 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'book_text_encoding.dart';
+import 'book_documents.dart';
 import 'feature_pages.dart';
 import 'glass_choices.dart';
 import 'library_state.dart';
@@ -69,6 +73,7 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
     chapterRule: chapter.text,
     volumeRule: volume.text,
     autoTitles: autoTitles,
+    inlineEpubImages: initial.inlineEpubImages,
   );
   void changed(VoidCallback change) => setState(() {
     change();
@@ -97,28 +102,77 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
     }
   }
 
+  Future<void> _saveChoice({String? mode, bool? titles}) => perform(() async {
+    final nextMode = mode ?? tocMode;
+    final options = LocalImportOptions(
+      customToc: nextMode == 'custom',
+      autoTocRule: nextMode == 'library',
+      chapterRule: chapter.text,
+      volumeRule: volume.text,
+      autoTitles: titles ?? autoTitles,
+      inlineEpubImages: initial.inlineEpubImages,
+    );
+    await organization.setImportOptions(options);
+    if (!mounted) return;
+    setState(() {
+      tocMode = nextMode;
+      autoTitles = options.autoTitles;
+      dirty = false;
+      previewCurrent = false;
+      if (!custom) selectedRule = null;
+      if (tocMode != 'library') autoPreviewRule = null;
+    });
+  });
+
   Future<void> save() => perform(() async {
     await organization.setImportOptions(draft);
     if (mounted) Navigator.pop(context, true);
   });
-  Future<void> inspect() => perform(() async {
+  Future<void> _pickSample() => perform(() async {
+    final documents = BookDocuments();
+    final book = await documents.pickBook();
+    if (book == null) return;
+    final temporary = [BookDocumentSelection(name: book.name, path: book.path)];
+    try {
+      if (!book.name.toLowerCase().endsWith('.txt')) {
+        throw const FormatException('请选择 TXT 文件');
+      }
+      final path = await documents.decodeTextFile(
+        book.path,
+        encoding: organization.encoding,
+      );
+      temporary.add(BookDocumentSelection(name: 'decoded.txt', path: path));
+      final buffer = StringBuffer();
+      await for (final chunk in File(path).openRead().transform(utf8.decoder)) {
+        buffer.write(chunk);
+        if (buffer.length >= 20000) break;
+      }
+      if (!mounted) return;
+      var text = buffer.toString();
+      if (text.length > 20000) {
+        final end = text.lastIndexOf(RegExp(r'[\r\n]'), 19999);
+        text = text.substring(0, end > 0 ? end : 20000);
+      }
+      sample.text = text;
+      setState(() => previewCurrent = false);
+      await _inspectSample();
+    } finally {
+      await documents.releaseBooks(temporary);
+    }
+  });
+
+  Future<void> inspect() => perform(_inspectSample);
+
+  Future<void> _inspectSample() async {
     var options = draft;
     TxtTocRule? autoRule;
     if (tocMode == 'library') {
       await tocStore.load();
+      if (!mounted) return;
       autoRule = selectTxtTocRule(tocStore.rules, sample.text);
-      if (autoRule == null) {
-        if (mounted) {
-          setState(() {
-            preview = const [];
-            previewCurrent = true;
-            autoPreviewRule = null;
-            error = '没有找到匹配的已启用规则；导入时会退回内置自动识别';
-          });
-        }
-        return;
-      }
-      options = draft.withTocRule(autoRule.chapterRule, autoRule.volumeRule);
+      options = autoRule == null
+          ? draft.withoutAutoTocRule()
+          : draft.withTocRule(autoRule.chapterRule, autoRule.volumeRule);
     }
     final result = await previewLocalDirectory(options, sample.text);
     if (mounted) {
@@ -128,7 +182,8 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
         autoPreviewRule = autoRule;
       });
     }
-  });
+  }
+
   Future<void> pickTocRule() async {
     final rule = await pushNovelPage<TxtTocRule>(
       context,
@@ -209,11 +264,36 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
     super.dispose();
   }
 
+  Future<void> _leave() async {
+    if (busy) return;
+    if (dirty &&
+        !await confirmNovelAction(
+          context,
+          title: '放弃自定义目录设置？',
+          message: '本次编辑的目录规则尚未应用。返回后将使用上次保存的设置。',
+          confirmLabel: '放弃修改',
+          destructive: true,
+          reduceMotion: widget.library.reduceMotion,
+        )) {
+      return;
+    }
+    if (mounted) Navigator.pop(context);
+  }
+
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => PopScope<bool>(
+    canPop: !busy && !dirty,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _leave();
+    },
+    child: _settings(),
+  );
+
+  Widget _settings() => AnimatedBuilder(
     animation: Listenable.merge([organization, widget.library.settingsChanges]),
     builder: (context, _) => ArchiveFeaturePage(
       title: '导入与目录',
+      onBack: _leave,
       code: 'IMPORT / CONTENTS',
       actions: [
         GlassMenuAnchor(
@@ -270,6 +350,18 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
                 style: TextStyle(fontSize: 13, height: 1.6),
               ),
               const SizedBox(height: 18),
+              if (Platform.isAndroid) ...[
+                GlassChoiceGroup<String>(
+                  name: 'local-pdf-mode',
+                  label: 'PDF 导入方式',
+                  value: organization.pdfMode,
+                  options: const {'auto': '图文', 'original': '原版', 'reflow': '文字重排'},
+                  enabled: !busy,
+                  onChanged: (value) => perform(() => organization.setPdfMode(value)),
+                ),
+                const AppText('新导入的 PDF 可保留图文、按整页图片阅读或只提取文字。扫描页自动保留整页。'),
+                const SizedBox(height: 18),
+              ],
               GlassChoiceGroup<String>(
                 name: 'local-txt-encoding',
                 label: 'TXT 编码',
@@ -290,13 +382,20 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
                   'custom': '自定义规则',
                 },
                 enabled: !busy,
-                onChanged: (value) => changed(() {
-                  tocMode = value;
-                  selectedRule = value == 'custom'
-                      ? tocStore.findByExpressions(chapter.text, volume.text)
-                      : null;
-                  if (value != 'library') autoPreviewRule = null;
-                }),
+                onChanged: (value) {
+                  if (value == 'custom') {
+                    changed(() {
+                      tocMode = value;
+                      selectedRule = tocStore.findByExpressions(
+                        chapter.text,
+                        volume.text,
+                      );
+                      autoPreviewRule = null;
+                    });
+                  } else {
+                    _saveChoice(mode: value);
+                  }
+                },
               ),
               if (error case final message?)
                 Padding(
@@ -423,15 +522,37 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
                 value: autoTitles,
                 options: const {true: '补齐章名', false: '标为正文片段'},
                 enabled: !busy,
-                onChanged: (value) => changed(() => autoTitles = value),
+                onChanged: (value) {
+                  if (dirty) {
+                    changed(() => autoTitles = value);
+                  } else {
+                    _saveChoice(titles: value);
+                  }
+                },
               ),
               const SizedBox(height: 14),
-              const AppText(
-                '目录设置只用于之后导入的书籍，已有目录、阅读位置与书签不会重写。TXT 编码点选后立即保存。',
-                style: TextStyle(fontSize: 12, height: 1.6),
+              if (dirty) ...[
+                GlassTextButton(
+                  fullWidth: true,
+                  onPressed: busy ? null : save,
+                  child: const AppText('应用自定义目录设置'),
+                ),
+                const SizedBox(height: 14),
+              ],
+              AppText(
+                dirty
+                    ? '自定义目录设置待应用。可先在下方预览，应用后用于新导入的书籍。'
+                    : '选项点选后自动保存。目录设置用于新导入的书籍。',
+                style: const TextStyle(fontSize: 12, height: 1.6),
               ),
               const SizedBox(height: 24),
               const ArchiveSection(title: '预览目录', code: 'TXT / PREVIEW'),
+              const SizedBox(height: 12),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: busy ? null : _pickSample,
+                child: const AppText('选择 TXT 预览前 2 万字'),
+              ),
               const SizedBox(height: 12),
               TextField(
                 key: const ValueKey('import-toc-sample'),
@@ -463,7 +584,7 @@ class _LocalImportSettingsPageState extends State<LocalImportSettingsPage> {
                       AppText(
                         previewCurrent
                             ? '识别到 ${preview?.length ?? 0} 个卷名与章名'
-                                  '${autoPreviewRule == null ? '' : ' · 使用规则：${autoPreviewRule!.displayName}'}'
+                                  '${autoPreviewRule == null ? (tocMode == 'library' ? ' · 使用内置识别' : '') : ' · 使用规则：${autoPreviewRule!.displayName}'}'
                             : '上次预览 · 修改后请重新预览',
                         style: const TextStyle(fontSize: 12, height: 1.6),
                       ),

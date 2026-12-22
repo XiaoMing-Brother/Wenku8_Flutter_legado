@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:isolate';
+
 import 'legado_regex.dart';
 import 'replace_rule.dart';
 import '../book_sources/inline_review.dart';
@@ -19,6 +22,11 @@ import '../book_sources/book_source_transport.dart';
 /// 没有 JS 运行时，这里内置了这类规则的 Dart 等价实现（见 `_buildJsReplacer`）：
 /// 常见写法 `zk = {…}; zk[result]`、`switch(result){case "x":"y"}`、全角转半角、
 /// 去换行等都能直接执行；无法识别的脚本仍按原逻辑跳过。
+class _Trace {
+  int hits = 0;
+  String error = '';
+}
+
 class ReplaceRuleEngine {
   const ReplaceRuleEngine._();
 
@@ -111,7 +119,7 @@ class ReplaceRuleEngine {
   /// 规则链里只要出现 `@js:`，就整链交给原生 Rhino 按 Legado 的
   /// `CharSequence.replace` 语义执行；这样 Dart 无法翻译的 Java 正则
   /// （`\Q…\E`、`\p{…}`、占有量词等）也与 Legado 一致。原生不可用时退回
-  /// 同步实现，保证旧构建/非 Android 平台仍能阅读。
+  /// Dart 实现，保证旧构建/非 Android 平台仍能阅读。
   static Future<String> applyContentAsync(
     String text,
     Iterable<ReplaceRule> rules, {
@@ -132,7 +140,7 @@ class ReplaceRuleEngine {
         .toList();
     if (active.isEmpty) return text;
     if (!active.any(_prefersNative)) {
-      return applyContent(text, active, bookTitle: bookTitle, origin: origin);
+      return (await _runDart([text], active, titles: false)).single;
     }
     final native = await _applyNative(
       text,
@@ -145,7 +153,109 @@ class ReplaceRuleEngine {
       chapterIndex: chapterIndex,
     );
     if (native != null) return native;
-    return applyContent(text, active, bookTitle: bookTitle, origin: origin);
+    return (await _runDart([text], active, titles: false)).single;
+  }
+
+  // 普通字面量不需要启动工作线程。其余表达式在同一个可终止的 isolate
+  // 中依次执行，完成一条后才提交结果，超时可从上一条的结果继续。
+  static final _operators = RegExp(r'[\\^$.|?*+()[\]{}]');
+  static bool needsWorker(ReplaceRule rule) =>
+      rule.regex &&
+      (_operators.hasMatch(rule.pattern) ||
+          rule.hasUnsupportedScriptReplacement);
+
+  static List<String> _applyStep(
+    List<String> inputs,
+    ReplaceRule rule,
+    bool titles, [ _Trace? trace, ]) {
+    if (!titles) {
+      return [
+        mapUnprotectedText(
+          inputs.single,
+          (part) => part.isEmpty ? part : _apply(part, rule, trace),
+        ),
+      ];
+    }
+    return [for (final input in inputs) _nonEmptyTitle(input, rule, trace)];
+  }
+
+  static String _nonEmptyTitle(String input, ReplaceRule rule, [_Trace? trace]) {
+    final result = _apply(input, rule, trace);
+    return result.trim().isEmpty ? input : result;
+  }
+
+  static void _worker(SendPort reply) {
+    final port = ReceivePort();
+    reply.send(port.sendPort);
+    port.listen((message) {
+      final (inputs, rule, titles, trace) =
+          message as (List<String>, ReplaceRule, bool, _Trace?);
+      final result = _applyStep(inputs, rule, titles, trace);
+      reply.send((result, trace));
+    });
+  }
+
+  static Future<List<String>> _runDart(
+    List<String> inputs,
+    List<ReplaceRule> rules, {
+    required bool titles,
+    _Trace? trace,
+  }) async {
+    var values = inputs;
+    if (!rules.any(needsWorker)) {
+      for (final rule in rules) {
+        values = _applyStep(values, rule, titles, trace);
+      }
+      return values;
+    }
+    var index = 0;
+    while (index < rules.length) {
+      final port = ReceivePort();
+      final events = StreamIterator<dynamic>(port);
+      Isolate? worker;
+      try {
+        worker = await Isolate.spawn(
+          _worker,
+          port.sendPort,
+          onExit: port.sendPort,
+          onError: port.sendPort,
+          errorsAreFatal: true,
+        );
+        if (!await events.moveNext() || events.current is! SendPort) {
+          return values;
+        }
+        final requests = events.current as SendPort;
+        while (index < rules.length) {
+          final rule = rules[index++];
+          requests.send((values, rule, titles, trace));
+          final milliseconds = rule.timeoutMilliseconds > 0
+              ? rule.timeoutMilliseconds
+              : ReplaceRule.defaultTimeoutMilliseconds;
+          if (!await events.moveNext().timeout(
+            Duration(milliseconds: milliseconds),
+            onTimeout: () => false,
+          )) {
+            trace?.error = '超时';
+            break;
+          }
+          final result = events.current;
+          if (result is! (List<String>, _Trace?)) {
+            trace?.error = '执行失败';
+            break;
+          }
+          values = result.$1;
+          trace?.hits = result.$2?.hits ?? 0;
+          trace?.error = result.$2?.error ?? '';
+        }
+      } on IsolateSpawnException {
+        return values;
+      } finally {
+        worker?.kill(priority: Isolate.immediate);
+        port.close();
+        await events.cancel();
+      }
+    }
+    return values;
   }
 
   static final Map<String, bool> _nativeCache = {};
@@ -157,9 +267,42 @@ class ReplaceRuleEngine {
   static bool _prefersNative(ReplaceRule rule) {
     final key =
         '${rule.regex}|${rule.pattern}|${rule.hasUnsupportedScriptReplacement}';
+    if (_nativeCache.length >= 5000) _nativeCache.clear();
     return _nativeCache.putIfAbsent(key, () {
       return rule.needsNative;
     });
+  }
+
+  static Future<String> diagnose(
+    String input, List<ReplaceRule> rules, List<String> log, {
+    required bool titles, required String bookTitle, required String bookAuthor,
+    required String origin, required String chapterTitle,
+  }) async {
+    final nativeChain = !titles && rules.any(_prefersNative);
+    var value = titles ? input.replaceAll(RegExp(r'[\r\n]'), '') : input;
+    for (final rule in rules) {
+      final timer = Stopwatch()..start();
+      final trace = _Trace();
+      final before = value;
+      String? next;
+      if (nativeChain || _prefersNative(rule)) {
+        next = await _applyNative(value, [rule], bookTitle:bookTitle,bookAuthor:bookAuthor,
+          origin:origin,chapterTitle:titles ? '' : chapterTitle,chapterUrl:'',chapterIndex:0,trace:trace);
+      }
+      next ??= (await _runDart([value],[rule],titles:titles,trace:trace)).single;
+      if (!titles || next.trim().isNotEmpty) value = next;
+      timer.stop();
+      final status = trace.error.isEmpty ? '' : ' · ${trace.error}';
+      final elapsed = (timer.elapsedMicroseconds / 1000).toStringAsFixed(2);
+      log.add("${titles ? '标题' : '正文'} · ${rule.displayName} · ${trace.hits} 次 · $elapsed ms$status");
+      if (before != value) {
+        var i = 0;
+        while (i < before.length && i < value.length && before[i] == value[i]) { i++; }
+        String sample(String text) => text.substring((i-10).clamp(0,text.length),(i+35).clamp(0,text.length)).replaceAll('\n','↵');
+        log.add('第 ${i+1} 位起 · 「${sample(before)}」 → 「${sample(value)}」');
+      }
+    }
+    return value;
   }
 
   static Future<String?> _applyNative(
@@ -171,10 +314,12 @@ class ReplaceRuleEngine {
     required String chapterUrl,
     required String chapterTitle,
     required int chapterIndex,
+    _Trace? trace,
   }) async {
     final payload = [
       for (final rule in rules)
         {
+          if (trace != null) 'trace': true,
           'pattern': rule.pattern,
           'replacement': rule.replacement,
           'isRegex': rule.regex,
@@ -186,6 +331,10 @@ class ReplaceRuleEngine {
     Future<String> once(String value) async {
       if (value.isEmpty) return value;
       final result = await transport.applyReplaceRules(
+        trace: trace == null ? null : (hits,error) {
+          trace.hits += hits;
+          if(error.isNotEmpty) trace.error = error;
+        },
         text: value,
         rules: payload,
         bookTitle: bookTitle,
@@ -206,19 +355,34 @@ class ReplaceRuleEngine {
           !text.contains(InlineReview.prefix)) {
         return await once(text);
       }
-      final output = StringBuffer();
-      var last = 0;
-      for (final match in _sourceImageParagraph.allMatches(text)) {
-        if (match.start > last) {
-          output.write(await once(text.substring(last, match.start)));
-        }
-        output.write(match[0]!);
-        last = match.end;
+      final parts = <String>[];
+      mapUnprotectedText(text, (part) {
+        if (part.isNotEmpty) parts.add(part);
+        return '';
+      });
+      if (parts.isEmpty) return text;
+      if (trace != null) {
+        final processed = <String>[];
+        for (final part in parts) { processed.add(await once(part)); }
+        var at=0;
+        return mapUnprotectedText(text,(part)=>part.isEmpty ? part : processed[at++]);
       }
-      if (last < text.length) {
-        output.write(await once(text.substring(last)));
-      }
-      return output.toString();
+      final results = await transport.applyReplaceRulesBatch(
+        texts: parts,
+        rules: payload,
+        bookTitle: bookTitle,
+        bookAuthor: bookAuthor,
+        origin: origin,
+        chapterUrl: chapterUrl,
+        chapterTitle: chapterTitle,
+        chapterIndex: chapterIndex,
+      );
+      if (results == null || results.length != parts.length) return null;
+      var index = 0;
+      return mapUnprotectedText(
+        text,
+        (part) => part.isEmpty ? part : results[index++],
+      );
     } on Object {
       return null;
     }
@@ -314,13 +478,18 @@ class ReplaceRuleEngine {
               inScope(rule, bookTitle: bookTitle, origin: origin),
         )
         .toList();
-    final values = [
+    var values = [
       for (final title in titles) title.replaceAll(RegExp(r'[\r\n]'), ''),
     ];
     if (active.isEmpty || values.isEmpty) return values;
     const transport = BookSourceTransport();
+    final pending = <ReplaceRule>[];
     for (final rule in active) {
-      if (rule.needsNative) {
+      if (_prefersNative(rule)) {
+        if (pending.isNotEmpty) {
+          values = await _runDart(values, pending, titles: true);
+          pending.clear();
+        }
         List<String>? result;
         try {
           result = await transport.applyReplaceRulesBatch(
@@ -351,22 +520,28 @@ class ReplaceRuleEngine {
           continue;
         }
       }
-      for (var i = 0; i < values.length; i++) {
-        final next = _apply(values[i], rule);
-        if (next.trim().isNotEmpty) values[i] = next;
-      }
+      pending.add(rule);
     }
-    return values;
+    return _runDart(values, pending, titles: true);
   }
 
-  static String _apply(String text, ReplaceRule rule) {
+  static String _apply(String text, ReplaceRule rule, [_Trace? trace]) {
     if (rule.pattern.isEmpty) return text;
-    if (!rule.regex) return text.replaceAll(rule.pattern, rule.replacement);
+    if (!rule.regex) {
+      if (trace != null) trace.hits += rule.pattern.allMatches(text).length;
+      return text.replaceAll(rule.pattern, rule.replacement);
+    }
     final compiled = LegadoRegex.resolve(rule.pattern);
-    if (compiled == null) return text; // 无法翻译/编译：跳过，保持原文
+    if (compiled == null) {
+      trace?.error = '表达式无效或不支持';
+      return text;
+    }
     final scripted = rule.hasUnsupportedScriptReplacement;
     final jsReplacer = scripted ? _jsReplacer(rule) : null;
-    if (scripted && jsReplacer == null) return text;
+    if (scripted && jsReplacer == null) {
+      trace?.error = '脚本不可用';
+      return text;
+    }
     final template = scripted
         ? null
         : ReplacementTemplate.compile(rule.replacement);
@@ -374,11 +549,12 @@ class ReplaceRuleEngine {
     try {
       result = text.replaceAllMapped(
         compiled.expression,
-        (match) => scripted
+        (match) { if(trace != null) trace.hits++; return scripted
             ? (jsReplacer!(match.group(0) ?? '') ?? (match.group(0) ?? ''))
-            : template!.expand(match),
+            : template!.expand(match); },
       );
     } on Object {
+      trace?.error = "替换失败";
       return text;
     }
     return result;

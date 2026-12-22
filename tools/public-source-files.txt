@@ -57,6 +57,7 @@ android/app/src/main/kotlin/org/mewx/wenku8_flutter/CustomSpeechConfigPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/FrameRatePlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/GalleryImageCommit.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/HighRefreshRateController.kt
+android/app/src/main/kotlin/org/mewx/wenku8_flutter/IllustratedImport.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanDiscoveryPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LanReadingConfigPlugin.kt
 android/app/src/main/kotlin/org/mewx/wenku8_flutter/LinkedTextFile.kt
@@ -751,6 +752,8 @@ lib/reader_content.dart
 lib/reader_coordinate_map.dart
 lib/reader_dictionary.dart
 lib/reader_embedded_vertical.dart
+lib/reader_extras.dart
+lib/reader_extras_sheet.dart
 lib/reader_find.dart
 lib/reader_follow_scroll.dart
 lib/reader_handoff_navigation.dart
@@ -772,10 +775,12 @@ lib/reader_paragraph_review.dart
 lib/reader_pre_download.dart
 lib/reader_preferences.dart
 lib/reader_punctuation.dart
+lib/reader_range_sheet.dart
 lib/reader_reflow.dart
 lib/reader_resegment.dart
 lib/reader_review_sheet.dart
 lib/reader_rich_content.dart
+lib/reader_rule_paint.dart
 lib/reader_scroll_index.dart
 lib/reader_scroll_location.dart
 lib/reader_scroll_sliver.dart

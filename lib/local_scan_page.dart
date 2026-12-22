@@ -37,7 +37,8 @@ class _LocalScanPageState extends State<LocalScanPage> {
   String? _error;
   late final _formatLabels = {
     for (final entry in bookFormatLabels.entries)
-      if (!(LocalPlatform.ios || LocalPlatform.harmony) || entry.key != 'doc')
+      if ((LocalPlatform.android || !isAndroidOnlyBookImport(entry.key)) &&
+          (!(LocalPlatform.ios || LocalPlatform.harmony) || entry.key != 'doc'))
         entry.key: entry.value,
   };
   late Set<String> _formats = _formatLabels.keys.toSet();

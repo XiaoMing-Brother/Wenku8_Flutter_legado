@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 abstract final class GlassSurfaceTokens {
   static const lightTint = Color(0xFFF5F7F9);
   static const darkTint = Color(0xFF1D1D1E);
+  static const confirmationLightTint = Color(0xFFFEFEFE);
+  static const confirmationDarkTint = Color(0xFF242424);
 
   static const pressedOverlayLight = Color(0x1A000000);
   static const pressedOverlayDark = Color(0x24FFFFFF);
@@ -31,9 +33,20 @@ abstract final class GlassSurfaceTokens {
     return (requested * 2.5).clamp(18.0, 28.0).toDouble();
   }
 
-  /// 毛玻璃上的正文与危险操作需要稳定的底色，避免极低不透明度丢失层级。
-  static double confirmationOpacityFor(double requested) =>
-      math.max(.64, opacityFor(requested));
+  /// 确认框保留背景色透射，同时为正文与危险操作维持稳定的最低底色。
+  static double confirmationOpacityFor(double requested) {
+    final value = requested.clamp(0.0, 1.0).toDouble();
+    return math.max(.60, value * value * value);
+  }
+
+  static Color confirmationTint(Brightness brightness) =>
+      brightness == Brightness.dark
+      ? confirmationDarkTint
+      : confirmationLightTint;
+
+  /// HyperOS 弹窗的亮边比普通控件更完整，沿整个 squircle 轮廓保持可见。
+  static Color confirmationRimColor(Brightness brightness) =>
+      Colors.white.withValues(alpha: brightness == Brightness.dark ? .22 : .92);
 
   /// 主导航与操作 Dock 承载图标和标签，需要更明显的柔化并保留关闭能力。
   static double floatingDockBlurFor(double requested) {
@@ -116,6 +129,7 @@ class GlassRimPainter extends CustomPainter {
     this.strokeWidth = GlassSurfaceTokens.rimStrokeWidth,
     this.feather = GlassSurfaceTokens.rimFeather,
     this.directional = true,
+    this.shape,
   });
 
   final double radius;
@@ -123,13 +137,20 @@ class GlassRimPainter extends CustomPainter {
   final double strokeWidth;
   final double feather;
   final bool directional;
+  final ShapeBorder? shape;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (color.a <= 0 || size.isEmpty) return;
     final rect = (Offset.zero & size).deflate(strokeWidth / 2);
     if (rect.isEmpty) return;
-    final outline = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final Path outline;
+    if (shape case final border?) {
+      outline = border.getOuterPath(rect);
+    } else {
+      outline = Path()
+        ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+    }
     final paint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth
@@ -151,7 +172,7 @@ class GlassRimPainter extends CustomPainter {
     if (feather > 0) {
       paint.maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, feather);
     }
-    canvas.drawRRect(outline, paint);
+    canvas.drawPath(outline, paint);
   }
 
   @override
@@ -160,7 +181,8 @@ class GlassRimPainter extends CustomPainter {
       oldDelegate.color != color ||
       oldDelegate.strokeWidth != strokeWidth ||
       oldDelegate.feather != feather ||
-      oldDelegate.directional != directional;
+      oldDelegate.directional != directional ||
+      oldDelegate.shape != shape;
 }
 
 /// Optional local material colors; other app surfaces keep their defaults.

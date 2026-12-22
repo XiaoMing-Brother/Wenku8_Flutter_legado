@@ -15,7 +15,7 @@ import com.tom_roush.pdfbox.cos.COSName
 import com.tom_roush.pdfbox.cos.COSDictionary
 import java.io.File
 
-internal class BookPdfImport(private val context: Context, private val root: File) {
+internal class BookPdfImport(private val context: Context, private val root: File, private val mode: String = "auto") {
     private fun verifyImages(resources: PDResources?, visited: MutableSet<COSDictionary>) {
         if (resources == null || !visited.add(resources.cosObject)) return
         for (name in resources.xObjectNames) {
@@ -55,14 +55,16 @@ internal class BookPdfImport(private val context: Context, private val root: Fil
                         java.util.Collections.newSetFromMap(java.util.IdentityHashMap<COSDictionary, Boolean>()))
                     writer.heading("第 ${index + 1} 页")
                     stripper.startPage = index + 1; stripper.endPage = index + 1
-                    val text = stripper.getText(document).trim()
+                    val text = if (mode == "original") "" else stripper.getText(document).trim()
                     if (text.isBlank()) {
                         val page = document.getPage(index).cropBox
+                        require(page.width > 0 && page.height > 0 && page.width.isFinite() && page.height.isFinite()) { "PDF 页面尺寸无效" }
                         val scale = minOf(120f / 72f, 1800f / maxOf(page.width, page.height))
                         image(renderer.renderImage(index, scale), "page-$index")
                     } else {
                         text.lineSequence().forEach(writer::text)
-                        val resources = document.getPage(index).resources
+                        if (mode == "reflow") continue
+                        val resources = document.getPage(index).resources ?: continue
                         for (name in resources.xObjectNames) {
                             val item = resources.getXObject(name)
                             if (item is PDImageXObject) {

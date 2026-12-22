@@ -3,8 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/cupertino.dart';
 import 'reader_text.dart';
+import 'reader_extras.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'reader_rule_paint.dart';
 
 import 'app_ui.dart';
 import 'app_search_field.dart';
@@ -38,13 +40,35 @@ ReaderFindResult _searchParagraphs(
     unicode: true,
   );
   final matches = <ReaderMatch>[];
-  for (var index = 0; index < input.paragraphs.length; index++) {
-    if (readerIllustrationUrl(input.paragraphs[index]) != null) continue;
-    for (final match in pattern.allMatches(input.paragraphs[index])) {
-      if (matches.length == 500) {
-        return ReaderFindResult(List.unmodifiable(matches), truncated: true);
+  final paragraphs = input.paragraphs;
+  if (paragraphs.isEmpty) return const ReaderFindResult([]);
+  final starts = <int>[];
+  var cursor = 0;
+  for (final paragraph in paragraphs) {
+    starts.add(cursor);
+    cursor += paragraph.length + 1;
+  }
+  final full = paragraphs.join('\n');
+  var paragraph = 0;
+  final iterator = pattern.allMatches(full).iterator;
+  while (iterator.moveNext()) {
+    final match = iterator.current;
+    if (match.end == match.start) continue;
+    while (paragraph + 1 < starts.length &&
+        starts[paragraph + 1] <= match.start) {
+      paragraph++;
+    }
+    for (var index = paragraph; index < starts.length; index++) {
+      final text = paragraphs[index];
+      final start = (match.start - starts[index]).clamp(0, text.length);
+      final end = (match.end - starts[index]).clamp(0, text.length);
+      if (end > start && readerIllustrationUrl(text) == null) {
+        if (matches.length == 500) {
+          return ReaderFindResult(List.unmodifiable(matches), truncated: true);
+        }
+        matches.add(ReaderMatch(index, start, end));
       }
-      matches.add(ReaderMatch(index, match.start, match.end));
+      if (match.end <= starts[index] + text.length) break;
     }
   }
   return ReaderFindResult(List.unmodifiable(matches));
@@ -54,7 +78,11 @@ Future<ReaderFindResult> findInReader(
   ReaderContent content,
   String query,
 ) async {
-  final term = query.trim();
+  final term = query
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .replaceAll(RegExp(r'[ \t]*\n[ \t]*'), '\n')
+      .trim();
   if (term.isEmpty || term.length > 120) return const ReaderFindResult([]);
   final input = (paragraphs: content.paragraphs, query: term);
   final length = content.paragraphs.fold<int>(
@@ -71,10 +99,12 @@ class ReaderFindPanel extends StatefulWidget {
     super.key,
     required this.content,
     this.onBookSearch,
+    this.initialQuery = '',
     this.embedded = false,
   });
   final ReaderContent content;
   final VoidCallback? onBookSearch;
+  final String initialQuery;
   final bool embedded;
   @override
   State<ReaderFindPanel> createState() => _ReaderFindPanelState();
@@ -91,6 +121,7 @@ class _ReaderFindPanelState extends State<ReaderFindPanel> {
   void initState() {
     super.initState();
     _query.addListener(_edited);
+    if (widget.initialQuery.isNotEmpty) _query.text = widget.initialQuery;
   }
 
   void _edited() {
@@ -275,6 +306,7 @@ class ReaderHighlightText extends StatelessWidget {
     this.indent = 0,
     this.textAlign = TextAlign.start,
     this.sourceStart = 0,
+    this.sourceParagraph,
     this.format,
     this.onNote,
     this.chapter,
@@ -292,6 +324,7 @@ class ReaderHighlightText extends StatelessWidget {
   final int indent;
   final TextAlign textAlign;
   final int sourceStart;
+  final String? sourceParagraph;
   final ReaderRichParagraph? format;
   final ValueChanged<String>? onNote;
   final Listenable? underlineChanges;
@@ -318,7 +351,11 @@ class ReaderHighlightText extends StatelessWidget {
           child: text,
         );
 
-  Widget _paragraph(BuildContext context, List<InlineSpan> children) {
+  Widget _paragraph(
+    BuildContext context,
+    List<InlineSpan> children, {
+    List<ReaderRulePaintRange> rules = const [],
+  }) {
     final effectiveStyle = format?.textStyle(style) ?? style;
     final alignment = format?.textAlign(textAlign) ?? textAlign;
     final spans = [
@@ -332,20 +369,31 @@ class ReaderHighlightText extends StatelessWidget {
           ),
         ),
     ];
-    Widget text({double? continuationWidth}) => Text.rich(
-      readerParagraphSpan(
+    Widget text({double? continuationWidth}) {
+      final paragraphSpan = readerParagraphSpan(
         children: spans,
         style: effectiveStyle,
         indent: indent,
         continuationWidth: continuationWidth,
-      ),
-      key: ValueKey('paragraph-$index'),
-      style: effectiveStyle,
-      textAlign: alignment,
-      overflow: continuesParagraph && alignment == TextAlign.justify
-          ? TextOverflow.clip
-          : null,
-    );
+      );
+      final rendered = Text.rich(
+        paragraphSpan,
+        key: ValueKey('paragraph-$index'),
+        style: effectiveStyle,
+        textAlign: alignment,
+        overflow: continuesParagraph && alignment == TextAlign.justify
+            ? TextOverflow.clip
+            : null,
+      );
+      if (rules.isEmpty) return rendered;
+      return ReaderRuleDecoration(
+        style: effectiveStyle,
+        prefixLength: indent > 0 ? readerIndentLength : 0,
+        ranges: rules,
+        night: ReaderRulesScope.nightOf(context),
+        child: rendered,
+      );
+    }
     return _annotate(
       context,
       continuesParagraph && alignment == TextAlign.justify
@@ -359,6 +407,18 @@ class ReaderHighlightText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
+    animation: ReaderRuleFontCache.instance,
+    builder: (context, _) {
+      for (final rule in ReaderRulesScope.of(context)) {
+        if (rule.fontPath case final path? when path.trim().isNotEmpty) {
+          ReaderRuleFontCache.instance.ensurePath(path);
+        }
+      }
+      return _build(context);
+    },
+  );
+
+  Widget _build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([match, ?underlineChanges]),
     builder: (context, _) {
       final selected = match.value;
@@ -389,7 +449,16 @@ class ReaderHighlightText extends StatelessWidget {
       final imageFont = MediaQuery.textScalerOf(
         context,
       ).scale(style.fontSize ?? 19);
-      if (!matching && marked.isEmpty) {
+      final ruleScope = ReaderRulesScope.maybeOf(context);
+      final hits = readerRuleHits(
+        sourceParagraph ?? text,
+        ruleScope?.rules ?? const [],
+        start: sourceParagraph == null ? 0 : sourceStart,
+        length: text.length,
+      );
+      final ruleNight =
+          ruleScope?.night ?? Theme.of(context).brightness == Brightness.dark;
+      if (!matching && marked.isEmpty && hits.isEmpty) {
         return _paragraph(
           context,
           format?.spans(
@@ -409,6 +478,7 @@ class ReaderHighlightText extends StatelessWidget {
       final points = <int>{
         0,
         text.length,
+        ...readerRuleBoundaries(text, hits),
         if (matching) ...[matchStart, matchEnd],
       };
       for (final range in marked) {
@@ -430,6 +500,21 @@ class ReaderHighlightText extends StatelessWidget {
         final highlight = covering
             .where((range) => range.style == ReaderMarkStyle.highlight)
             .firstOrNull;
+        final rule = readerRuleAt(hits, start, end)?.rule;
+        final auto = rule == null
+            ? const TextStyle()
+            : readerRuleRenderStyle(
+                rule,
+                ruleNight,
+                baseFontSize: style.fontSize ?? 19,
+                baseLineHeight: style.height ?? 1.72,
+              );
+        final letterSpacing = readerRuleLetterSpacingAfter(
+          text,
+          hits,
+          start,
+          end,
+        );
         final ink = style.color ?? Theme.of(context).colorScheme.onSurface;
         final dark = Theme.of(context).brightness == Brightness.dark;
         spans.add(
@@ -444,23 +529,76 @@ class ReaderHighlightText extends StatelessWidget {
                     ) ??
                 [TextSpan(text: text.substring(start, end))],
             style: TextStyle(
+              color: auto.color,
+              fontSize: auto.fontSize,
+              fontWeight: auto.fontWeight,
+              fontStyle: auto.fontStyle,
+              letterSpacing: letterSpacing == 0 ? null : letterSpacing,
+              height: auto.height,
+              decorationStyle: underline == null ? auto.decorationStyle : null,
               backgroundColor: highlighted
                   ? Theme.of(context).highlightColor
                   : highlight == null
-                  ? null
+                  ? auto.backgroundColor
                   : readerMarkTint(highlight.color, ink, dark: dark),
-              decoration: underline != null ? TextDecoration.underline : null,
+              decoration: underline != null
+                  ? TextDecoration.underline
+                  : auto.decoration,
               decorationColor: underline != null
                   ? readerMarkInk(underline.color, ink, dark: dark).withValues(
                       alpha: underline.color == ReaderMarkColor.ink ? .8 : .9,
                     )
-                  : null,
-              decorationThickness: underline != null ? 1.3 : null,
+                  : auto.decorationColor,
+              decorationThickness: underline != null
+                  ? 1.3
+                  : auto.decorationThickness,
             ),
           ),
         );
       }
-      final paragraph = _paragraph(context, spans);
+      final userUnderlines = [
+        for (final mark in marked)
+          if (mark.style == ReaderMarkStyle.underline)
+            (
+              math.min(mark.start, mark.end).clamp(0, text.length),
+              math.max(mark.start, mark.end).clamp(0, text.length),
+            ),
+      ].where((range) => range.$2 > range.$1).toList(growable: false);
+      final paintedRules = <ReaderRulePaintRange>[];
+      for (final hit in hits) {
+        final rule = hit.rule;
+        if (!rule.paintsBackground && !rule.paintsUnderline) continue;
+        if (!rule.paintsUnderline || userUnderlines.isEmpty) {
+          paintedRules.add(ReaderRulePaintRange(hit.start, hit.end, rule));
+          continue;
+        }
+        // 用户自己划了线的区间，自动下划线让位，底色和边框不受影响。
+        final cuts =
+            <int>{
+              hit.start,
+              hit.end,
+              for (final range in userUnderlines) ...[
+                range.$1.clamp(hit.start, hit.end),
+                range.$2.clamp(hit.start, hit.end),
+              ],
+            }.toList()..sort();
+        for (var i = 0; i + 1 < cuts.length; i++) {
+          final start = cuts[i], end = cuts[i + 1];
+          if (end <= start) continue;
+          final covered = userUnderlines.any(
+            (range) => start < range.$2 && end > range.$1,
+          );
+          paintedRules.add(
+            ReaderRulePaintRange(
+              start,
+              end,
+              rule,
+              paintUnderline: !covered,
+            ),
+          );
+        }
+      }
+      final paragraph = _paragraph(context, spans, rules: paintedRules);
       final outlines = marked
           .where((mark) => mark.style == ReaderMarkStyle.outline)
           .toList();

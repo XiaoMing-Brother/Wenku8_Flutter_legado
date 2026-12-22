@@ -24,11 +24,11 @@ internal class BookArchiveImport(
         const val MAX_ARCHIVE = 512L * 1024 * 1024
         private const val MAX_EXPANDED = 1024L * 1024 * 1024
         private val kindle = setOf("mobi", "azw", "azw3", "prc")
-        private val markup = setOf("fb2", "doc", "docx", "html", "htm", "xhtml", "md", "markdown", "rtf", "pdf")
+        private val markup = setOf("cbz", "umd", "fb2", "doc", "docx", "html", "htm", "xhtml", "md", "markdown", "rtf", "pdf")
         val extensions = kindle + markup + setOf("txt", "epub", "zip")
         fun supported(name: String) = name.substringAfterLast('.').lowercase() in extensions
         fun limit(name: String) = when (name.substringAfterLast('.').lowercase()) {
-            "txt", "fb2", "rtf", "doc" -> BookTextDecoder.MAX_TEXT
+            "txt", "umd", "fb2", "rtf", "doc" -> BookTextDecoder.MAX_TEXT
             "html", "htm", "xhtml", "md", "markdown" -> 32L * 1024 * 1024
             "zip" -> MAX_ARCHIVE
             in kindle -> 256L * 1024 * 1024

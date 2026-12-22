@@ -84,7 +84,7 @@ class UiSkinTokens extends ThemeExtension<UiSkinTokens> {
 
   double get mastheadSize => modern ? 31.83 : 23;
   double get routeTitleSize => modern ? 18 : 14;
-  double get dialogRadius => modern ? 46 : 38;
+  double get dialogRadius => modern ? 49.3 : 38;
   double get menuRadius => modern ? 16 : sheetRadius;
 
   static Color selectionFill(ColorScheme scheme) => scheme.primary.withValues(

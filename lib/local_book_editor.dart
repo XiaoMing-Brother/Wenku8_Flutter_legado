@@ -165,6 +165,7 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
           const SizedBox(height: 16),
           for (final e in groups.allBookCategories.entries)
             GlassTextButton(
+              fullWidth: true,
               onPressed: () => Navigator.pop(sheet, e.key),
               child: AppText(e.value),
             ),

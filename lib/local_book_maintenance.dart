@@ -188,100 +188,60 @@ Future<Map<String, dynamic>> _upgradeStoredEpub(
 }
 
 /// 按当前默认目录规则重新解析 TXT 目录（如把盗版头/简介归入「前言」）。
-/// 仅在章节数不变时改写，章节序号即原阅读位置，因此进度/书签仍按原 id 可用。
-Future<LocalMaintenanceResult> _reparseTextDirectory(
-  ({String root, int id}) job,
-) async {
-  final folder = Directory('${job.root}/${job.id}');
-  final metadata = File('${folder.path}/book.json');
-  if (!await metadata.exists()) {
-    return const LocalMaintenanceResult('找不到书籍元数据');
-  }
-  final record = jsonDecode(await metadata.readAsString()) as Map<String, dynamic>;
-  final source = Map<String, dynamic>.from(record['source'] as Map);
-  final name = (source['name'] as String?) ?? '';
-  if (!name.toLowerCase().endsWith('.txt')) {
-    return const LocalMaintenanceResult('仅 TXT 支持重新解析目录');
-  }
-  final oldChapters = (record['chapters'] as List?)?.cast<Map>() ?? const [];
-  String text;
-  final decoded = File('${folder.path}/decoded.txt');
-  if (await localTextExists(decoded)) {
-    text = await readLocalText(decoded);
-  } else {
-    final original = File('${folder.path}/original');
-    if (!await original.exists()) {
-      return const LocalMaintenanceResult('缺少原书文件，无法重新解析');
-    }
-    text = utf8.decode(await original.readAsBytes(), allowMalformed: true);
-  }
+/// 将旧阅读位置映射到重新解析后的目录，保留原来的章节对象与批注内容。
+typedef LocalDirectoryResolver = Future<Map<String, dynamic>> Function(Map<String, dynamic>);
 
-  var options = const LocalImportOptions();
-  final stored = source['importOptions'];
-  if (stored is Map) {
-    try {
-      final previous = LocalImportOptions.fromJson(
-        Map<String, Object?>.from(stored),
-      );
-      options = LocalImportOptions(autoTitles: previous.autoTitles);
-    } on Object {
-      options = const LocalImportOptions();
-    }
-  }
+class LocalDirectoryChange {
+  LocalDirectoryChange(
+    this.before,
+    this.after,
+    this.chapters, {
+    this.oldChapterIds = const [],
+  });
+  final List<(int,int)> before, after;
+  final List<NovelChapter> chapters;
+  final List<int> oldChapterIds;
 
-  final staging = Directory('${folder.path}/.directory-next');
-  if (await staging.exists()) await staging.delete(recursive: true);
-  await staging.create();
-  try {
-    final parsed = await indexTextChapters(
-      Stream<String>.value(text),
-      name,
-      options: options,
-      save: (index, body) =>
-          writeCompressedLocalText(File('${staging.path}/c$index.txt'), body),
-    );
-    final fresh = parsed.chapters;
-    if (fresh.length != oldChapters.length) {
-      return LocalMaintenanceResult(
-        '目录结构变化较大（${oldChapters.length} → ${fresh.length} 章），未改写；请删除后重新导入',
-      );
-    }
-    for (var i = 1; i <= fresh.length; i++) {
-      final next = File('${staging.path}/c$i.txt.gz');
-      if (!await next.exists()) {
-        throw const FormatException('重新解析的正文不完整，未改写');
+  // 用原文中非空物理行的序号定位，保留重复段落及同段内的字符偏移。
+  Future<Map<String,dynamic>> resolve(Map<String,dynamic> value) async {
+    final id = value['chapterId'] as int? ?? 0;
+    final byId = id > 0 ? oldChapterIds.indexOf(id) : -1;
+    final index = byId >= 0 ? byId : value['chapter'] as int? ?? 0;
+    if(index < 0 || index >= before.length) throw const FormatException('旧章节定位无效');
+    final (start,end) = before[index];
+    final paragraph = value['paragraphIndex'] as int? ??
+        ((value['fraction'] as num? ?? 0) * (end-start)).round();
+    final line = (start + paragraph).clamp(start,end);
+    var low = 0, high = after.length-1;
+    while(low < high) {
+      final middle = (low+high) ~/ 2;
+      if(after[middle].$2 < line) {
+        low=middle+1;
+      } else {
+        high=middle;
       }
-      final plain = File('${folder.path}/c$i.txt');
-      final target = File('${folder.path}/c$i.txt.gz');
-      if (await plain.exists()) await plain.delete();
-      if (await target.exists()) await target.delete();
-      await next.rename(target.path);
     }
-    final chapters = [
-      for (var i = 0; i < fresh.length; i++)
-        {
-          'id': i + 1,
-          'title': fresh[i].title,
-          'volumeId': fresh[i].volumeId,
-          'volumeTitle': fresh[i].volumeTitle,
-        },
-    ];
-    await _maintenanceRecord(metadata, {
-      ...record,
-      'novel': {...(record['novel'] as Map), 'chapterCount': fresh.length},
-      'chapters': chapters,
-      'source': {
-        ...source,
-        'directoryReparsedAt': DateTime.now().millisecondsSinceEpoch,
-      },
-    });
-    return LocalMaintenanceResult(
-      '已重新解析目录：${fresh.length} 章（阅读位置按章节序号保留）',
-      changed: true,
-    );
-  } finally {
-    if (await staging.exists()) await staging.delete(recursive: true);
+    final (first,last) = after[low];
+    final at = line.clamp(first,last) - first;
+    return {
+      ...value,
+      'chapter':low, 'chapterId':chapters[low].id, 'paragraphIndex':at,
+      if(line < first || line > last) ...{'textOffset':0,'paragraphFraction':0},
+      'fraction':at/max(1,last-first+1),'offset':0,'width':0,'layout':'','contentRevision':'',
+    };
   }
+}
+
+Future<({LocalDirectoryChange change, List<List<int>> ranges})> _indexDirectory((
+  {String name, String oldPath, String nextPath, String staging, bool linked,
+   LocalImportOptions previous, LocalImportOptions options, List<int> oldChapterIds}
+) job) async {
+  Stream<String> read(String path) => localTextBytes(File(path)).transform(utf8.decoder);
+  final before = <(int,int)>[], after = <(int,int)>[];
+  await indexTextChapters(read(job.oldPath),job.name, options:job.previous,paragraphRanges:before);
+  final parsed = await indexTextChapters(read(job.nextPath),job.name, options:job.options,paragraphRanges:after,
+    save:job.linked ? null : (index,body)=>writeCompressedLocalText(File('${job.staging}/c$index.txt'),body));
+  return (change:LocalDirectoryChange(before,after,parsed.chapters,oldChapterIds:job.oldChapterIds),ranges:parsed.ranges);
 }
 
 Future<String?> _rebuildStoredCover(
@@ -507,10 +467,143 @@ extension LocalBookMaintenance on LocalBookStore {
         ...?_series[id]?.volumes.map((v) => v.bookId),
   };
 
+  Future<LocalMaintenanceResult> _rebuildDirectory(
+    int id, LocalImportOptions? requested, String encoding,
+    Future<bool> Function(LocalDirectoryChange)? preview,
+    Future<void> Function(LocalDirectoryResolver)? remap,
+  ) async {
+    final name = _sources[id]!['name'] as String;
+    if (!name.toLowerCase().endsWith('.txt')) return const LocalMaintenanceResult('仅 TXT 支持重新解析目录');
+    if (seriesFor(id) != null) return const LocalMaintenanceResult('请先恢复为独立书籍再修改目录');
+    final folder = Directory('${directory.path}/$id');
+    final metadata = File('${folder.path}/book.json');
+    final record = jsonDecode(await metadata.readAsString()) as Map<String,dynamic>;
+    final previous = importOptionsFor(id);
+    var options = requested ?? LocalImportOptions(autoTitles:previous.autoTitles);
+    final staging = await folder.createTemp('.directory-');
+    final linked = isLinkedText(id);
+    final documents = BookDocuments();
+    String? decodedPath;
+    var keepBackup = false;
+    try {
+      var old = File('${folder.path}/decoded.txt');
+      if (!await localTextExists(old)) old = File('${folder.path}/original');
+      var next = old;
+      LocalTextSource? source;
+      final checkpoints = <List<int>>[];
+      if (linked) {
+        final index = _linkedIndex(id);
+        old = File('${staging.path}/before');
+        await index.text(textAccess).transform(utf8.encoder).pipe(old.openWrite());
+        next = old;
+        source = index.source;
+        if(encoding == 'auto' || encoding == source.encoding) {
+          checkpoints.addAll(index.checkpoints);
+        } else {
+          final updated = await textAccess.inspect(source.reference, encoding:encoding);
+          if(updated.digest != source.digest) throw const FormatException('原书已发生变化，请重新关联');
+          source = updated;
+          Stream<String> blocks() async* {
+            var offset=0, chars=0;
+            while(offset<updated.size) {
+              final block=await textAccess.block(updated,offset);
+              if(block.next<=offset || block.next>updated.size) throw const FormatException('关联文件读取失败');
+              checkpoints.add([chars,offset]);
+              yield block.text;
+              chars+=block.text.length;
+              offset=block.next;
+            }
+          }
+          next=File('${staging.path}/after');
+          await blocks().transform(utf8.encoder).pipe(next.openWrite());
+        }
+      } else if(encoding != 'auto' && Platform.isAndroid) {
+        decodedPath = await documents.decodeStoredText(id,encoding);
+        next = File(decodedPath);
+        await next.openRead().transform(gzip.encoder).pipe(File('${staging.path}/decoded.txt.gz').openWrite());
+      }
+      if (!await localTextExists(old)) throw const FormatException('缺少原书，无法重新解析');
+      if (options.autoTocRule) {
+        final store = TxtTocRuleStore.shared;
+        await store.load();
+        final sample = StringBuffer();
+        await for(final piece in localTextBytes(next).transform(utf8.decoder)) {
+          sample.write(piece);
+          if(sample.length>=20000) break;
+        }
+        final rule = selectTxtTocRule(store.rules,sample.toString().substring(0,min(sample.length,20000)));
+        options = rule == null ? options.withoutAutoTocRule() : options.withTocRule(rule.chapterRule,rule.volumeRule);
+      }
+      final parsed = await compute(_indexDirectory,(
+        name:name,oldPath:old.path,nextPath:next.path,staging:staging.path,linked:linked,
+        previous:previous,options:options,
+        oldChapterIds:[for(final c in record['chapters'] as List) (c['id'] as num).toInt()],
+      ));
+      final change=parsed.change;
+      final chapters=change.chapters;
+      final count=(record['chapters'] as List).length;
+      if(change.before.length != count) throw const FormatException('旧目录与原文不一致，已保留原书');
+      if(remap==null && !listEquals(change.before,change.after)) return const LocalMaintenanceResult('目录结构变化，需要确认阅读位置映射');
+      if(preview!=null && !await preview(change)) return const LocalMaintenanceResult('已取消重新解析');
+      final updated = {
+        ...record,
+        'novel':{...(record['novel'] as Map),'chapterCount':chapters.length},
+        'chapters':[for(final c in chapters) {'id':c.id,'title':c.title,'volumeId':c.volumeId,'volumeTitle':c.volumeTitle}],
+        'source':{
+          ...(record['source'] as Map),'importOptions':options.toJson(),
+          if(source!=null) 'linkedText': LocalTextIndex(source,checkpoints,parsed.ranges).toJson(),
+          if(decodedPath!=null) 'encoding':'decoded',
+          'directoryReparsedAt':DateTime.now().millisecondsSinceEpoch,
+        },
+      };
+      await File('${staging.path}/book.json').writeAsString(jsonEncode(updated),flush:true);
+      final backup=await staging.createTemp('backup-');
+      final moved=<String>[], installed=<String>[];
+      try {
+        for(final file in [
+          if(!linked) for(var i=1;i<=max(count,chapters.length);i++) 'c$i.txt',
+          if(decodedPath!=null) 'decoded.txt',
+          'book.json',
+        ]) {
+          for(final key in [file,if(file!='book.json') '$file.gz']) {
+            final target=File('${folder.path}/$key');
+            if(await target.exists()) {
+              await target.rename('${backup.path}/$key');
+              moved.add(key);
+            }
+            final fresh=File('${staging.path}/$key');
+            if(await fresh.exists()) {
+              await fresh.rename(target.path);
+              installed.add(key);
+            }
+          }
+        }
+        await load();
+        if(_books[id]?.chapters.length!=chapters.length) throw const FormatException('新目录校验失败');
+        await remap?.call(change.resolve);
+      } catch (_) {
+        keepBackup=true;
+        for(final key in installed) { await File('${folder.path}/$key').delete(); }
+        for(final key in moved) { await File('${backup.path}/$key').rename('${folder.path}/$key'); }
+        await load();
+        keepBackup=false;
+        rethrow;
+      }
+      return LocalMaintenanceResult('已重新解析目录：$count → ${chapters.length} 章',changed:true);
+    } finally {
+      if(!keepBackup) await staging.delete(recursive:true);
+      if(decodedPath!=null) await documents.releaseBooks([BookDocumentSelection(name:name,path:decodedPath)]);
+    }
+  }
+
   Future<LocalMaintenanceResult> maintain(
     int id,
-    LocalMaintenanceTask task,
-  ) async {
+    LocalMaintenanceTask task, {
+    LocalImportOptions? options,
+    String encoding = 'auto',
+    Future<bool> Function(LocalDirectoryChange)? preview,
+    Future<void> Function(LocalDirectoryResolver)? remap,
+  }) async {
     late LocalMaintenanceResult result;
     final work = _writes.catchError((Object _) {}).then((_) async {
       final source = _sources[id], before = _books[id];
@@ -535,15 +628,7 @@ extension LocalBookMaintenance on LocalBookStore {
         return;
       }
       if (task == LocalMaintenanceTask.directory) {
-        if (isLinkedBook(id)) {
-          result = const LocalMaintenanceResult('已关联原文件，请重新导入原文件以更新目录');
-          return;
-        }
-        result = await _reparseTextDirectory((
-          root: directory.path,
-          id: id,
-        ));
-        if (result.changed) await load();
+        result = await _rebuildDirectory(id, options, encoding, preview, remap);
         return;
       }
       if (!(source['name'] as String).toLowerCase().endsWith('.epub')) {

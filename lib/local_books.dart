@@ -16,6 +16,9 @@ import 'package:xml/xml.dart';
 
 import 'catalog.dart';
 import 'book_identity.dart';
+import 'book_documents.dart';
+import 'txt_toc_rules/txt_toc_rule_engine.dart';
+import 'txt_toc_rules/txt_toc_rule_store.dart';
 import 'book_tag_catalog.dart';
 import 'book_import_limits.dart';
 import 'local_book_media.dart';

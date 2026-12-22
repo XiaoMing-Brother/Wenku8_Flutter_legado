@@ -39,8 +39,7 @@ class ReplaceRule {
   final bool regex;
   final int order;
 
-  /// Legado `ReplaceRule.timeoutMillisecond`。Dart 的正则无法被打断，这里只用于
-  /// 导入/导出保持字段一致，并在校验时给出说明。
+  /// 异步净化时的单条规则时限，非正值使用默认时限。
   final int timeoutMilliseconds;
 
   String get displayName => name.trim().isEmpty ? pattern : name.trim();

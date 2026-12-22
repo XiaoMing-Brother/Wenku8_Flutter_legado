@@ -6,6 +6,7 @@ import 'app_interactions.dart';
 import 'app_ui.dart';
 import 'local_library_preferences.dart';
 import 'personal_covers.dart';
+import 'ui_skin.dart';
 
 /// 书架分类选择器只列出已启用分类，新增与整理统一放在分类管理页。
 Future<void> showBookCategories(
@@ -20,34 +21,12 @@ Future<void> showBookCategories(
       selectedCategory ??
       (shelf ? organization.shelfSelected : organization.selected);
   final options = organization.pickerCategories(counts: counts);
-  final result = await showJellySheet<String>(
-    context: context,
+  final result = await chooseShelfCategory(
+    context,
+    options: options,
+    selected: selected,
+    counts: counts,
     reduceMotion: reduceMotion,
-    maxHeight: MediaQuery.sizeOf(context).height * .72,
-    builder: (sheet) => SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const ArchiveSection(title: '书籍分类', code: 'LIBRARY / CATEGORIES'),
-          const SizedBox(height: 16),
-          for (final entry in options.entries)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: GlassTextButton(
-                selected: entry.key == selected,
-                onPressed: () => Navigator.pop(sheet, entry.key),
-                child: AppText(
-                  counts == null
-                      ? entry.value
-                      : '${entry.value} · ${counts[entry.key] ?? 0} 本',
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
   );
   if (!context.mounted || result == null) return;
   try {
@@ -65,6 +44,78 @@ Future<void> showBookCategories(
     }
   }
 }
+
+Future<String?> chooseShelfCategory(
+  BuildContext context, {
+  required Map<String, String> options,
+  required String selected,
+  required Map<String, int>? counts,
+  required bool reduceMotion,
+}) => showJellySheet<String>(
+  context: context,
+  reduceMotion: reduceMotion,
+  maxHeight: MediaQuery.sizeOf(context).height * .72,
+  builder: (sheet) {
+    final scheme = Theme.of(sheet).colorScheme;
+    // 两套皮肤的按钮上下内边距分别为 8 和 10，玻璃背景至少高 48。
+    final minHeight = UiSkinTokens.of(sheet).modern ? 32.0 : 28.0;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const ArchiveSection(title: '书籍分类', code: 'LIBRARY / CATEGORIES'),
+          const SizedBox(height: 16),
+          for (final entry in options.entries)
+            GlassTextButton(
+              selected: entry.key == selected,
+              onPressed: () => Navigator.pop(sheet, entry.key),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: minHeight),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: AppText(
+                        entry.value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: entry.key == selected ? scheme.primary : null,
+                        ),
+                      ),
+                    ),
+                    if (counts != null) ...[
+                      const SizedBox(width: 8),
+                      AppText(
+                        '${counts[entry.key] ?? 0} 本',
+                        style: TextStyle(
+                          color: entry.key == selected
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 8),
+                    SizedBox.square(
+                      dimension: 18,
+                      child: entry.key == selected
+                          ? Icon(
+                              CupertinoIcons.checkmark,
+                              size: 18,
+                              color: scheme.primary,
+                            )
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  },
+);
 
 /// 分类封面：支持图片地址与 `wenku-cover:` 本机图片，缺图时回退到占位图标。
 class CategoryCoverImage extends StatelessWidget {
@@ -152,6 +203,7 @@ Future<String?> chooseBookCategory(
         const SizedBox(height: 16),
         for (final entry in organization.allBookCategories.entries)
           GlassTextButton(
+            fullWidth: true,
             selected: current.length == 1 && current.single == entry.key,
             onPressed: () => Navigator.pop(sheet, entry.key),
             child: AppText(

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'app_ui.dart';
+import 'reader_extras.dart';
 import 'app_interactions.dart';
 
 /// Punctuation-bounded sentence, including closing quotation marks. The range
@@ -405,6 +406,10 @@ class ReaderSelection extends StatelessWidget {
     this.onDictionary,
     this.onReplace,
     this.onIllustrations,
+    this.config = const ReaderMenuConfig(),
+    this.onUnderline,
+    this.onHighlight,
+    this.onFind,
   });
   final ReaderSelectionController controller;
   final Widget child;
@@ -414,6 +419,8 @@ class ReaderSelection extends StatelessWidget {
   final ValueChanged<ReaderQuoteSelection>? onDictionary;
   final ValueChanged<ReaderQuoteSelection>? onReplace;
   final VoidCallback? onIllustrations;
+  final ReaderMenuConfig config;
+  final ValueChanged<ReaderQuoteSelection>? onUnderline, onHighlight, onFind;
   @override
   Widget build(BuildContext context) {
     final readerTheme = Theme.of(context);
@@ -433,6 +440,56 @@ class ReaderSelection extends StatelessWidget {
           if (selected.text.trim().isNotEmpty) callback(selected);
         }
 
+        final actions = <String, (IconData, VoidCallback)>{
+          if (region.contextMenuButtonItems.any(
+            (item) => item.type == ContextMenuButtonType.copy,
+          ))
+            'copy': (
+              CupertinoIcons.doc_on_doc,
+              () async {
+                final text = controller.quote.text;
+                region.hideToolbar();
+                try {
+                  await Clipboard.setData(ClipboardData(text: text));
+                  controller.clear();
+                  if (context.mounted) {
+                    showNovelFeedback(context, '已复制');
+                  }
+                } catch (_) {
+                  if (context.mounted) {
+                    showNovelFeedback(context, '复制失败，请重试');
+                  }
+                }
+              },
+            ),
+          if (onBookmark != null)
+            'bookmark': (CupertinoIcons.bookmark, () => action(onBookmark!)),
+          if (onDictionary != null)
+            'dictionary': (CupertinoIcons.book, () => action(onDictionary!)),
+          if (onReplace != null)
+            'replace': (CupertinoIcons.wand_stars, () => action(onReplace!)),
+          if (onIllustrations != null)
+            'illustrations': (
+              CupertinoIcons.photo,
+              () {
+                region.hideToolbar();
+                controller.clear();
+                onIllustrations!();
+              },
+            ),
+          if (onUnderline != null)
+            'underline': (CupertinoIcons.underline, () => action(onUnderline!)),
+          if (onHighlight != null)
+            'highlight': (
+              CupertinoIcons.paintbrush,
+              () => action(onHighlight!),
+            ),
+          if (onFind != null)
+            'find': (CupertinoIcons.search, () => action(onFind!)),
+        };
+        final main = config.primary.where(actions.containsKey).toList();
+        final more = config.more.where(actions.containsKey).toList();
+        bool expanded = config.expand || main.isEmpty;
         var anchors = region.contextMenuAnchors;
         final points = region.selectionEndpoints;
         if (vertical && points.length == 2) {
@@ -471,77 +528,32 @@ class ReaderSelection extends StatelessWidget {
                       constraints: BoxConstraints(
                         maxWidth: MediaQuery.sizeOf(context).width - 44,
                       ),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final item in region.contextMenuButtonItems)
-                              if (item.type == ContextMenuButtonType.copy)
+                      child: StatefulBuilder(
+                        builder: (context, change) => SingleChildScrollView(
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            children: [
+                              for (final id in [...main, if (expanded) ...more])
                                 _selectionAction(
-                                  key: ValueKey(
-                                    'reader-selection-${item.type.name}',
-                                  ),
-                                  icon: CupertinoIcons.doc_on_doc,
-                                  label: '复制',
-                                  onPressed: () async {
-                                    final text = controller.quote.text;
-                                    region.hideToolbar();
-                                    try {
-                                      await Clipboard.setData(
-                                        ClipboardData(text: text),
-                                      );
-                                      controller.clear();
-                                      if (context.mounted) {
-                                        showNovelFeedback(context, '已复制');
-                                      }
-                                    } catch (_) {
-                                      if (context.mounted) {
-                                        showNovelFeedback(context, '复制失败，请重试');
-                                      }
-                                    }
-                                  },
+                                  key: ValueKey('reader-selection-$id'),
+                                  icon: actions[id]!.$1,
+                                  label: readerSelectionLabels[id]!,
+                                  showIcon: config.icons,
+                                  onPressed: actions[id]!.$2,
                                 ),
-                            if (onBookmark != null)
-                              _selectionAction(
-                                key: const ValueKey(
-                                  'reader-selection-bookmark',
+                              if (!config.expand &&
+                                  main.isNotEmpty &&
+                                  more.isNotEmpty)
+                                _selectionAction(
+                                  key: const ValueKey('reader-selection-more'),
+                                  icon: CupertinoIcons.ellipsis,
+                                  label: expanded ? '收起' : '更多',
+                                  showIcon: config.icons,
+                                  onPressed: () =>
+                                      change(() => expanded = !expanded),
                                 ),
-                                icon: CupertinoIcons.bookmark,
-                                label: '书签',
-                                onPressed: () => action(onBookmark!),
-                              ),
-                            if (onDictionary != null)
-                              _selectionAction(
-                                key: const ValueKey(
-                                  'reader-selection-dictionary',
-                                ),
-                                icon: CupertinoIcons.book,
-                                label: '词典',
-                                semanticLabel: '词典',
-                                onPressed: () => action(onDictionary!),
-                              ),
-                            if (onReplace != null)
-                              _selectionAction(
-                                key: const ValueKey('reader-selection-replace'),
-                                icon: CupertinoIcons.wand_stars,
-                                label: '替换',
-                                onPressed: () => action(onReplace!),
-                              ),
-                            if (onIllustrations != null)
-                              _selectionAction(
-                                key: const ValueKey(
-                                  'reader-selection-illustrations',
-                                ),
-                                icon: CupertinoIcons.photo,
-                                label: '插图',
-                                onPressed: () {
-                                  region.hideToolbar();
-                                  controller.clear();
-                                  onIllustrations!();
-                                },
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -562,10 +574,10 @@ Widget _selectionAction({
   required IconData icon,
   required String label,
   required VoidCallback onPressed,
-  String? semanticLabel,
+  bool showIcon = true,
 }) => Semantics(
   button: true,
-  label: semanticLabel ?? label,
+  label: label,
   child: JellyTapSurface(
     key: key,
     onTap: onPressed,
@@ -574,8 +586,10 @@ Widget _selectionAction({
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ArchiveIcon(icon, size: 20),
-          const SizedBox(width: 8),
+          if (showIcon) ...[
+            ArchiveIcon(icon, size: 20),
+            const SizedBox(width: 8),
+          ],
           AppText(
             label,
             style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),

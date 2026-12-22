@@ -236,7 +236,7 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
       oncePerDay: state.calligraphySplashOncePerDay,
       lastShownDay: state.calligraphySplashLastShownDay,
     );
-    _startupReadingConsumed = !state.openRecentOnLaunch;
+    _startupReadingConsumed = !state.openRecentOnLaunch && !state.showWelcome;
     _updateNavigation.addListener(_queueStartupReading);
     updates?.addListener(_queueStartupReading);
     if (!_startupReadingConsumed) unawaited(_prepareStartupReading());
@@ -437,10 +437,6 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startupReadingQueued = false;
       if (!mounted || _startupReadingConsumed) return;
-      if (!state.openRecentOnLaunch || _updateNavigation.hasPageBeyondRoot) {
-        _startupReadingConsumed = true;
-        return;
-      }
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       if (!_startupInboxReady ||
           !_startupWidgetReady ||
@@ -448,6 +444,19 @@ class _NovelAppState extends State<NovelApp> with WidgetsBindingObserver {
           lifecycle != null && lifecycle != AppLifecycleState.resumed ||
           !_updateNavigation.rootReady ||
           updates?.shouldShowReleaseNotes == true) {
+        return;
+      }
+      if (state.showWelcome) {
+        final home = _home.currentState;
+        // Home must be attached before showing the guide; otherwise keep the
+        // startup slot pending instead of losing the first-run guide.
+        if (home == null || _updateNavigation.hasPageBeyondRoot) return;
+        _startupReadingConsumed = true;
+        unawaited(home.showWelcome());
+        return;
+      }
+      if (!state.openRecentOnLaunch || _updateNavigation.hasPageBeyondRoot) {
+        _startupReadingConsumed = true;
         return;
       }
       _startupReadingConsumed = true;

@@ -13,6 +13,7 @@ import 'catalog.dart';
 import 'dict_rules/dict_rule_store.dart';
 import 'feature_pages.dart';
 import 'legado_backup_import.dart';
+import 'reader_extras.dart';
 import 'library_backup.dart';
 import 'library_source_access.dart';
 import 'library_state.dart';
@@ -242,6 +243,26 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
           organization: widget.state.organization,
           subscriptions: SubscriptionSourceStore(),
           searchHistoryImporter: widget.state.mergeRecentSearches,
+          highlightImporter: (text) async {
+            final prefs = widget.state.readerPreferences;
+            final rules = [...prefs.extras.rules];
+            final keys = {
+              for (final rule in rules) (rule.name, rule.pattern, rule.scope),
+            };
+            final before = rules.length;
+            for (final raw in jsonDecode(text) as List) {
+              final rule = ReaderHighlightRule.fromJson(raw as Map);
+              if (keys.add((rule.name, rule.pattern, rule.scope))) {
+                rules.add(rule);
+              }
+            }
+            if (rules.length != before) {
+              await widget.state.setReaderPreferences(
+                prefs.copyWith(extras: prefs.extras.copyWith(rules: rules)),
+              );
+            }
+            return rules.length - before;
+          },
         );
         try {
           final entries = legadoBackupEntries(bytes);

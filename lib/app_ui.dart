@@ -877,6 +877,7 @@ class LiquidGlass extends StatefulWidget {
     super.key,
     required this.child,
     this.radius = 28,
+    this.shape,
     this.padding = EdgeInsets.zero,
     this.onTap,
     this.haptic = HapticCue.action,
@@ -886,6 +887,8 @@ class LiquidGlass extends StatefulWidget {
     this.blur,
     this.tintColor,
     this.tintOpacity,
+    this.rimColor,
+    this.rimDirectional = true,
     this.activation = 0,
     this.touchPosition = .5,
     this.shadowStrength = 1,
@@ -899,6 +902,7 @@ class LiquidGlass extends StatefulWidget {
 
   final Widget child;
   final double radius;
+  final ShapeBorder? shape;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onTap;
   final HapticCue? haptic;
@@ -908,6 +912,8 @@ class LiquidGlass extends StatefulWidget {
   final double? blur;
   final Color? tintColor;
   final double? tintOpacity;
+  final Color? rimColor;
+  final bool rimDirectional;
   final double activation;
   final double touchPosition;
   final double shadowStrength;
@@ -984,7 +990,11 @@ class _LiquidGlassState extends State<LiquidGlass> {
         ? scheme.primary.withValues(alpha: dark ? .90 : .75)
         : widget.headerProgress != null
         ? Colors.white.withValues(alpha: (dark ? .13 : .90) * progress)
-        : GlassSurfaceTokens.rimColor(brightness, activation: _pressed ? 1 : 0);
+        : widget.rimColor ??
+              GlassSurfaceTokens.rimColor(
+                brightness,
+                activation: _pressed ? 1 : 0,
+              );
     final rimStroke = _focused ? 1.5 : GlassSurfaceTokens.rimStrokeWidth;
     final rimFeather = _focused || widget.headerProgress != null
         ? .15
@@ -996,7 +1006,9 @@ class _LiquidGlassState extends State<LiquidGlass> {
         color: rimColor,
         strokeWidth: rimStroke,
         feather: rimFeather,
-        directional: !_focused && widget.headerProgress == null,
+        directional:
+            widget.rimDirectional && !_focused && widget.headerProgress == null,
+        shape: widget.shape,
       ),
     );
     final morph = widget.morph;
@@ -1012,7 +1024,7 @@ class _LiquidGlassState extends State<LiquidGlass> {
     final activation = opaque || widget.transparent || disabled
         ? 0.0
         : (widget.activation + (_pressed ? .12 : 0)).clamp(0.0, 1.0).toDouble();
-    return NativeBackdrop(
+    final surface = NativeBackdrop(
       bypass: widget.transparent || progress == 0,
       effect: NativeEffect.glass,
       radius: widget.radius,
@@ -1104,6 +1116,15 @@ class _LiquidGlassState extends State<LiquidGlass> {
           ),
           if (rim != null) Positioned.fill(child: IgnorePointer(child: rim)),
         ],
+      ),
+    );
+    final shape = widget.shape;
+    if (shape == null) return surface;
+    return ClipPath(
+      clipper: ShapeBorderClipper(shape: shape),
+      child: DecoratedBox(
+        decoration: ShapeDecoration(color: resolvedTint, shape: shape),
+        child: surface,
       ),
     );
   }
@@ -1893,6 +1914,7 @@ class GlassTextButton extends StatelessWidget {
     required this.child,
     required this.onPressed,
     this.compact = false,
+    this.fullWidth = false,
     this.selected,
     this.haptic = HapticCue.action,
     this.pageHeight,
@@ -1903,6 +1925,7 @@ class GlassTextButton extends StatelessWidget {
   final Widget child;
   final VoidCallback? onPressed;
   final bool compact;
+  final bool fullWidth;
   final bool? selected;
   final HapticCue? haptic;
   final double? pageHeight;
@@ -2008,7 +2031,7 @@ class GlassTextButton extends StatelessWidget {
               )
             : EdgeInsets.symmetric(horizontal: compact ? 8 : 14, vertical: 10),
         child: Align(
-          widthFactor: 1,
+          widthFactor: fullWidth ? null : 1,
           heightFactor: 1,
           child: _unscaleCompactContent(
             compact: smallFace,
@@ -3198,6 +3221,15 @@ Future<T?> _showGlassOverlay<T>({
       ? null
       : _captureGlassSource(sourceContext, navigator);
   final owner = sourceContext?.findAncestorStateOfType<_GlassMenuAnchorState>();
+  final parent = ModalRoute.of(context);
+  // 固定高度表单共用三档。二级面板留出上一级的边缘，短内容仍按需收缩。
+  var extent = heightFactor;
+  if (extent != null && !flush && anchor == null && !confirmation && previewing == null) {
+    extent = extent <= .6 ? .6 : extent <= .76 ? .66 : .88;
+    if (parent is _GlassOverlayRoute && parent.heightFactor != null) {
+      extent = math.min(extent, math.max(.56, parent.heightFactor! - .04));
+    }
+  }
   final route = _GlassOverlayRoute<T>(
     modern: UiSkinTokens.of(context).modern,
     dark: Theme.of(context).brightness == Brightness.dark,
@@ -3213,7 +3245,7 @@ Future<T?> _showGlassOverlay<T>({
     appearance: GlassAppearance.of(context),
     themes: InheritedTheme.capture(from: context, to: navigator.context),
     previewing: previewing,
-    heightFactor: heightFactor,
+    heightFactor: extent,
     maxWidth: maxWidth,
     maxHeight: maxHeight,
     surfaceWrapper: surfaceWrapper,
@@ -3291,9 +3323,15 @@ class _GlassOverlaySurfaceState extends State<GlassOverlaySurface> {
       if (tokens.modern) {
         final appearance = GlassAppearance.of(context);
         final wide = MediaQuery.sizeOf(context).width > 600;
+        final radius = wide ? tokens.menuRadius : tokens.dialogRadius;
+        final shape = RoundedSuperellipseBorder(
+          borderRadius: BorderRadius.circular(radius),
+        );
+        final brightness = Theme.of(context).brightness;
         return LiquidGlass(
           transparent: widget.transparent,
-          radius: wide ? tokens.menuRadius : tokens.dialogRadius,
+          radius: radius,
+          shape: shape,
           thickness: widget.frozen ? 0 : 32,
           blur: widget.frozen
               ? 0
@@ -3301,6 +3339,9 @@ class _GlassOverlaySurfaceState extends State<GlassOverlaySurface> {
           tintOpacity: GlassSurfaceTokens.confirmationOpacityFor(
             appearance.opacity,
           ),
+          tintColor: GlassSurfaceTokens.confirmationTint(brightness),
+          rimColor: GlassSurfaceTokens.confirmationRimColor(brightness),
+          rimDirectional: false,
           elevated: false,
           preserveOptics: widget.preserveOptics,
           child: content,
@@ -4024,7 +4065,7 @@ class _GlassSheetState extends State<_GlassSheet>
                   attached: widget.attached,
                   confirmation: widget.confirmation,
                   transparent: previewing,
-                  frozen: frozen,
+                  frozen: frozen || ModalRoute.isCurrentOf(context) == false,
                   preserveOptics: widget.source != null,
                   morph:
                       widget.source == null ||

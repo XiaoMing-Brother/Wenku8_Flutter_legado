@@ -25,6 +25,8 @@ internal class BookMarkupImport(private val root: File,
             require(source.length() <= BookArchiveImport.limit(name)) { "文件超过导入大小限制" }
             val writer = BookEpubWriter(work, name.substringBeforeLast('.'))
             when (name.substringAfterLast('.').lowercase()) {
+                "cbz" -> IllustratedImport.comic(source, writer)
+                "umd" -> IllustratedImport.umd(source, writer, work)
                 "fb2" -> fb2(source, writer, work)
                 "docx" -> docx(source, writer)
                 "doc" -> {

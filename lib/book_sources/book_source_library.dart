@@ -5,6 +5,8 @@ import 'book_source.dart';
 import 'book_source_search_scope.dart';
 import 'book_source_store.dart';
 
+enum SourceCheckMode { quick, standard, deep }
+
 class BookSourceCandidateSearchResult {
   const BookSourceCandidateSearchResult({
     required this.items,
@@ -39,6 +41,7 @@ abstract interface class BookSourceLibrary {
     String keyword, {
     required bool Function() cancelled,
     required void Function(String) onStage,
+    SourceCheckMode mode = SourceCheckMode.standard,
   });
   Future<BookSourceImportResult> importSources(String text);
   Future<BookSourceImportResult> importFromUrl(String url);

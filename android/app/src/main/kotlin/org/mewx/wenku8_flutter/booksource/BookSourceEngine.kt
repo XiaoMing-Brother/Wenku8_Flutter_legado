@@ -597,8 +597,9 @@ internal class BookSourceEngine(
         sourceKey: String,
         keyword: String,
         page: Int,
+        draft: Any? = null,
     ): Map<String, Any?> = http.asSearch {
-        val source = requireSource(sourceKey)
+        val source = resolveSource(sourceKey, draft)
         requireTextSource(source)
         val template = source.searchUrl
         if (template.isBlank()) throw IllegalArgumentException("书源没有配置搜索地址")
@@ -909,8 +910,8 @@ internal class BookSourceEngine(
         )
     }
 
-    fun detail(sourceKey: String, bookUrl: String, includeDownloads: Boolean = false, metadata: BookData = BookData()): Map<String, Any?> {
-        val source = requireSource(sourceKey)
+    fun detail(sourceKey: String, bookUrl: String, includeDownloads: Boolean = false, metadata: BookData = BookData(), draft: Any? = null): Map<String, Any?> {
+        val source = resolveSource(sourceKey, draft)
         requireTextSource(source)
         val analyzer = analyzer(source)
         var book = metadata.copy(bookUrl = bookUrl)
@@ -992,8 +993,9 @@ internal class BookSourceEngine(
         bookUrl: String,
         tocUrl: String?,
         metadata: BookData = BookData(),
+        draft: Any? = null,
     ): List<Map<String, Any?>> {
-        val source = requireSource(sourceKey)
+        val source = resolveSource(sourceKey, draft)
         requireTextSource(source)
         if (source.type == 3 && !source.bookInfo.downloadUrls.isNullOrBlank()) {
             val downloads = detail(sourceKey, bookUrl, includeDownloads = true)["downloadUrls"] as List<*>
@@ -1100,8 +1102,9 @@ internal class BookSourceEngine(
         chapterTitle: String?,
         metadata: BookData = BookData(),
         chapterIndex: Int = 0,
+        draft: Any? = null,
     ): String {
-        val source = requireSource(sourceKey)
+        val source = resolveSource(sourceKey, draft)
         requireTextSource(source)
         val analyzer = analyzer(source)
         // Legado 的 book 实体在阅读时保存当前进度章节，正文替换规则常用
@@ -1283,6 +1286,7 @@ internal class BookSourceEngine(
      */
     fun imageAction(
         sourceKey: String,
+        readerAction: String? = null,
         action: String,
         src: String,
         actionKind: String = "",
@@ -1293,7 +1297,13 @@ internal class BookSourceEngine(
         chapterTitle: String = "",
         chapterIndex: Int = 0,
     ): Map<String, Any?> {
-        val script = action.trim()
+        val source = requireSource(sourceKey)
+        val script = when (readerAction) {
+            null -> action.trim()
+            "clickCustomButton", "longClickCustomButton" -> source.content.callBackJs.orEmpty()
+            "pay" -> source.content.payAction.orEmpty()
+            else -> error("不支持的阅读操作")
+        }
         if (script.isEmpty()) return mapOf("url" to "", "title" to "", "message" to "")
         if (script.startsWith("paragraphRule:") || script.startsWith("rule:")) {
             return mapOf(
@@ -1302,7 +1312,6 @@ internal class BookSourceEngine(
                 "message" to "该段评入口需要段落规则，当前版本暂不支持",
             )
         }
-        val source = requireSource(sourceKey)
         val analyzer = analyzer(source)
         val book = BookData(
             name = bookTitle,
@@ -1323,6 +1332,7 @@ internal class BookSourceEngine(
         var openTitle: String? = null
         var toast: String? = null
         var failure: String? = null
+        var paid = false
         // Legado 的 `js` 键通过 evalJS(script, urlNoOption) 执行，
         // result 是不含 `,{...}` 选项的图片地址；click/pclick 则绑定完整 src。
         val resultValue = if (actionKind.equals("js", ignoreCase = true)) {
@@ -1337,6 +1347,8 @@ internal class BookSourceEngine(
                 analyzer = analyzer,
                 content = resultValue,
                 contentSrc = src,
+                readerEvent = readerAction?.takeUnless { it == "pay" },
+                isLongClick = readerAction == "longClickCustomButton",
                 baseUrl = chapterUrl,
                 key = "",
                 page = 1,
@@ -1352,7 +1364,20 @@ internal class BookSourceEngine(
                 onToast = { toast = it },
                 abortAfterOpenUrl = true,
             )
-            js.eval(script, env)
+            val value = js.eval(script, env)
+            if (readerAction != null && openUrl.isNullOrBlank()) {
+                val result = value?.toString().orEmpty()
+                if (result.startsWith("https://") || result.startsWith("http://")) {
+                    openUrl = result
+                } else if (readerAction == "pay" && result.equals("true", ignoreCase = true)) {
+                    paid = true
+                } else if (
+                    toast == null &&
+                    result.lowercase() !in listOf("", "undefined", "null", "true", "false")
+                ) {
+                    toast = result
+                }
+            }
         }
 
         try {
@@ -1366,7 +1391,7 @@ internal class BookSourceEngine(
             "show\\s*(?:(?:Fq|Qm|Qd)\\s*)?(?:Cmt|Comment|FanqieComment)\\s*\\(",
             RegexOption.IGNORE_CASE,
         ).containsMatchIn(script)
-        if (openUrl.isNullOrBlank() && guarded) {
+        if (readerAction == null && openUrl.isNullOrBlank() && guarded) {
             failure = null
             try {
                 execute()
@@ -1375,8 +1400,9 @@ internal class BookSourceEngine(
                 failure = error.message ?: error.javaClass.simpleName
             }
         }
-        if (openUrl.isNullOrBlank() && !toast.isNullOrBlank()) openTitle = toast
+        if (openTitle == null && openUrl.isNullOrBlank() && !toast.isNullOrBlank()) openTitle = toast
         return mapOf(
+            "paid" to paid,
             "url" to openUrl.orEmpty(),
             "html" to openHtml.orEmpty(),
             "title" to openTitle.orEmpty(),
@@ -1410,7 +1436,9 @@ internal class BookSourceEngine(
         val context = replaceRuleContext(
             bookTitle, bookAuthor, origin, chapterUrl, chapterTitle, chapterIndex,
         )
-        return mapOf("text" to applyRuleChain(text, rules, context, origin, chapterUrl))
+        val trace = if (rules.first()["trace"] == true) mutableMapOf<String, Any>() else null
+        val output = applyRuleChain(text, rules, context, origin, chapterUrl, trace)
+        return mapOf("text" to output, "trace" to trace)
     }
 
     /**
@@ -1478,14 +1506,32 @@ internal class BookSourceEngine(
         return ReplaceRuleContext(source, analyzer(source), book, chapter)
     }
 
+    private val replacementPatterns = android.util.LruCache<String, Pattern>(128)
+
+    private class TimedText(
+        private val text: CharSequence,
+        private val deadline: Long,
+    ) : CharSequence {
+        override val length get() = text.length
+        override fun get(index: Int): Char {
+            if (System.nanoTime() - deadline >= 0) throw java.util.concurrent.TimeoutException()
+            return text[index]
+        }
+        override fun subSequence(startIndex: Int, endIndex: Int) =
+            TimedText(text.subSequence(startIndex, endIndex), deadline)
+        override fun toString() = text.toString()
+    }
+
     private fun applyRuleChain(
         text: String,
         rules: List<Map<String, Any?>>,
         context: ReplaceRuleContext,
         origin: String,
         chapterUrl: String,
+        trace: MutableMap<String, Any>? = null,
     ): String {
         var value = text
+        var hits = 0
         for (rule in rules) {
             val pattern = rule["pattern"]?.toString().orEmpty()
             val replacement = rule["replacement"]?.toString().orEmpty()
@@ -1497,16 +1543,32 @@ internal class BookSourceEngine(
                 else -> true
             }
             val timeout = (rule["timeoutMillisecond"] as? Number)?.toLong()
-                ?: 3000L
+                ?.takeIf { it > 0 } ?: 3000L
             try {
                 if (!isRegex) {
+                    if (trace != null) hits += run {
+                        var start = 0
+                        var count = 0
+                        while (true) {
+                            val index = value.indexOf(pattern, start)
+                            if (index < 0) break
+                            count++
+                            start = index + pattern.length
+                        }
+                        count
+                    }
                     value = value.replace(pattern, replacement)
                     continue
                 }
-                val matcher = Pattern.compile(pattern).matcher(value)
+                val deadline = System.nanoTime() + timeout.coerceAtMost(3_600_000L) * 1_000_000L
+                val compiled = replacementPatterns.get(pattern)
+                    ?: Pattern.compile(pattern).also { replacementPatterns.put(pattern, it) }
+                val matcher = compiled.matcher(TimedText(value, deadline))
                 val output = StringBuffer()
                 if (!replacement.startsWith("@js:")) {
                     while (matcher.find()) {
+                        if (System.nanoTime() - deadline >= 0) throw java.util.concurrent.TimeoutException()
+                        hits++
                         matcher.appendReplacement(output, replacement)
                     }
                     matcher.appendTail(output)
@@ -1514,13 +1576,13 @@ internal class BookSourceEngine(
                     continue
                 }
                 val script = replacement.substring(4)
-                val deadline = System.currentTimeMillis() + timeout.coerceAtLeast(1L)
                 var failed = false
                 while (matcher.find()) {
-                    if (System.currentTimeMillis() > deadline) {
+                    if (System.nanoTime() - deadline >= 0) {
                         failed = true
                         break
                     }
+                    hits++
                     val match = matcher.group()
                     val result = try {
                         js.eval(
@@ -1536,6 +1598,7 @@ internal class BookSourceEngine(
                                 chapter = context.chapter,
                                 variables = variables,
                             ),
+                            deadlineNanos = deadline,
                         )
                     } catch (_: Throwable) {
                         failed = true
@@ -1549,13 +1612,18 @@ internal class BookSourceEngine(
                         replaced.replace("\\", "\\\\"),
                     )
                 }
-                if (failed) continue
+                if (failed || System.nanoTime() - deadline >= 0) {
+                    trace?.set("error", if (System.nanoTime() >= deadline) "超时" else "脚本失败")
+                    continue
+                }
                 matcher.appendTail(output)
                 value = output.toString()
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                trace?.set("error", if (error is java.util.concurrent.TimeoutException) "超时" else "执行失败")
                 // 单条规则失败保持当前文本，交给后续规则与阅读器兜底。
             }
         }
+        trace?.set("hits", hits)
         return value
     }
 
@@ -2213,6 +2281,14 @@ internal class BookSourceEngine(
         if (value == null) return contextSpec.copy(option = option)
         if (url.isEmpty()) throw IllegalStateException("书源请求脚本没有返回地址")
         return contextSpec.copy(url = http.resolve(source.key, url), option = option)
+    }
+
+    // 调试草稿只在本次调用中使用，避免并发搜索读到未保存的规则。
+    private fun resolveSource(key: String, draft: Any?): BookSource {
+        if (draft == null) return requireSource(key)
+        val source = BookSource.from(draft)
+        require(source.key == key) { "调试书源地址不一致" }
+        return source
     }
 
     private fun requireSource(key: String): BookSource =

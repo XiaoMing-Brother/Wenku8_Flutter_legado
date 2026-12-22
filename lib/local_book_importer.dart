@@ -467,6 +467,7 @@ class LocalBookImporter extends ChangeNotifier {
         // Its immediate write/failure contract remains unchanged.
         final categories = fromScan ? null : _ImportedCategoryBatch();
         try {
+          documents.pdfMode = organization?.pdfMode ?? 'auto';
           final imported = await importLocalDocuments(
             selections: sources,
             documents: documents,

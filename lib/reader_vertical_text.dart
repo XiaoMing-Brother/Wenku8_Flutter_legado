@@ -1,3 +1,5 @@
+import 'reader_extras.dart';
+import 'reader_rule_paint.dart';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -18,8 +20,7 @@ import 'reader_rich_content.dart';
 class ReaderGlyphCache {
   ReaderGlyphCache({this.capacity = 1024});
   final int capacity;
-  final _painters = <(String, int, double, bool), TextPainter>{};
-  TextStyle? _style;
+  final _painters = <(String, int, double, bool, TextStyle), TextPainter>{};
   int debugShapeCount = 0;
 
   TextPainter painter(
@@ -40,11 +41,7 @@ class ReaderGlyphCache {
     double opacity,
     bool ruby,
   ) {
-    if (_style != style) {
-      clear();
-      _style = style;
-    }
-    final key = (text, emphasis, opacity, ruby);
+    final key = (text, emphasis, opacity, ruby, style);
     final cached = _painters.remove(key);
     if (cached != null) {
       _painters[key] = cached;
@@ -81,7 +78,6 @@ class ReaderGlyphCache {
       painter.dispose();
     }
     _painters.clear();
-    _style = null;
   }
 
   void dispose() => clear();
@@ -128,7 +124,8 @@ class ReaderVerticalText extends LeafRenderObjectWidget {
         underlines,
         DefaultSelectionStyle.of(context).selectionColor,
         annotations,
-        Theme.of(context).brightness == Brightness.dark,
+        ReaderRulesScope.nightOf(context),
+        ReaderRulesScope.of(context),
       );
   @override
   void updateRenderObject(
@@ -149,7 +146,8 @@ class ReaderVerticalText extends LeafRenderObjectWidget {
     underlines,
     DefaultSelectionStyle.of(context).selectionColor,
     annotations,
-    Theme.of(context).brightness == Brightness.dark,
+    ReaderRulesScope.nightOf(context),
+    ReaderRulesScope.of(context),
   );
 }
 
@@ -182,15 +180,24 @@ class RenderReaderVerticalText extends RenderBox
     this._selectionColor,
     this._annotations,
     this._annotationsDark = false,
+    this._rules = const [],
   ]) {
     registrar = owner;
     _cache = glyphCache ?? ReaderGlyphCache();
     _ownsCache = glyphCache == null;
+    _ruleImages.addListener(_onRuleImagesChanged);
+    _ruleFonts.addListener(_onRuleFontsChanged);
+    _requestRuleImages();
+    _requestRuleFonts();
     _setMotion(motion);
     _setTurn(turn);
     if (turn != null) _warmGlyphs();
     _refreshSpeechBands();
   }
+  List<ReaderHighlightRule> _rules;
+  List<RuleHit>? _hits;
+  final ReaderRuleImageCache _ruleImages = ReaderRuleImageCache.instance;
+  final ReaderRuleFontCache _ruleFonts = ReaderRuleFontCache.instance;
   ReaderLeaf _page;
   TextStyle _style;
   Color _color;
@@ -224,6 +231,82 @@ class RenderReaderVerticalText extends RenderBox
         ),
       ),
     );
+  }
+
+  List<({Rect rect, ReaderHighlightRule rule})> _ruleBands(
+    Iterable<ReaderVerticalGlyph> glyphs, {
+    required bool background,
+  }) {
+    final hits = _hits ??= readerRuleHits(_page.text, _rules);
+    final bands = <({Rect rect, ReaderHighlightRule rule})>[];
+    for (final hit in hits) {
+      if (background
+          ? !hit.rule.paintsBackground
+          : !hit.rule.paintsUnderline) {
+        continue;
+      }
+      final columns = <double, List<ReaderVerticalGlyph>>{};
+      for (final glyph in glyphs) {
+        if (glyph.start >= hit.end || glyph.end <= hit.start) continue;
+        (columns[glyph.rect.center.dx] ??= []).add(glyph);
+      }
+      for (final column in columns.values) {
+        if (background) {
+          var bounds = column.first.rect.inflate(.5);
+          for (final glyph in column.skip(1)) {
+            bounds = bounds.expandToInclude(glyph.rect.inflate(.5));
+          }
+          bands.add((rect: bounds, rule: hit.rule));
+          continue;
+        }
+        // 用户自己划了线的字让自动线让位；同列里断开成独立一段，
+        // 别把中间让位的那几个字也连进下划线里。
+        Rect? run;
+        for (final glyph in column) {
+          final bounds = glyph.rect.inflate(.5);
+          if (_isUnderlined(glyph)) {
+            if (run != null) bands.add((rect: run, rule: hit.rule));
+            run = null;
+            continue;
+          }
+          run = run?.expandToInclude(bounds) ?? bounds;
+        }
+        if (run != null) bands.add((rect: run, rule: hit.rule));
+      }
+    }
+    return bands;
+  }
+
+  void _paintRuleBackgrounds(
+    Canvas canvas,
+    Iterable<ReaderVerticalGlyph> glyphs,
+  ) {
+    for (final band in _ruleBands(glyphs, background: true)) {
+      paintReaderRuleBackgrounds(
+        canvas,
+        [band.rect],
+        band.rule,
+        night: _annotationsDark,
+        image: _ruleImages.image(band.rule.bgImage),
+        vertical: true,
+      );
+    }
+  }
+
+  void _paintRuleUnderlines(
+    Canvas canvas,
+    Iterable<ReaderVerticalGlyph> glyphs,
+  ) {
+    for (final band in _ruleBands(glyphs, background: false)) {
+      paintReaderRuleUnderlines(
+        canvas,
+        [band.rect],
+        band.rule,
+        night: _annotationsDark,
+        fallback: _style.color ?? Colors.grey,
+        vertical: true,
+      );
+    }
   }
 
   void _refreshSpeechBands() {
@@ -511,6 +594,7 @@ class RenderReaderVerticalText extends RenderBox
     Color? selectionColor,
     List<ReaderAnnotationRange>? annotations,
     bool annotationsDark = false,
+    List<ReaderHighlightRule> rules = const [],
   ]) {
     final motionChanged = motion != _motion;
     final turnChanged = turn != _turn;
@@ -527,7 +611,9 @@ class RenderReaderVerticalText extends RenderBox
       _cache = glyphCache ?? ReaderGlyphCache();
       _ownsCache = glyphCache == null;
     }
+    if (!identical(page, _page) || rules != _rules) _hits = null;
     final pixelsChanged =
+        rules != _rules ||
         !identical(page, _page) ||
         style != _style ||
         color != _color ||
@@ -561,9 +647,36 @@ class RenderReaderVerticalText extends RenderBox
     _underlines = underlines;
     _annotations = annotations;
     _annotationsDark = annotationsDark;
+    _rules = rules;
+    _requestRuleImages();
+    _requestRuleFonts();
     if (pixelsChanged) _clearPictures();
     if (_turn != null && changed) _warmGlyphs();
     if (changed) markNeedsPaint();
+  }
+
+  void _requestRuleImages() {
+    for (final rule in _rules) {
+      _ruleImages.request(rule.bgImage);
+    }
+  }
+
+  void _requestRuleFonts() {
+    for (final rule in _rules) {
+      if (rule.fontPath case final path? when path.trim().isNotEmpty) {
+        _ruleFonts.ensurePath(path);
+      }
+    }
+  }
+
+  void _onRuleImagesChanged() {
+    _clearPictures();
+    markNeedsPaint();
+  }
+
+  void _onRuleFontsChanged() {
+    _clearPictures();
+    markNeedsPaint();
   }
 
   @override
@@ -659,12 +772,14 @@ class RenderReaderVerticalText extends RenderBox
         canvas.translate(displacement.dx, displacement.dy);
         canvas.drawPicture(
           _picture(column, 0, (target) {
+            _paintRuleBackgrounds(target, column);
             final band = _speechBands[column.first.rect.center.dx];
             if (band != null) _speechStyle.paint(target, band, vertical: true);
             for (final glyph in column) {
               paintCurrent(target, glyph);
             }
             _paintOutlines(target, column);
+            _paintRuleUnderlines(target, column);
           }),
         );
         canvas.restore();
@@ -686,6 +801,7 @@ class RenderReaderVerticalText extends RenderBox
         canvas.clipRect(Rect.fromLTRB(0, 0, size.width, column.bounds.bottom));
         canvas.drawPicture(
           _picture(column, 0, (target) {
+            _paintRuleBackgrounds(target, column.stable);
             for (final band in _speechBands.entries) {
               if (band.key >= column.bounds.left &&
                   band.key < column.bounds.right) {
@@ -696,6 +812,7 @@ class RenderReaderVerticalText extends RenderBox
               paintCurrent(target, glyph);
             }
             _paintOutlines(target, column.stable);
+            _paintRuleUnderlines(target, column.stable);
           }),
         );
         canvas.save();
@@ -703,10 +820,12 @@ class RenderReaderVerticalText extends RenderBox
         canvas.translate(0, 10 * (1 - progress));
         canvas.drawPicture(
           _picture(column, 1, (target) {
+            _paintRuleBackgrounds(target, column.current);
             for (final glyph in column.current) {
               paintCurrent(target, glyph);
             }
             _paintOutlines(target, column.current);
+            _paintRuleUnderlines(target, column.current);
           }),
         );
         canvas.restore();
@@ -717,6 +836,7 @@ class RenderReaderVerticalText extends RenderBox
         canvas.translate(0, -4 * progress);
         canvas.drawPicture(
           _picture(column, 2, (target) {
+            _paintRuleBackgrounds(target, column.previous);
             for (final band in _previousSpeechBands.entries) {
               if (band.key >= column.bounds.left &&
                   band.key < column.bounds.right) {
@@ -727,6 +847,7 @@ class RenderReaderVerticalText extends RenderBox
               _paintGlyph(target, glyph, glyph.rect);
             }
             _paintOutlines(target, column.previous);
+            _paintRuleUnderlines(target, column.previous);
           }),
         );
         canvas.restore();
@@ -735,6 +856,7 @@ class RenderReaderVerticalText extends RenderBox
     } else {
       canvas.drawPicture(
         _picture(_page, 0, (target) {
+          _paintRuleBackgrounds(target, _page.glyphs);
           for (final band in _speechBands.values) {
             _speechStyle.paint(target, band, vertical: true);
           }
@@ -742,6 +864,7 @@ class RenderReaderVerticalText extends RenderBox
             paintCurrent(target, glyph);
           }
           _paintOutlines(target, _page.glyphs);
+          _paintRuleUnderlines(target, _page.glyphs);
         }),
       );
     }
@@ -770,6 +893,18 @@ class RenderReaderVerticalText extends RenderBox
       debugGlyphPaintCalls++;
       return true;
     }());
+    final hits = _hits ??= readerRuleHits(_page.text, _rules);
+    final rule = hits
+        .where((hit) => hit.start < glyph.end && hit.end > glyph.start)
+        .firstOrNull
+        ?.rule;
+    final automatic = rule == null
+        ? null
+        : readerRuleRenderStyle(
+            rule,
+            _annotationsDark,
+            paintAdvanced: true,
+          ).copyWith(fontSize: rect.width);
     final mark = _mark(glyph, ReaderMarkStyle.highlight);
     if (mark != null) {
       canvas.drawRRect(
@@ -784,7 +919,7 @@ class RenderReaderVerticalText extends RenderBox
     }
     final painter = _cache.painter(
       glyph.text,
-      _style,
+      automatic == null ? _style : _style.merge(automatic),
       emphasis: glyph.emphasis,
       opacity: glyph.opacity,
     );
@@ -992,6 +1127,8 @@ class RenderReaderVerticalText extends RenderBox
   @override
   void dispose() {
     registrar = null;
+    _ruleImages.removeListener(_onRuleImagesChanged);
+    _ruleFonts.removeListener(_onRuleFontsChanged);
     _clearPictures();
     _turn?.animation.removeListener(markNeedsPaint);
     _motion?.animation.removeListener(markNeedsPaint);

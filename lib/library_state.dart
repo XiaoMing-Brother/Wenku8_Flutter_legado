@@ -871,10 +871,21 @@ class LibraryState extends ChangeNotifier {
   bool _disposed = false;
   bool _historyNotificationQueued = false;
 
+  bool showWelcome = false;
+
+  Future<void> dismissWelcome() async {
+    showWelcome = false;
+    await _prefs.setBool('welcomeSeen.v1', true);
+  }
+
   static Future<LibraryState> load() async {
     final prefs = await SharedPreferences.getInstance();
     await recoverLibraryRestore(prefs);
-    final state = LibraryState(prefs);
+    final state = LibraryState(prefs)
+      ..showWelcome = !prefs.containsKey('welcomeSeen.v1') &&
+          !prefs.containsKey('readerPreferences') &&
+          !prefs.containsKey('shelf') &&
+          !prefs.containsKey('history');
     final storedShelf = prefs.get('shelf');
     if (_preferenceStrings(
       storedShelf,
@@ -2790,9 +2801,9 @@ class LibraryState extends ChangeNotifier {
       return replacePendingShelfBook(pending, novel);
     }
     final onShelf = _shelf.contains(pending.id);
-    final group = onShelf
-        ? organization.groupOf(pending.id)
-        : LocalLibraryPreferences.unfiled;
+    final groups = onShelf
+        ? organization.groupsOf(pending.id)
+        : const {LocalLibraryPreferences.unfiled};
     await _queuePositionWrite(() async {
       final record = encodePendingBooks(
         _pendingBooks.values.where((book) => book.id != pending.id),
@@ -2884,9 +2895,12 @@ class LibraryState extends ChangeNotifier {
       _historyChanged();
       if (!_disposed) notifyListeners();
     });
-    if (group != LocalLibraryPreferences.unfiled) {
+    if (!groups.contains(LocalLibraryPreferences.unfiled)) {
       try {
-        await organization.assign(novel.id, group);
+        await organization.assignGroups({
+          novel.id: groups,
+          pending.id: const {LocalLibraryPreferences.unfiled},
+        });
       } on Object {
         // The book is already readable; a failed category copy is recoverable
         // from the shelf menu.

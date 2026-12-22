@@ -8,6 +8,8 @@ import 'package:tategaki/tategaki.dart'
 import 'reader_content.dart';
 import 'reader_text.dart';
 import 'reader_preferences.dart';
+import 'reader_extras.dart';
+import 'reader_rule_paint.dart';
 import 'local_image_layout.dart';
 import 'reader_rich_content.dart';
 
@@ -206,15 +208,20 @@ class _VerticalMetrics {
     this.offsets,
     this.advances,
     this.rotations,
+    this.fonts,
     this.annotations,
+    this.linePadsTop,
+    this.linePadsBottom,
   );
   final List<String> clusters;
   final Uint32List offsets;
   // Repeated glyphs share their boxed advances/rotations from the metric map.
   // Tight reference lists are smaller than duplicating a double per position
   // on pointer-compressed Android runtimes, and retain the same exact values.
-  final List<double> advances, rotations;
+  final List<double> advances, rotations, fonts;
   final ReaderRichParagraphIndex? annotations;
+  // 竖排里的「行」是列：命中行行距记在字上，排版时按列取最大值。
+  final List<double> linePadsTop, linePadsBottom;
 }
 
 class _VerticalColumn {
@@ -269,7 +276,7 @@ class _ReaderVerticalPageCache {
             rect: Rect.fromLTWH(
               column.left,
               y,
-              column.font,
+              metrics.fonts[c],
               metrics.advances[c],
             ),
             rotation: metrics.rotations[c],
@@ -301,7 +308,8 @@ class _ReaderVerticalPageCache {
 class _ReaderMeasurements {
   final horizontal = <int, _HorizontalMetrics>{};
   final vertical = <int, _VerticalMetrics>{};
-  final glyphs = <(String, int), ({double advance, double rotation})>{};
+  final glyphs =
+      <(String, int, double, int), ({double advance, double rotation})>{};
   final complexGraphemes = <String, String>{};
 }
 
@@ -356,6 +364,49 @@ int _paragraphBreak(
 
 /// Actual line/glyph boundaries, not viewport-sized scroll jumps. Only the
 /// current chapter is measured, yielding between bounded chunks of work.
+List<InlineSpan> _paragraphSpansForRules(
+  String text,
+  ReaderRichParagraph format,
+  List<ReaderHighlightRule> rules,
+  double inlineFont,
+  double baseFont,
+  double baseLineHeight,
+  bool night,
+) {
+  if (rules.isEmpty) return format.spans(text, fontSize: inlineFont);
+  final hits = readerRuleHits(text, rules);
+  if (!hits.any((hit) => hit.rule.affectsLayout)) {
+    return format.spans(text, fontSize: inlineFont);
+  }
+  final points = readerRuleBoundaries(text, hits).toList()..sort();
+  final spans = <InlineSpan>[];
+  for (var i = 0; i + 1 < points.length; i++) {
+    final start = points[i], end = points[i + 1];
+    if (end <= start) continue;
+    final hit = readerRuleAt(hits, start, end);
+    final spacing = readerRuleLetterSpacingAfter(text, hits, start, end);
+    var style = hit == null
+        ? const TextStyle()
+        : readerRuleRenderStyle(
+            hit.rule,
+            night,
+            baseFontSize: baseFont,
+            baseLineHeight: baseLineHeight,
+            paintAdvanced: false,
+          );
+    if (spacing != 0) style = style.copyWith(letterSpacing: spacing);
+    spans.add(
+      TextSpan(
+        style: style == const TextStyle() ? null : style,
+        children: format
+            .slice(start, end)
+            .spans(text.substring(start, end), fontSize: inlineFont),
+      ),
+    );
+  }
+  return spans;
+}
+
 Future<ReaderPagination?> paginateReader({
   required ReaderContent content,
   required Size size,
@@ -363,12 +414,19 @@ Future<ReaderPagination?> paginateReader({
   required ReaderPreferences preferences,
   required TextScaler scaler,
   required bool Function() current,
+  List<ReaderHighlightRule> rules = const [],
+  bool ruleNight = false,
   ReaderTextAnchor? pageBreak,
   ReaderTextLayoutCache? cache,
   Map<String, Size> localImageSizes = const {},
   /// 首页顶部预留给章节标题的高度（仅首页生效，后续页从 0 开始）。
   double firstPageInset = 0,
 }) async {
+  if (!current()) return null;
+  if (rules.isNotEmpty) {
+    await ReaderRuleFontCache.instance.ensure(rules);
+    if (!current()) return null;
+  }
   final pages = <ReaderLeaf>[];
   var fragments = <ReaderPageFragment>[];
   var columns = <_VerticalColumn>[];
@@ -394,7 +452,22 @@ Future<ReaderPagination?> paginateReader({
       ? _ReaderVerticalPageCache()
       : null;
   final font = scaler.scale(style.fontSize ?? 19);
-  final columnWidth = font * (style.height ?? 1.72);
+  final baseFont = style.fontSize ?? 19;
+  final columnWidth = rules.any((rule) => rule.enabled && rule.fontSizeOffset > 0)
+      ? math.max(
+          font,
+          scaler.scale(
+            baseFont +
+                rules
+                    .where(
+                      (rule) => rule.enabled && rule.fontSizeOffset > 0,
+                    )
+                    .map((rule) => rule.fontSizeOffset)
+                    .reduce(math.max),
+          ),
+        ) *
+          (style.height ?? 1.72)
+      : font * (style.height ?? 1.72);
   final verticalStyle = style.copyWith(
     fontSize: font,
     height: 1,
@@ -414,6 +487,7 @@ Future<ReaderPagination?> paginateReader({
         vertical ? null : preferences.justify,
         vertical ? preferences.letterSpacing : null,
         scaler.scale(style.fontSize ?? 19),
+        rules,
       )) ??
       _ReaderMeasurements();
   final glyphMetrics = measured.glyphs;
@@ -581,7 +655,15 @@ Future<ReaderPagination?> paginateReader({
           if (cache != null) cache.paragraphMeasurements++;
           final paragraphStyle = format.textStyle(style);
           final span = readerParagraphSpan(
-            children: format.spans(text, fontSize: font),
+            children: _paragraphSpansForRules(
+              text,
+              format,
+              rules,
+              font,
+              style.fontSize ?? 19,
+              style.height ?? 1.72,
+              ruleNight,
+            ),
             style: paragraphStyle,
             indent: indentCount,
           );
@@ -720,6 +802,7 @@ Future<ReaderPagination?> paginateReader({
             : math.max(columnWidth, font * 1.6);
         if (metrics == null) {
           if (cache != null) cache.paragraphMeasurements++;
+          final hits = readerRuleHits(text, rules);
           // Simple characters already use the runtime's single-character
           // strings. Share only complex graphemes, within this layout cache.
           final clusters = text.characters
@@ -735,29 +818,69 @@ Future<ReaderPagination?> paginateReader({
           final offsets = Uint32List(clusters.length + 1);
           final advances = List<double>.filled(clusters.length, 0);
           final rotations = List<double>.filled(clusters.length, 0);
+          final fonts = List<double>.filled(clusters.length, font);
           final annotations =
               format.emphasis.isEmpty &&
                   format.ruby.isEmpty &&
                   format.references.isEmpty
               ? null
-              : ReaderRichParagraphIndex(format);          painter.textScaler = TextScaler.noScaling;
+              : ReaderRichParagraphIndex(format);
+          painter.textScaler = TextScaler.noScaling;
+          // 匹配按规则优先级排列，逆序填充使先命中的字号优先。
+          final fontHits = hits.any((hit) => hit.rule.fontSizeOffset != 0)
+              ? Uint16List(text.length)
+              : null;
+          if (fontHits != null) {
+            for (var i = hits.length - 1; i >= 0; i--) {
+              final hit = hits[i];
+              if (hit.rule.fontSizeOffset != 0) {
+                fontHits.fillRange(hit.start, hit.end, i + 1);
+              }
+            }
+          }
           var c = 0;
           for (final cluster in clusters) {
             offsets[c + 1] = offsets[c] + cluster.length;
+            final hitIndex = fontHits?[offsets[c]] ?? 0;
+            final hit = hitIndex == 0 ? null : hits[hitIndex - 1];
+            final effectiveFont = hit == null
+                ? font
+                : math.max(
+                    1.0,
+                    scaler.scale(
+                      baseFont + hit.rule.fontSizeOffset,
+                    ),
+                  );
+            fonts[c] = effectiveFont;
             // 竖排里的行内图沿列方向占位：高度取自与横排同一个尺寸函数，
             // 只是把图片高度当作这一「字」的步进。
             if (cluster == readerInlineImagePlaceholder) {
               final image = format.inlineImageAt(offsets[c]);
               final size = image == null
                   ? null
-                  : readerInlineImageSize(image, font);
-              advances[c] = (size?.height ?? font) + 1;
+                  : readerInlineImageSize(image, effectiveFont);
+              advances[c] = (size?.height ?? effectiveFont) + 1;
               rotations[c] = 0;
               c++;
               continue;
             }
             final emphasis = annotations?.emphasisAt(offsets[c]) ?? 0;
-            final metric = glyphMetrics.putIfAbsent((cluster, emphasis), () {
+            final visual = hit == null
+                ? null
+                : readerRuleRenderStyle(
+                    hit.rule,
+                    ruleNight,
+                    paintAdvanced: false,
+                  );
+            final styleKey =
+                (visual?.fontWeight?.value ?? 400) * 10 +
+                (visual?.fontStyle == FontStyle.italic ? 1 : 0);
+            final metric = glyphMetrics.putIfAbsent((
+              cluster,
+              emphasis,
+              effectiveFont,
+              styleKey,
+            ), () {
               final display = _verticalCluster(cluster);
               final rotation = RotationRules.getRotationAngle(
                 display,
@@ -767,13 +890,22 @@ Future<ReaderPagination?> paginateReader({
               if (rotation == 0) {
                 return (
                   advance:
-                      font + 1 + scaler.scale(preferences.letterSpacing - .1),
+                      effectiveFont +
+                      1 +
+                      scaler.scale(preferences.letterSpacing - .1),
                   rotation: rotation,
                 );
               }
               painter.text = TextSpan(
                 text: display,
-                style: ReaderRichParagraph.emphasized(verticalStyle, emphasis),
+                style: ReaderRichParagraph.emphasized(
+                  verticalStyle.copyWith(
+                    fontSize: effectiveFont,
+                    fontWeight: visual?.fontWeight ?? verticalStyle.fontWeight,
+                    fontStyle: visual?.fontStyle ?? verticalStyle.fontStyle,
+                  ),
+                  emphasis,
+                ),
               );
               painter.layout();
               return (
@@ -793,25 +925,67 @@ Future<ReaderPagination?> paginateReader({
               clock.reset();
             }
           }
+          int boundary(int offset) {
+            var low = 0, high = offsets.length - 1;
+            while (low < high) {
+              final middle = (low + high) ~/ 2;
+              if (offsets[middle] < offset) {
+                low = middle + 1;
+              } else {
+                high = middle;
+              }
+            }
+            return offsets[low] == offset ? low : -1;
+          }
+
+          final linePadsTop = List<double>.filled(clusters.length, 0);
+          final linePadsBottom = List<double>.filled(clusters.length, 0);
+          for (final hit in hits) {
+            final before = scaler.scale(hit.rule.letterSpacingBefore);
+            final after = scaler.scale(hit.rule.letterSpacingAfter);
+            if (before > 0) {
+              final at = boundary(hit.start);
+              final target = math.max(0, at - 1);
+              if (target < advances.length) advances[target] += before;
+            }
+            if (after > 0) {
+              final at = boundary(hit.end);
+              final target = math.max(0, at - 1);
+              if (target < advances.length) advances[target] += after;
+            }
+            final top = scaler.scale(hit.rule.lineSpacingTop);
+            final bottom = scaler.scale(hit.rule.lineSpacingBottom);
+            if (top > 0 || bottom > 0) {
+              final from = math.max(0, boundary(hit.start));
+              final to = math.min(
+                clusters.length,
+                math.max(0, boundary(hit.end)),
+              );
+              for (var c = from; c < to; c++) {
+                if (top > linePadsTop[c]) linePadsTop[c] = top;
+                if (bottom > linePadsBottom[c]) linePadsBottom[c] = bottom;
+              }
+            }
+          }
           metrics = measured.vertical[index] = _VerticalMetrics(
             clusters,
             offsets,
             advances,
             rotations,
+            fonts,
             annotations,
+            linePadsTop,
+            linePadsBottom,
           );
         }
         final clusters = metrics.clusters, offsets = metrics.offsets;
-        final advances = metrics.advances;
+        final advances = metrics.advances, fonts = metrics.fonts;
         var first = 0;
         final breakCluster = pageBreak?.paragraph == index
             ? offsets.indexOf(pageBreak!.offset)
             : -1;
         while (first < clusters.length) {
           if (first == breakCluster) flush();
-          if (right < paragraphColumnWidth - .1 && fragments.isNotEmpty) {
-            flush();
-          }
           final indent = first == 0 && preferences.indent && format.allowsIndent
               ? font * preferences.indentCount
               : 0.0;
@@ -840,6 +1014,20 @@ Future<ReaderPagination?> paginateReader({
             }
             end = adjusted;
           }
+          // 竖排的行是列：lineSpacingTop/Bottom 作用于列与列之间，同列里被
+          // 多条规则命中时取留得最多的那条，不逐字累加。
+          var linePadTop = 0.0, linePadBottom = 0.0;
+          for (var c = first; c < end; c++) {
+            if (metrics.linePadsTop[c] > linePadTop) {
+              linePadTop = metrics.linePadsTop[c];
+            }
+            if (metrics.linePadsBottom[c] > linePadBottom) {
+              linePadBottom = metrics.linePadsBottom[c];
+            }
+          }
+          final width = math.min(paragraphColumnWidth, size.width);
+          final slot = width + linePadTop + linePadBottom;
+          if (right < slot - .1 && fragments.isNotEmpty) flush();
           final sourceStart = offsets[first], sourceEnd = offsets[end];
           if (previousParagraph != -1 && previousParagraph != index) {
             pageText.write('\n\n');
@@ -847,8 +1035,11 @@ Future<ReaderPagination?> paginateReader({
           final pageStart = pageText.length;
           pageText.write(text.substring(sourceStart, sourceEnd));
           previousParagraph = index;
-          final width = math.min(paragraphColumnWidth, size.width);
-          final left = right - width;
+          final viewLeft = right - slot;
+          final left = viewLeft + linePadBottom;
+          final columnFont = fonts
+              .getRange(first, end)
+              .fold<double>(font, math.max);
           final used = advances
               .getRange(first, end)
               .fold(0.0, (sum, value) => sum + value);
@@ -883,9 +1074,12 @@ Future<ReaderPagination?> paginateReader({
               pageStart: pageStart,
               left:
                   left +
-                  (width - font - (format.ruby.isEmpty ? 0 : font * .52)) / 2,
+                  (width -
+                          columnFont -
+                          (format.ruby.isEmpty ? 0 : columnFont * .52)) /
+                      2,
               indent: indent + alignmentOffset,
-              font: font,
+              font: columnFont,
               extra: extra,
               format: format,
             ),
@@ -896,10 +1090,10 @@ Future<ReaderPagination?> paginateReader({
               start: sourceStart,
               end: sourceEnd,
               text: text.substring(sourceStart, sourceEnd),
-              rect: Rect.fromLTWH(left, 0, width, glyphY - extra),
+              rect: Rect.fromLTWH(viewLeft, 0, slot, glyphY - extra),
             ),
           );
-          right -= width;
+          right -= slot;
           first = end;
           if (clock.elapsedMilliseconds >= 4) {
             await Future<void>.delayed(Duration.zero);

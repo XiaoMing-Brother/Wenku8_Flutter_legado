@@ -393,6 +393,37 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     if (_busy) return;
     final uri = source.uri;
     if (uri == null) return;
+    if (source.singleUrl) {
+      final target = source.singleUrlTarget;
+      if (target == null) {
+        _feedback('订阅源地址无效');
+        return;
+      }
+      await pushNovelPage<void>(
+        context,
+        _SubscriptionWebPage(
+          source: source,
+          uri: target,
+          reduceMotion: widget.reduceMotion,
+        ),
+        reduceMotion: widget.reduceMotion,
+      );
+      return;
+    }
+    final startHtml = '${source.raw['startHtml'] ?? ''}';
+    if (startHtml.trimLeft().startsWith('<')) {
+      await pushNovelPage<void>(
+        context,
+        _SubscriptionWebPage(
+          source: source,
+          uri: uri,
+          startHtml: startHtml,
+          reduceMotion: widget.reduceMotion,
+        ),
+        reduceMotion: widget.reduceMotion,
+      );
+      return;
+    }
     final categories = await _loadCategories(source);
     if (!mounted) return;
     var requestUrl = source.address;
@@ -1270,6 +1301,301 @@ enum _SubscriptionFilter {
 
   const _SubscriptionFilter(this.label);
   final String label;
+}
+
+/// Legado 的整页订阅源（singleUrl）和带 startHtml 的起始页：直接用网页视图打开，
+/// 和 Legado 一样不解析文章列表。
+class _SubscriptionWebPage extends StatefulWidget {
+  const _SubscriptionWebPage({
+    required this.source,
+    required this.uri,
+    this.startHtml,
+    required this.reduceMotion,
+  });
+
+  final SubscriptionSource source;
+  final Uri uri;
+  final String? startHtml;
+  final bool reduceMotion;
+
+  @override
+  State<_SubscriptionWebPage> createState() => _SubscriptionWebPageState();
+}
+
+class _SubscriptionWebPageState extends State<_SubscriptionWebPage> {
+  InAppWebViewController? _controller;
+  bool _loading = true;
+  bool _firstLoad = true;
+  bool _canGoBack = false;
+  String? _error;
+
+  Map<String, String> get _requestHeaders {
+    final raw = widget.source.raw['header'];
+    Object? decoded = raw;
+    if (raw is String && raw.trim().isNotEmpty) {
+      try {
+        decoded = jsonDecode(raw);
+      } on FormatException {
+        decoded = null;
+      }
+    }
+    if (decoded is! Map) return const {};
+    return {
+      for (final entry in decoded.entries)
+        if (entry.value is String && '${entry.value}'.trim().isNotEmpty)
+          '${entry.key}': '${entry.value}',
+    };
+  }
+
+  String? get _userAgent {
+    for (final entry in _requestHeaders.entries) {
+      if (entry.key.toLowerCase() == 'user-agent') return entry.value;
+    }
+    return null;
+  }
+
+  String get _startStyle {
+    final startStyle = '${widget.source.raw['startStyle'] ?? ''}';
+    if (startStyle.trim().isNotEmpty) return startStyle;
+    return '${widget.source.raw['style'] ?? ''}'.trim();
+  }
+
+  bool get _loadWithBaseUrl =>
+      '${widget.source.raw['loadWithBaseUrl'] ?? ''}'.trim().toLowerCase() !=
+      'false';
+
+  InAppWebViewInitialData _startData() {
+    var html = widget.startHtml ?? '';
+    final startJs = '${widget.source.raw['startJs'] ?? ''}'.trim();
+    if (startJs.isNotEmpty) {
+      final script = '<script>$startJs</script>';
+      final end = html.toLowerCase().lastIndexOf('</body>');
+      html = end >= 0
+          ? html.replaceRange(end, end, script)
+          : '$html$script';
+    }
+    final style = _startStyle;
+    if (style.isNotEmpty) html = '<style>$style</style>$html';
+    return InAppWebViewInitialData(
+      data: html,
+      mimeType: 'text/html',
+      encoding: 'utf-8',
+      baseUrl: WebUri(_loadWithBaseUrl ? widget.uri.toString() : 'about:blank'),
+    );
+  }
+
+  Future<void> _goBack() async {
+    final controller = _controller;
+    if (controller != null && await controller.canGoBack()) {
+      await controller.goBack();
+      return;
+    }
+    if (mounted) Navigator.maybePop(context);
+  }
+
+  Future<void> _reload() async {
+    final controller = _controller;
+    if (controller == null) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    await controller.reload();
+  }
+
+  Future<void> _openExternal() async {
+    final current = (await _controller?.getUrl())?.toString() ?? '';
+    final target = subscriptionUri(current) ?? widget.uri;
+    if (await launchUrl(target, mode: LaunchMode.externalApplication)) return;
+    if (mounted) {
+      showNovelFeedback(
+        context,
+        '打开浏览器失败',
+        reduceMotion: widget.reduceMotion,
+      );
+    }
+  }
+
+  Future<void> _syncHistory(InAppWebViewController controller) async {
+    final canGoBack = await controller.canGoBack();
+    if (!mounted || canGoBack == _canGoBack) return;
+    setState(() => _canGoBack = canGoBack);
+  }
+
+  Widget _menu() => GlassMenuAnchor(
+    child: Builder(
+      builder: (anchor) => GlassIconButton(
+        icon: CupertinoIcons.ellipsis,
+        label: '订阅页面菜单',
+        onPressed: () async {
+          final action = await showGlassMenu<String>(
+            context: anchor,
+            reduceMotion: widget.reduceMotion,
+            builder: (menu) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                GlassMenuItem(
+                  label: '刷新页面',
+                  icon: CupertinoIcons.arrow_clockwise,
+                  order: 1,
+                  onPressed: () => Navigator.pop(menu, 'refresh'),
+                ),
+                GlassMenuItem(
+                  label: '在浏览器中打开',
+                  icon: CupertinoIcons.arrow_up_right,
+                  order: 2,
+                  onPressed: () => Navigator.pop(menu, 'external'),
+                ),
+              ],
+            ),
+          );
+          if (!mounted || action == null) return;
+          switch (action) {
+            case 'refresh':
+              await _reload();
+            case 'external':
+              await _openExternal();
+          }
+        },
+      ),
+    ),
+  );
+
+  InAppWebViewSettings get _settings => InAppWebViewSettings(
+    javaScriptEnabled: true,
+    domStorageEnabled: true,
+    databaseEnabled: true,
+    thirdPartyCookiesEnabled: true,
+    mediaPlaybackRequiresUserGesture: false,
+    useShouldOverrideUrlLoading: true,
+    supportMultipleWindows: true,
+    javaScriptCanOpenWindowsAutomatically: false,
+    allowFileAccess: false,
+    allowContentAccess: false,
+    mixedContentMode: MixedContentMode.MIXED_CONTENT_COMPATIBILITY_MODE,
+    builtInZoomControls: true,
+    displayZoomControls: false,
+    userAgent: _userAgent,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final windowPadding = MediaQuery.paddingOf(context);
+    final injectJs = '${widget.source.raw['injectJs'] ?? ''}'.trim();
+    return PopScope(
+      canPop: !_canGoBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_goBack());
+      },
+      child: ArchiveFeaturePage(
+        title: widget.source.title,
+        code: 'SUBSCRIPTIONS / PAGE',
+        onBack: _canGoBack ? () => unawaited(_goBack()) : null,
+        actions: [_menu()],
+        child: Padding(
+          padding: EdgeInsets.only(
+            top: windowPadding.top + FrostedHeader.toolbarHeight,
+            bottom: windowPadding.bottom,
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              InAppWebView(
+                initialUrlRequest: widget.startHtml == null
+                    ? URLRequest(
+                        url: WebUri(widget.uri.toString()),
+                        headers: _requestHeaders,
+                      )
+                    : null,
+                initialData: widget.startHtml == null ? null : _startData(),
+                initialSettings: _settings,
+                onWebViewCreated: (controller) => _controller = controller,
+                onLoadStart: (controller, url) {
+                  if (mounted) {
+                    setState(() {
+                      _loading = true;
+                      _error = null;
+                    });
+                  }
+                },
+                onLoadStop: (controller, url) async {
+                  if (!mounted) return;
+                  setState(() {
+                    _loading = false;
+                    _firstLoad = false;
+                    _error = null;
+                  });
+                  await _syncHistory(controller);
+                  if (injectJs.isEmpty) return;
+                  try {
+                    await controller.evaluateJavascript(source: injectJs);
+                  } on Object {
+                    // 注入脚本只增强页面交互，失败不影响页面本身。
+                  }
+                },
+                onUpdateVisitedHistory: (controller, url, isReload) {
+                  unawaited(_syncHistory(controller));
+                },
+                onReceivedError: (controller, request, error) {
+                  if (request.isForMainFrame == false) return;
+                  if (!mounted) return;
+                  setState(() {
+                    _loading = false;
+                    _firstLoad = false;
+                    _error = error.description.isEmpty
+                        ? '网络连接失败'
+                        : error.description;
+                  });
+                },
+                shouldOverrideUrlLoading: (controller, action) async {
+                  final uri = action.request.url;
+                  if (uri == null) return NavigationActionPolicy.CANCEL;
+                  final scheme = uri.scheme.toLowerCase();
+                  if (scheme == 'http' ||
+                      scheme == 'https' ||
+                      scheme == 'about' ||
+                      scheme == 'data' ||
+                      scheme == 'blob' ||
+                      scheme == 'javascript') {
+                    return NavigationActionPolicy.ALLOW;
+                  }
+                  try {
+                    await launchUrl(
+                      Uri.parse(uri.toString()),
+                      mode: LaunchMode.externalApplication,
+                    );
+                  } on Object {
+                    // 不支持的协议直接忽略。
+                  }
+                  return NavigationActionPolicy.CANCEL;
+                },
+                onCreateWindow: (controller, action) async {
+                  final request = action.request;
+                  if (request.url == null) return false;
+                  await controller.loadUrl(urlRequest: request);
+                  return false;
+                },
+              ),
+              if (_loading && _firstLoad)
+                const Center(child: CupertinoActivityIndicator()),
+              if (_error != null)
+                ColoredBox(
+                  color: Theme.of(context).colorScheme.surface,
+                  child: ContentNotice(
+                    icon: CupertinoIcons.exclamationmark_triangle,
+                    title: '页面加载失败',
+                    message: _error,
+                    actionLabel: '重试',
+                    onRetry: _loading ? null : _reload,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _SubscriptionArticlesPage extends StatefulWidget {

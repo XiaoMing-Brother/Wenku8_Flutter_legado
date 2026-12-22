@@ -5,6 +5,8 @@ import 'reader_illustrations.dart';
 import 'reader_rich_content.dart';
 import 'reader_pagination.dart';
 import 'reader_preferences.dart';
+import 'reader_extras.dart';
+import 'reader_rule_paint.dart';
 import 'reader_vertical_text.dart';
 import 'reader_selection.dart';
 import 'reader_underline.dart';
@@ -56,6 +58,7 @@ class _ReaderEmbeddedVerticalState extends State<ReaderEmbeddedVertical> {
           height = math
               .min(460.0, MediaQuery.sizeOf(context).height * .55)
               .clamp(160.0, 460.0);
+      final rules = ReaderRulesScope.of(context);
       final key = (
         widget.text,
         widget.format,
@@ -64,6 +67,8 @@ class _ReaderEmbeddedVerticalState extends State<ReaderEmbeddedVertical> {
         width,
         height,
         MediaQuery.textScalerOf(context),
+        rules,
+        ReaderRuleFontCache.instance.revision,
       );
       if (key != _key) {
         _key = key;
@@ -78,6 +83,8 @@ class _ReaderEmbeddedVerticalState extends State<ReaderEmbeddedVertical> {
           preferences: widget.preferences.copyWith(mode: ReaderMode.vertical),
           scaler: MediaQuery.textScalerOf(context),
           current: () => mounted && _epoch == epoch,
+          rules: rules,
+          ruleNight: ReaderRulesScope.nightOf(context),
         );
       }
       return FutureBuilder<ReaderPagination?>(

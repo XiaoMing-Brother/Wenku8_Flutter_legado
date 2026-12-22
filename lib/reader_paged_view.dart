@@ -6,6 +6,7 @@ import 'reader_book_layout.dart';
 import 'reader_content.dart';
 import 'reader_pagination.dart';
 import 'reader_preferences.dart';
+import 'reader_extras.dart';
 import 'reader_reflow.dart';
 import 'reader_turn_motion.dart';
 import 'reader_illustrations.dart';
@@ -103,7 +104,7 @@ Widget _headingColumn(
         : CrossAxisAlignment.start,
     children: [
       if (parts.label.isNotEmpty) ...[
-        AppText(
+        ReaderRuleTitle(
           parts.label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -112,7 +113,7 @@ Widget _headingColumn(
         ),
         const SizedBox(height: 8),
       ],
-      AppText(
+      ReaderRuleTitle(
         name,
         // 章名允许折行：长标题单行省略会把「不是，哥，你怎么打到对……你妈，你…」
         // 这类章名截成半句，读者看不出完整章节名。
@@ -352,7 +353,7 @@ class ReaderPageSkeleton extends StatelessWidget {
           if (preferences.pagedChapterHeading)
             _headingColumn(title, style, preferences)
           else
-            AppText(
+            ReaderRuleTitle(
               title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -542,6 +543,7 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
   late TextStyle _layoutStyle;
   bool _initialArrival = false;
   ReaderPagination? _pagination;
+  bool _ruleNight = false;
   ReaderContent? _publishedContent;
   Object? _publishedChapterKey;
   String? _publishedTitle;
@@ -676,6 +678,12 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
     if (widget.preservePositionStart) {
       _pageBreakAnchor = _anchorFor(widget.position);
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ruleNight = ReaderRulesScope.nightOf(context);
   }
 
   @override
@@ -928,6 +936,8 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
     widget.preferences.pagedChapterHeading,
     scaler.scale(widget.style.fontSize ?? 19),
     (pageBreak?.paragraph, pageBreak?.offset),
+    widget.preferences.extras.rules,
+    _ruleNight,
   );
 
   void _rememberLayout(
@@ -1048,6 +1058,8 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
             preferences: prefs,
             scaler: scaler,
             current: current,
+            rules: prefs.extras.rules,
+            ruleNight: _ruleNight,
             localImageSizes: images,
             firstPageInset: _headingInsetFor(chapter.title),
           );
@@ -1165,6 +1177,8 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
           current: () => mounted && ticket == _generation,
           pageBreak: pageBreak,
           cache: _textLayout,
+          rules: preferences.extras.rules,
+          ruleNight: _ruleNight,
           localImageSizes: imageSizes,
           firstPageInset: _headingInsetFor(widget.title),
         );

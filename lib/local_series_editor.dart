@@ -124,11 +124,13 @@ class _LocalSeriesEditorState extends State<LocalSeriesEditor> {
           const ArchiveSection(title: '合并到', code: 'LOCAL / COLLECTION'),
           const SizedBox(height: 16),
           GlassTextButton(
+            fullWidth: true,
             onPressed: () => Navigator.pop(sheet, 0),
             child: const AppText('新建合订本'),
           ),
           for (final series in widget.books.series)
             GlassTextButton(
+              fullWidth: true,
               onPressed: () => Navigator.pop(sheet, series.id),
               child: AppText('${series.title} · ${series.volumes.length} 卷'),
             ),

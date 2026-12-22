@@ -34,7 +34,7 @@ extension _ReaderContentPipeline on _ReaderPageState {
 
   /// Legado 的 `ContentProcessor` 在净化前先去掉正文开头重复的章节标题。
   /// 标题规则改写后的标题也要再试一次（Arc/部分书源会把改写后的标题写进正文）。
-  String _stripDuplicateChapterTitle(String body, int index) {
+  Future<String> _stripDuplicateChapterTitle(String body, int index) async {
     final chapters = _sourceBook.chapters;
     if (index < 0 || index >= chapters.length || body.isEmpty) return body;
     final chapter = chapters[index];
@@ -45,7 +45,7 @@ extension _ReaderContentPipeline on _ReaderPageState {
       bookTitle: _sourceBook.title,
     );
     if (!identical(body, original) || !_replaceRulesActive) return body;
-    final ruled = _replaceRules.applyTitle(
+    final ruled = await _replaceRules.applyTitleAsync(
       chapter.title,
       bookTitle: _sourceBook.title,
       origin: ReplaceRuleStore.originFor(_sourceBook),
@@ -61,11 +61,9 @@ extension _ReaderContentPipeline on _ReaderPageState {
     );
   }
 
-  /// 含 `@js:` 的净化规则必须等原生 Rhino 执行完再分段；纯 Dart 规则
-  /// 仍走同步实现，避免每次翻页多一次通道往返。
   Future<String> _filterReaderTextAsync(String body, int chapterIndex) async {
     var text = await _resegmentReaderBodyAsync(
-      _stripDuplicateChapterTitle(body, chapterIndex),
+      await _stripDuplicateChapterTitle(body, chapterIndex),
       chapterIndex,
     );
     // Legado 的 ContentProcessor 先做简繁转换，再跑净化规则；
@@ -85,23 +83,6 @@ extension _ReaderContentPipeline on _ReaderPageState {
         chapterUrl: chapter?.sourceUrl ?? '',
         chapterTitle: chapter?.title ?? '',
         chapterIndex: index,
-        excludedIds: _pausedReplaceIds.value,
-      );
-    }
-    return _filterReaderCompress(text);
-  }
-
-  String _filterReaderText(String body, int chapterIndex) {
-    var text = _resegmentReaderBody(
-      _stripDuplicateChapterTitle(body, chapterIndex),
-      chapterIndex,
-    );
-    text = _filterReaderConvert(text);
-    if (_replaceRulesActive) {
-      text = _replaceRules.applyContent(
-        text,
-        bookTitle: _sourceBook.title,
-        origin: ReplaceRuleStore.originFor(_sourceBook),
         excludedIds: _pausedReplaceIds.value,
       );
     }

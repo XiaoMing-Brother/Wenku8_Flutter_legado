@@ -2,7 +2,7 @@ part of 'pages.dart';
 
 /// 设置页分区：入口卡片、用法/阅读/效果/数据选项与数值设置。
 extension _SettingsSections on SettingsPage {
-  Widget _sectionEntry(
+  FeatureEntry _sectionEntry(
     BuildContext context, {
     required String id,
     required String title,
@@ -560,4 +560,250 @@ class _SettingTitle extends StatelessWidget {
         ? ModernTypography.settingTitle
         : const TextStyle(fontWeight: FontWeight.w600),
   );
+}
+
+class _SettingsList extends StatefulWidget {
+  const _SettingsList({
+    required this.state,
+    required this.repository,
+    required this.children,
+  });
+  final LibraryState state;
+  final NovelRepository? repository;
+  final List<Widget> children;
+
+  @override
+  State<_SettingsList> createState() => _SettingsListState();
+}
+
+class _SettingsListState extends State<_SettingsList> {
+  final _query = TextEditingController();
+  String _term = '';
+
+  static const _aliases = {
+    '使用方式': '强制竖屏 屏幕方向 直接阅读 欢迎屏 书法 阅读器模式 阅读纪念',
+    '阅读与外观': '主题 夜间 深色 语言 语音 接口 朗读',
+    '性能与动效': '卡顿 流畅度 玻璃 不透明度 模糊度 触感 振动 动画',
+    '数据与存储': '清理 插图 离线 下载 迁移 记录',
+    '替换净化': '去广告 正则 作用范围 错别字',
+    '字典规则': '词典 查词 翻译',
+    'TXT 目录规则': '分章 分卷 正则',
+    '小组件': '桌面 隐私',
+    '导入与目录': '乱码 关联文件 保存方式 复制 分章',
+    '书源': '失效 搜不到 排查 登录 调试',
+  };
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  static const _help = {
+    '导入与目录': (
+      'TXT 乱码或分章错误',
+      '先选 TXT 编码，再选择文件预览。文字正常后查看章节，必要时选择自定义规则并应用。设置用于之后的导入。',
+    ),
+    '书源': (
+      '搜索不到书',
+      '点底栏的＋导入书源，确认已启用。点「校验」检查搜索，未命中时换一个关键词。能搜到但打不开时，用标准校验查看失败阶段。',
+    ),
+    '替换净化': (
+      '清理广告或测试替换',
+      '点＋新建规则，输入要清理的文字，替换内容留空。测试时填写书名和来源，本地书填 loc_book。阅读时可在「净化」中暂停单条规则。',
+    ),
+    'TXT 目录规则': (
+      '选择分章规则',
+      '启用符合章名格式的规则，再到「导入与目录」选择「规则库自动匹配」。命中数相同时优先使用排序靠前的规则。',
+    ),
+    '数据与存储': ('迁移阅读数据', '进入「备份与恢复」，选择对应来源的备份文件。导入前先核对数据范围和重名项。'),
+    '性能与动效': ('调节动画和玻璃效果', '打开「视觉效果」调整模糊度与不透明度。滑动时预览效果，松手后保存。'),
+  };
+
+  Future<void> _showHelp(List<FeatureEntry> entries) async {
+    final selected = await showJellySheet<FeatureEntry>(
+      context: context,
+      reduceMotion: widget.state.reduceMotion,
+      heightFactor: .84,
+      builder: (sheet) => ListView(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        children: [
+          const ArchiveSection(title: '使用帮助', code: 'SYSTEM / HELP'),
+          const SizedBox(height: 14),
+          GlassTextButton(
+            fullWidth: true,
+            onPressed: () => _showReaderGuide(sheet, widget.state, widget.repository),
+            child: const AppText('开始阅读与点按手势'),
+          ),
+          for (final entry in entries)
+            if (_help[entry.title] case final help?) ...[
+              const SizedBox(height: 14),
+              ContentPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AppText(
+                      help.$1,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    AppText(
+                      help.$2,
+                      style: const TextStyle(fontSize: 13, height: 1.6),
+                    ),
+                    const SizedBox(height: 10),
+                    GlassTextButton(
+                      fullWidth: true,
+                      onPressed: () => Navigator.pop(sheet, entry),
+                      child: AppText('前往${entry.title}'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+        ],
+      ),
+    );
+    if (mounted) selected?.onTap?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final library = widget.repository == null
+        ? null
+        : bookSourceLibraryOf(widget.repository!);
+    final entries = [
+      ...widget.children.whereType<FeatureEntry>(),
+      FeatureEntry(
+        title: '导入与目录',
+        subtitle: 'TXT 编码、目录识别与预览',
+        icon: CupertinoIcons.doc,
+        showIconBackground: false,
+        onTap: () => pushNovelPage<bool>(
+          context,
+          LocalImportSettingsPage(library: widget.state),
+          reduceMotion: widget.state.reduceMotion,
+        ),
+      ),
+      if (library != null)
+        FeatureEntry(
+          title: '书源',
+          subtitle: '导入、管理与校验书源',
+          icon: CupertinoIcons.book,
+          showIconBackground: false,
+          onTap: () => pushNovelPage<void>(
+            context,
+            BookSourcesPage(library: library),
+            reduceMotion: widget.state.reduceMotion,
+          ),
+        ),
+    ];
+    final help = FeatureEntry(
+      title: '使用帮助',
+      subtitle: '书源、TXT 导入、净化与备份常见问题',
+      icon: CupertinoIcons.question_circle,
+      showIconBackground: false,
+      onTap: () => _showHelp(entries),
+    );
+    final matches = [...entries, help]
+        .where(
+          (entry) =>
+              '${entry.title} ${entry.subtitle ?? ''} ${_aliases[entry.title] ?? ''}'
+                  .toLowerCase()
+                  .contains(_term),
+        )
+        .toList();
+    final header = widget.children
+        .takeWhile((item) => item is! FeatureEntry)
+        .length;
+    return ListView(
+      key: const PageStorageKey('settings'),
+      padding: featurePadding(context),
+      children: [
+        ...widget.children.take(header),
+        AppSearchField(
+          inputKey: const ValueKey('settings-search'),
+          controller: _query,
+          hint: '搜索设置，如乱码、广告、备份',
+          onChanged: (value) =>
+              setState(() => _term = value.trim().toLowerCase()),
+        ),
+        const SizedBox(height: 14),
+        if (_term.isEmpty) ...[
+          ...widget.children.skip(header),
+          const SizedBox(height: 14),
+          help,
+        ] else if (matches.isEmpty)
+          ContentNotice(
+            icon: CupertinoIcons.search,
+            title: '没有匹配的设置',
+            actionLabel: '清除搜索',
+            onRetry: () => setState(() {
+              _query.clear();
+              _term = '';
+            }),
+          )
+        else
+          for (final entry in matches)
+            Padding(padding: const EdgeInsets.only(bottom: 14), child: entry),
+      ],
+    );
+  }
+}
+
+Future<void> _showReaderGuide(BuildContext context, LibraryState state, NovelRepository? repository) async {
+  final local = repository is OfflineNovelRepository ? repository.local : null;
+  final sources = repository == null ? null : bookSourceLibraryOf(repository);
+  final prefs = state.readerPreferences;
+  final action = await showJellySheet<String>(
+    context: context,
+    heightFactor: .82,
+    reduceMotion: state.reduceMotion,
+    builder: (sheet) => ListView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      children: [
+        const ArchiveSection(title: '开始阅读', code: 'READER / START'),
+        for (final choice in [
+          if (local != null) '导入本地书',
+          if (sources != null) '添加书源',
+          if (repository != null) '从备份迁移',
+        ]) ...[
+          const SizedBox(height: 14),
+          GlassTextButton(fullWidth: true, onPressed: () => Navigator.pop(sheet, choice), child: AppText(choice)),
+        ],
+        const SizedBox(height: 24),
+        const ArchiveSection(title: '正文点按示意', code: 'READER / GESTURES'),
+        const AppText('以下按当前通用设置展示。控件展开后，再点正文即可收起。'),
+        for (var row = 0; row < 3; row++) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            for (var col = 0; col < 3; col++)
+              Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: ColoredBox(color: Theme.of(sheet).colorScheme.surfaceContainerHighest,
+                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: AppText(readerTapAt(prefs, (col + .5) / 3, (row + .5) / 3).label,
+                      textAlign: TextAlign.center, style: const TextStyle(fontSize:12)))))),
+          ]),
+        ],
+        const SizedBox(height: 14),
+        GlassTextButton(fullWidth:true,onPressed: () => Navigator.pop(sheet),child: AppText(state.showWelcome ? '跳过，稍后在使用帮助查看' : '知道了')),
+      ],
+    ),
+  );
+  if (state.showWelcome) await state.dismissWelcome();
+  if (!context.mounted) return;
+  switch (action) {
+    case '导入本地书':
+      final importer = LocalBookImporter(books:local!,library:state);
+      try {
+        await importer.openImportPage(context);
+      } finally {
+        importer.dispose();
+      }
+    case '添加书源':
+      await pushNovelPage<void>(context, BookSourcesPage(library:sources!, repository:repository,
+        onOpenBook:(page,book)=>openDetail(page,book,state,repository!)), reduceMotion:state.reduceMotion);
+    case '从备份迁移':
+      await pushNovelPage<void>(context, LibraryBackupPage(state:state,repository:repository!), reduceMotion:state.reduceMotion);
+  }
 }

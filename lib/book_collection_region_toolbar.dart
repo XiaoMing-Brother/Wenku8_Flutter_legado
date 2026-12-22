@@ -80,33 +80,3 @@ class BookCollectionRegionToolbar extends StatelessWidget {
     );
   }
 }
-
-/// Picking a region category changes only the caller's view preference, never
-/// book membership. Source and follow controls stay in the filter drawer.
-Future<String?> chooseBookCollectionRegionCategory(
-  BuildContext context, {
-  required Map<String, String> options,
-  required String selected,
-  required bool reduceMotion,
-}) => showJellySheet<String>(
-  context: context,
-  reduceMotion: reduceMotion,
-  heightFactor: .72,
-  builder: (sheet) => SingleChildScrollView(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const ArchiveSection(title: '立体书架分类', code: 'LIBRARY / CATEGORY'),
-        const SizedBox(height: 12),
-        for (final (index, entry) in options.entries.indexed)
-          GlassMenuItem(
-            order: index,
-            label: entry.value,
-            selected: entry.key == selected,
-            onPressed: () => Navigator.pop(sheet, entry.key),
-          ),
-      ],
-    ),
-  ),
-);

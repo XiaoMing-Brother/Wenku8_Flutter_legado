@@ -49,7 +49,9 @@ class LegadoBackupReport {
 /// Legado 备份里支持的文件名与展示名。顺序即报告顺序。
 const legadoBackupFiles = <String, String>{
   'bookSource.json': '书源',
+  'homepageModules.json': '首页模块',
   'replaceRule.json': '替换净化',
+  'highlightRule.json': '高亮规则',
   'dictRule.json': '字典规则',
   'txtTocRule.json': 'TXT 目录规则',
   'bookGroup.json': '分组',
@@ -79,11 +81,9 @@ const _unsupportedBackupFiles = <String, String>{
   'coverRule.json': 'Legado 封面规则与本机封面来源不同，暂不覆盖',
   'httpTTS.json': '在线语音接口不在此备份导入范围',
   'httpTtsVoices.json': '在线音色不在此备份导入范围',
-  'highlightRule.json': '高亮规则尚未在阅读器实现',
   'highlightTagRule.json': '标签高亮规则尚未在阅读器实现',
   'tagGroupRule.json': '分组标签规则尚未在阅读器实现',
-  'homepageModules.json': '首页模块不在此备份导入范围',
-  'homepageCustomSets.json': '首页自定义不在此备份导入范围',
+
   'keyboardAssists.json': '键盘辅助不在此备份导入范围',
   'servers.json': 'Web 服务配置不在此备份导入范围',
   'sourceSub.json': '订阅索引不在此备份导入范围',
@@ -132,6 +132,7 @@ Future<LegadoBackupReport> importLegadoBackup({
   LocalLibraryPreferences? organization,
   SubscriptionSourceStore? subscriptions,
   Future<int> Function(Iterable<String>)? searchHistoryImporter,
+  Future<int> Function(String)? highlightImporter,
 }) async {
   final Map<String, ArchiveFile> entries;
   try {
@@ -157,6 +158,19 @@ Future<LegadoBackupReport> importLegadoBackup({
   String textOf(ArchiveFile file) =>
       utf8.decode(file.content, allowMalformed: true);
 
+  final highlights = entries['highlightrule.json'];
+  if (highlights != null) {
+    if (highlightImporter == null) {
+      skipped.add('高亮规则：当前入口未连接阅读设置');
+    } else {
+      try {
+        imported['高亮规则'] = await highlightImporter(textOf(highlights));
+      } on Object catch (e) {
+        failed.add('高亮规则：$e');
+      }
+    }
+  }
+
   final bookSourceFile = entries['booksource.json'];
   if (bookSourceFile != null) {
     final importer =
@@ -172,6 +186,30 @@ Future<LegadoBackupReport> importLegadoBackup({
         }
       } on FormatException catch (error) {
         failed.add('书源导入失败：${error.message}');
+      }
+    }
+  }
+
+  final homepage = entries['homepagemodules.json'];
+  if (homepage != null) {
+    if (organization == null) {
+      skipped.add('首页模块：当前没有可写入的本地设置');
+    } else {
+      try {
+        final sets = entries['homepagecustomsets.json'];
+        final groups = <String,String>{
+          if (sets != null)
+            for (final group in (jsonDecode(textOf(sets)) as List).whereType<Map>())
+              if (group['id'] is String && group['name'] is String) group['id']: group['name'],
+        };
+        final modules = jsonDecode(textOf(homepage)) as List;
+        final count = await organization.mergeHomepageModules(modules, groups);
+        imported['首页模块'] = count;
+        if (modules.length > count) {
+          skipped.add('首页模块：${modules.length - count} 条重复或缺少来源、标题');
+        }
+      } catch (_) {
+        failed.add('首页模块格式无效或保存失败');
       }
     }
   }
@@ -428,9 +466,6 @@ List<LegadoGroupSkeleton> parseLegadoGroups(String text) {
     if (id is! num || id <= 0) continue;
     final name = '${value['groupName'] ?? ''}'.trim();
     if (name.isEmpty || name.length > 30) continue;
-    if (LocalLibraryPreferences.builtinCategories.values.contains(name)) {
-      continue;
-    }
     final cover = '${value['cover'] ?? ''}'.trim();
     final sortIndex = value['bookSort'] is num
         ? (value['bookSort'] as num).toInt()
@@ -457,7 +492,10 @@ Future<int> importLegadoGroups(
 ) async {
   var added = 0;
   for (final group in groups) {
-    if (organization.allGroups.values.contains(group.name)) continue;
+    if (_legadoBuiltinGroupId(group.name) != null ||
+        organization.allGroups.values.contains(group.name)) {
+      continue;
+    }
     final String id;
     try {
       id = await organization.addGroup(group.name);
@@ -480,6 +518,10 @@ Future<int> importLegadoGroups(
   }
   return added;
 }
+
+/// Legado 中与阅读完成状态对应的自定义分组直接并入本机内置分类。
+String? _legadoBuiltinGroupId(String name) =>
+    name == '已读完' ? LocalLibraryPreferences.finished : null;
 
 /// 从 Legado `Book.group` 位掩码中取出命中的自定义分组名，按分组顺序返回。
 ///
@@ -516,7 +558,7 @@ Future<int> applyLegadoBookGroups({
     }
     final categories = <String>{};
     for (final name in legadoGroupNamesForBook(entry.value, groups)) {
-      final category = localIds[name];
+      final category = _legadoBuiltinGroupId(name) ?? localIds[name];
       if (category == null) continue;
       categories.add(category);
     }

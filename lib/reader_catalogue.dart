@@ -24,6 +24,9 @@ class ReaderCatalogue extends StatefulWidget {
     this.onPreviewChanged,
     this.canHandoff = false,
     this.initialReversed = false,
+    this.pickingSource = false,
+    this.initialTab = 'catalogue',
+    this.bookmarksBuilder,
     this.onOrderChanged,
     this.reduceMotion = false,
   });
@@ -34,7 +37,9 @@ class ReaderCatalogue extends StatefulWidget {
   final ValueChanged<double>? onProgressPreview, onProgressCommitted;
   final ValueChanged<bool>? onPreviewChanged;
   final bool canHandoff;
-  final bool initialReversed;
+  final bool initialReversed, pickingSource;
+  final String initialTab;
+  final Widget Function(bool notesOnly)? bookmarksBuilder;
   final ValueChanged<bool>? onOrderChanged;
   final bool reduceMotion;
 
@@ -55,6 +60,7 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
   final _center = GlobalKey();
   final _searchFocus = FocusNode();
   bool _searchOpen = false;
+  late String _tab = widget.initialTab;
   late bool _reversed = widget.initialReversed;
   late List<int> _matches = _filter('');
   late final _entries = widget.novel.directory;
@@ -138,20 +144,68 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
       0.0,
       media.size.height - media.padding.vertical - media.viewInsets.bottom - 40,
     );
-    final height = math.min(media.size.height * .64, available);
+    final height = math.min(media.size.height * .85, available);
     return SizedBox(
       height: height,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          // Small landscape/keyboard viewports can scroll the header as well;
-          // the chapter list still has its own finite lazy viewport.
-          if (constraints.maxHeight < 210) {
-            return SingleChildScrollView(
-              child: SizedBox(height: 300, child: _contents(context)),
-            );
-          }
-          return _contents(context);
-        },
+      child: Column(
+        children: [
+          if (widget.bookmarksBuilder != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Row(
+                children: [
+                  for (final tab in const {
+                    'catalogue': '目录',
+                    'bookmarks': '书签',
+                    'notes': '批注',
+                  }.entries)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 3),
+                        child: GlassTextButton(
+                          key: ValueKey('reader-nav-${tab.key}'),
+                          compact: true,
+                          selected: _tab == tab.key,
+                          onPressed: () {
+                            _searchFocus.unfocus();
+                            setState(() => _tab = tab.key);
+                          },
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: AppText(tab.value),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(
+              index: _tab == 'catalogue' ? 0 : 1,
+              sizing: StackFit.expand,
+              children: [
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    // Small landscape/keyboard viewports can scroll the header as well;
+                    // the chapter list still has its own finite lazy viewport.
+                    if (constraints.maxHeight < 280) {
+                      return SingleChildScrollView(
+                        child: SizedBox(height: 300, child: _contents(context)),
+                      );
+                    }
+                    return _contents(context);
+                  },
+                ),
+                if (_tab != 'catalogue' && widget.bookmarksBuilder != null)
+                  KeyedSubtree(
+                    key: ValueKey(_tab),
+                    child: widget.bookmarksBuilder!(_tab == 'notes'),
+                  ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -169,6 +223,18 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
     }
   }
 
+  Widget _searchField() => Padding(
+    padding: const EdgeInsets.only(top: 10),
+    child: AppSearchField(
+      inputKey: const ValueKey('reader-chapter-search'),
+      controller: _search,
+      focusNode: _searchFocus,
+      hint: '搜索章节名或输入章序',
+      onChanged: _filterChanged,
+      onSubmitted: (_) => _searchFocus.unfocus(),
+    ),
+  );
+
   Widget _contents(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
     child: Column(
@@ -176,8 +242,11 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
       children: [
         Row(
           children: [
-            const Expanded(
-              child: ArchiveSection(title: '目录', code: 'READER / CATALOGUE'),
+            Expanded(
+              child: ArchiveSection(
+                title: widget.pickingSource ? '选择章节' : '目录',
+                code: 'READER / CATALOGUE',
+              ),
             ),
             GlassIconButton(
               key: const ValueKey('reader-catalogue-search-toggle'),
@@ -192,33 +261,50 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
               onPressed: _toggleOrder,
               child: AppText(_reversed ? '倒序' : '正序'),
             ),
-            GlassIconButton(
-              icon: CupertinoIcons.xmark,
-              label: '关闭目录',
-              onPressed: () => Navigator.pop(context),
+          ],
+        ),
+        if (widget.reduceMotion || MediaQuery.disableAnimationsOf(context)) ...[
+          if (_searchOpen) _searchField(),
+        ] else
+          AnimatedSize(
+            duration: const Duration(milliseconds: 180),
+            alignment: Alignment.topCenter,
+            child: _searchOpen ? _searchField() : const SizedBox.shrink(),
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: AppText(
+                _search.text.trim().isEmpty
+                    ? '共 ${_entries.length} 章'
+                    : '找到 ${_matches.length} 章',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            GlassTextButton(
+              compact: true,
+              onPressed: () {
+                _searchFocus.unfocus();
+                _search.clear();
+                setState(() {
+                  _searchOpen = false;
+                  _matches = _filter('');
+                  for (final volume in _volumes) {
+                    if (_current >= volume.start && _current < volume.end) {
+                      _expanded.add(volume.key);
+                    }
+                  }
+                });
+                _resetScrollAfterFrame();
+              },
+              child: const AppText('定位当前'),
             ),
           ],
         ),
-        AnimatedSize(
-          duration: MediaQuery.disableAnimationsOf(context)
-              ? Duration.zero
-              : const Duration(milliseconds: 180),
-          alignment: Alignment.topCenter,
-          child: _searchOpen
-              ? Padding(
-                  padding: const EdgeInsets.only(top: 10),
-                  child: AppSearchField(
-                    inputKey: const ValueKey('reader-chapter-search'),
-                    controller: _search,
-                    focusNode: _searchFocus,
-                    hint: '搜索章节名或输入章序',
-                    onChanged: _filterChanged,
-                    onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        const SizedBox(height: 10),
         Expanded(child: _chapters(context)),
       ],
     ),
@@ -357,73 +443,87 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
     final current = index == _current;
     return Semantics(
       selected: current,
-      child: JellyTapSurface(
-        key: ValueKey('reader-chapter-$index'),
-        onTap: () {
-          FocusScope.of(context).unfocus();
-          Navigator.pop(
-            context,
-            widget.novel.navigation?.entries.isNotEmpty == true
-                ? entry.target
-                : entry.chapter,
-          );
-        },
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 52),
-          padding: EdgeInsets.fromLTRB(
-            10 + entry.depth.clamp(0, 6) * 12.0,
-            12,
-            10,
-            12,
-          ),
-          decoration: BoxDecoration(
-            color: current
-                ? Theme.of(context).colorScheme.onSurface.withValues(alpha: .06)
-                : null,
-            borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
-          ),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 38,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: AppText(
-                    '${index + 1}',
-                    style: const TextStyle(fontSize: 12),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: ContentPanel(
+          key: ValueKey('reader-chapter-$index'),
+          onTap: () {
+            FocusScope.of(context).unfocus();
+            Navigator.pop(
+              context,
+              !widget.pickingSource &&
+                      widget.novel.navigation?.entries.isNotEmpty == true
+                  ? entry.target
+                  : entry.chapter,
+            );
+          },
+          child: Padding(
+            padding: EdgeInsets.only(left: entry.depth.clamp(0, 4) * 6.0),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 38,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: AppText(
+                      '${index + 1}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: AppText(
-                  entry.title,
-                  style: const TextStyle(fontSize: 14, height: 1.45),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (current)
-                    const AppText('正在阅读', style: TextStyle(fontSize: 10)),
-                  if (widget.cache case final OfflineCacheStore cache)
-                    AnimatedBuilder(
-                      animation: cache.bookChanges(widget.novel.id),
-                      builder: (context, _) =>
-                          cache
-                                  .book(widget.novel.id)
-                                  ?.chapterBytes
-                                  .containsKey(chapter.id) ==
-                              true
-                          ? const AppText('已缓存', style: TextStyle(fontSize: 10))
-                          : const SizedBox.shrink(),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: AppText(
+                    entry.title,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.45,
+                      fontWeight: FontWeight.w600,
+                      color: current
+                          ? Theme.of(context).colorScheme.primary
+                          : null,
                     ),
-                ],
-              ),
-            ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (current)
+                      AppText(
+                        widget.pickingSource ? '建议位置' : '正在阅读',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                      ),
+                    if (widget.cache case final OfflineCacheStore cache)
+                      AnimatedBuilder(
+                        animation: cache.bookChanges(widget.novel.id),
+                        builder: (context, _) =>
+                            cache
+                                    .book(widget.novel.id)
+                                    ?.chapterBytes
+                                    .containsKey(chapter.id) ==
+                                true
+                            ? AppText(
+                                '已缓存',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.onSurfaceVariant,
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

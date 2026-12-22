@@ -28,11 +28,13 @@ class _ReviewBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final foreground = Theme.of(context).colorScheme.onSurfaceVariant;
     final review = inline;
-    final width = widthFor(count, label: label, aspect: review?.bubbleAspect ?? 0);
+    final width = widthFor(
+      count,
+      label: label,
+      aspect: review?.bubbleAspect ?? 0,
+    );
     final fallback = CustomPaint(
-      painter: _ReviewBubblePainter(
-        color: foreground.withValues(alpha: .72),
-      ),
+      painter: _ReviewBubblePainter(color: foreground.withValues(alpha: .72)),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 3, left: 2, right: 2),
         child: Center(
@@ -82,11 +84,7 @@ class _ReviewBubble extends StatelessWidget {
           AppHaptics.play(context, HapticCue.action);
           onTap();
         },
-        child: SizedBox(
-          width: width,
-          height: _height,
-          child: content,
-        ),
+        child: SizedBox(width: width, height: _height, child: content),
       ),
     );
   }
@@ -239,7 +237,11 @@ extension _ReaderReviewActions on _ReaderPageState {
   /// 弹层盖住阅读页时系统栏必须先隐藏：路由推入会触发
   /// `ReaderScreenBinding` 重算前台状态，若这里不提前把 `_reviewOpen`
   /// 置位并隐藏系统栏，状态栏会闪一下再被弹层藏起来。
-  Future<void> _showReviewSheet(Uri url, {String html = ''}) async {
+  Future<void> _showReviewSheet(
+    Uri url, {
+    String html = '',
+    String failureTitle = '段评网页加载失败',
+  }) async {
     _reviewOpen = true;
     LocalPlatform.setImmersiveOverlay(true);
     LocalPlatform.setSystemBars(hideStatus: true, hideNavigation: true);
@@ -247,9 +249,14 @@ extension _ReaderReviewActions on _ReaderPageState {
       await showJellySheet<void>(
         context: context,
         reduceMotion: widget.state.reduceMotion,
+        surfaceWrapper: _readerSurface,
         heightFactor: .8,
         flush: true,
-        builder: (_) => ReaderWebReviewSheet(url: url, html: html),
+        builder: (_) => ReaderWebReviewSheet(
+          url: url,
+          html: html,
+          failureTitle: failureTitle,
+        ),
       );
     } finally {
       _reviewOpen = false;
@@ -315,10 +322,7 @@ extension _ReaderReviewActions on _ReaderPageState {
       if (target != null &&
           target.hasAuthority &&
           (target.scheme == 'http' || target.scheme == 'https')) {
-        await _showReviewSheet(
-          target,
-          html: result.html,
-        );
+        await _showReviewSheet(target, html: result.html);
         return;
       }
       final message = result.message.trim();
@@ -370,6 +374,7 @@ extension _ReaderReviewActions on _ReaderPageState {
     await showJellySheet<void>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      surfaceWrapper: _readerSurface,
       heightFactor: .7,
       maxWidth: 680,
       builder: (_) => ReaderReviewSheet(

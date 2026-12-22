@@ -84,9 +84,22 @@ internal class BookSourceJs(
         }
     }
 
-    fun eval(script: String, env: JsEnv, followup: String? = null): Any? {
-        val cx = Context.enter()
+    private class TimedContextFactory(private val deadline: Long) :
+        org.mozilla.javascript.ContextFactory() {
+        override fun observeInstructionCount(cx: Context, instructionCount: Int) {
+            if (System.nanoTime() - deadline >= 0) throw java.util.concurrent.TimeoutException()
+        }
+    }
+
+    fun eval(
+        script: String,
+        env: JsEnv,
+        followup: String? = null,
+        deadlineNanos: Long? = null,
+    ): Any? {
+        val cx = deadlineNanos?.let { TimedContextFactory(it).enterContext() } ?: Context.enter()
         try {
+            if (deadlineNanos != null) cx.instructionObserverThreshold = 10_000
             cx.optimizationLevel = -1
             cx.languageVersion = Context.VERSION_ES6
             val scope = cx.initStandardObjects()
@@ -124,6 +137,7 @@ internal class BookSourceJs(
             bind(cx, scope, "nextChapterUrl", env.chapter?.nextUrl.orEmpty(), variables)
             bind(cx, scope, "fromBookInfo", env.fromBookInfo, variables)
             bind(cx, scope, "isLongClick", env.isLongClick, variables)
+            env.readerEvent?.let { bind(cx, scope, "event", it, variables) }
             bind(cx, scope, "cache", cacheObject(cx, scope), variables)
             env.response?.let { response ->
                 val responseJs = responseObject(cx, scope, response)
@@ -2637,6 +2651,7 @@ internal data class JsEnv(
     val fromBookInfo: Boolean = false,
     /** 脚本里 `src` 的独立取值；为空时沿用 content（Legado 的普通规则语义）。 */
     val contentSrc: String? = null,
+    val readerEvent: String? = null,
 ) {
     fun toRuleContext(): RuleContext = RuleContext(
         content = content,

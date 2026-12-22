@@ -2,142 +2,280 @@ part of 'pages.dart';
 
 /// 阅读页底栏动作、来源进度与夜间切换。
 extension _ReaderDockActions on _ReaderPageState {
-  Widget _buildDockAction(BuildContext context, String id) {
-    switch (id) {
-      case 'catalogue':
-        return _readerAction(
-          key: const ValueKey('reader-catalogue-entry'),
-          icon: CupertinoIcons.list_bullet,
-          label: '目录',
-          onPressed: _sourceBook.chapters.isEmpty ? null : _catalogue,
-        );
-      case 'bookmarks':
-        return _readerAction(
-          key: const ValueKey('reader-bookmarks-entry'),
-          icon: CupertinoIcons.bookmark,
-          label: '书签',
-          onPressed: () =>
-              _settings(bookmarks: true, scope: ReaderToolsScope.bookmarks),
-        );
-      case 'listening':
-        return _readerAction(
-          key: const ValueKey('reader-dock-listening'),
-          icon: CupertinoIcons.headphones,
-          label: '听书',
-          onPressed: _listening == null ? null : _listen,
-        );
-      case 'source':
-        return _readerAction(
-          key: const ValueKey('reader-dock-source'),
-          icon: CupertinoIcons.arrow_swap,
-          label: '换源',
-          onPressed: _readerSwitchSource,
-        );
-      case 'refresh':
-        return _readerAction(
-          key: const ValueKey('reader-dock-refresh'),
-          icon: CupertinoIcons.arrow_clockwise,
-          label: '重载本章',
-          onPressed: _ready ? _refreshChapterBody : null,
-        );
-      case 'reviews':
-        return _readerAction(
-          key: const ValueKey('reader-dock-reviews'),
-          icon: CupertinoIcons.chat_bubble,
-          label: '段评',
-          onPressed: _ready ? () => _openReviews() : null,
-        );
-      case 'find':
-        return _readerAction(
-          key: const ValueKey('reader-dock-find'),
-          icon: CupertinoIcons.search,
-          label: '查找',
-          onPressed: _ready ? _findInChapter : null,
-        );
-      case 'cacheChapter':
-        return _readerAction(
-          key: const ValueKey('reader-dock-cache-chapter'),
-          icon: CupertinoIcons.arrow_down_doc,
-          label: '缓存本章',
-          onPressed: _sourceBook.chapters.isEmpty ? null : _cacheCurrentChapter,
-        );
-      case 'editContent':
-        return _readerAction(
-          key: const ValueKey('reader-dock-edit-content'),
-          icon: CupertinoIcons.pencil,
-          label: '编辑正文',
-          onPressed: _ready ? _editChapterContent : null,
-        );
-      case 'night':
-        final dark = _readerPreferences.usesNight(
-          Theme.of(this.context).brightness == Brightness.dark,
-        );
-        return _readerAction(
-          key: const ValueKey('reader-dock-night'),
-          icon: dark ? CupertinoIcons.sun_max : CupertinoIcons.moon,
-          label: dark ? '日间' : '夜读',
-          activation: _nightIconActivation,
-          onPressed: _toggleNightReading,
-        );
-      case 'settings':
-      default:
-        return _readerAction(
-          key: const ValueKey('reader-dock-settings'),
-          icon: CupertinoIcons.gear,
-          label: '设置',
-          onPressed: () => _settings(),
-        );
-    }
-  }
-
-  void _runDockAction(String id) {
-    switch (id) {
-      case 'catalogue':
-        if (_sourceBook.chapters.isNotEmpty) _catalogue();
-      case 'bookmarks':
-        _settings(bookmarks: true, scope: ReaderToolsScope.bookmarks);
-      case 'listening':
-        if (_listening != null) _listen();
-      case 'source':
-        _readerSwitchSource();
-      case 'refresh':
-        if (_ready) _refreshChapterBody();
-      case 'reviews':
-        if (_ready) _openReviews();
-      case 'find':
-        if (_ready) _findInChapter();
-      case 'night':
-        _toggleNightReading();
-      case 'settings':
-        _settings();
-    }
+  List<ReaderMoreEntry> get _readerEntries {
+    final repository = widget.repository;
+    final online =
+        !isLocalBook(_sourceBook.id) && repository is OfflineNovelRepository;
+    final source = _reviewBookSource();
+    final chapters = _sourceBook.chapters.isNotEmpty;
+    final dark = _readerPreferences.usesNight(
+      Theme.of(context).brightness == Brightness.dark,
+    );
+    return [
+      ReaderMoreEntry(
+        id: 'catalogue',
+        label: '目录',
+        icon: CupertinoIcons.list_bullet,
+        action: chapters ? _catalogue : null,
+      ),
+      ReaderMoreEntry(
+        id: 'bookmarks',
+        label: '书签',
+        icon: CupertinoIcons.bookmark,
+        action: () => _catalogue(initialTab: 'bookmarks'),
+      ),
+      ReaderMoreEntry(
+        id: 'listening',
+        label: '听书',
+        icon: CupertinoIcons.headphones,
+        visible: _listening != null,
+        action: _listen,
+      ),
+      ReaderMoreEntry(
+        id: 'find',
+        label: '查找',
+        icon: CupertinoIcons.search,
+        action: _ready ? _findInChapter : null,
+      ),
+      ReaderMoreEntry(
+        id: 'night',
+        label: dark ? '日间' : '夜读',
+        icon: dark ? CupertinoIcons.sun_max : CupertinoIcons.moon,
+        action: _toggleNightReading,
+      ),
+      ReaderMoreEntry(
+        id: 'settings',
+        label: '设置',
+        icon: CupertinoIcons.gear,
+        action: () => _settings(),
+      ),
+      ReaderMoreEntry(
+        id: 'reviews',
+        label: '段评',
+        icon: CupertinoIcons.chat_bubble,
+        visible: source?.hasReviewRule == true,
+        action: _ready ? () => _openReviews() : null,
+      ),
+      ReaderMoreEntry(
+        id: 'source',
+        label: '换源',
+        icon: CupertinoIcons.arrow_swap,
+        visible: online && repository.bookSources != null,
+        action: _readerSwitchSource,
+      ),
+      ReaderMoreEntry(
+        id: 'refresh',
+        group: 'chapter',
+        label: '重载本章',
+        icon: CupertinoIcons.arrow_clockwise,
+        visible: online,
+        action: chapters
+            ? () => _chapterRange(refresh: true, onlyCurrent: true)
+            : null,
+      ),
+      ReaderMoreEntry(
+        id: 'cacheChapter',
+        label: '缓存本章',
+        icon: CupertinoIcons.arrow_down_doc,
+        pinnable: false,
+        visible: online,
+        action: chapters ? _cacheCurrentChapter : null,
+      ),
+      ReaderMoreEntry(
+        id: 'editContent',
+        label: '编辑正文',
+        icon: CupertinoIcons.pencil,
+        pinnable: false,
+        visible: online,
+        action: _ready ? _editChapterContent : null,
+      ),
+      ReaderMoreEntry(
+        id: 'singleSource',
+        label: '单章换源',
+        group: 'chapter',
+        icon: CupertinoIcons.arrow_2_squarepath,
+        visible: online && repository.bookSources != null,
+        action: chapters ? () => _readerSwitchSource(single: true) : null,
+      ),
+      ReaderMoreEntry(
+        id: 'refreshRange',
+        label: '范围刷新',
+        group: 'chapter',
+        icon: CupertinoIcons.refresh,
+        visible: online,
+        action: chapters ? () => _chapterRange(refresh: true) : null,
+      ),
+      ReaderMoreEntry(
+        id: 'downloadRange',
+        label: '范围下载',
+        group: 'chapter',
+        icon: CupertinoIcons.cloud_download,
+        visible: online,
+        action: chapters ? () => _chapterRange(refresh: false) : null,
+      ),
+      for (final item in [
+        (
+          'clickCustomButton',
+          '书源按钮',
+          CupertinoIcons.bolt,
+          chapters && source?.hasReaderButton == true,
+        ),
+        (
+          'longClickCustomButton',
+          '长按操作',
+          CupertinoIcons.hand_draw,
+          chapters && source?.hasReaderButton == true,
+        ),
+        (
+          'pay',
+          '购买本章',
+          CupertinoIcons.cart,
+          chapters &&
+              _chapter >= 0 &&
+              _chapter < _sourceBook.chapters.length &&
+              _sourceBook.chapters[_chapter].payable &&
+              source?.hasChapterPay == true,
+        ),
+        ('login', '登录书源', CupertinoIcons.person, source?.needsLogin == true),
+        (
+          'check',
+          '检测登录',
+          CupertinoIcons.check_mark_circled,
+          source?.hasLoginCheck == true,
+        ),
+        ('edit', '编辑书源', CupertinoIcons.pencil, source != null),
+        ('disable', '禁用书源', CupertinoIcons.nosign, source?.enabled == true),
+      ])
+        ReaderMoreEntry(
+          id: 'source-${item.$1}',
+          label: item.$2,
+          icon: item.$3,
+          visible: item.$4,
+          group: 'source',
+          pinnable: false,
+          action: () => _sourceOperation(item.$1),
+        ),
+      ReaderMoreEntry(
+        id: 'rules',
+        group: 'custom',
+        label: '高亮规则',
+        icon: CupertinoIcons.paintbrush,
+        action: () => _readerExtra('rules'),
+      ),
+      ReaderMoreEntry(
+        id: 'selection',
+        group: 'custom',
+        label: '选文菜单',
+        icon: CupertinoIcons.selection_pin_in_out,
+        action: () => _readerExtra('selection'),
+      ),
+      ReaderMoreEntry(
+        id: 'eye',
+        group: 'custom',
+        label: '护眼模式',
+        icon: CupertinoIcons.eye,
+        action: () => _readerExtra('eye'),
+      ),
+    ];
   }
 
   Future<void> _openReaderMore() async {
+    _selection.clear();
+    _stopAutoScroll();
+    var current = _readerPreferences;
+    void save(ReaderPreferences value) {
+      current = value;
+      _applyReaderPreferences(value, true);
+    }
+
     final result = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
-      heightFactor: .82,
+      surfaceWrapper: _readerSurface,
+      maxHeight: math.min(760, MediaQuery.sizeOf(context).height * .82),
       maxWidth: 720,
       builder: (_) => ReaderMoreSheet(
-        entries: _ReaderPageState._readerDockCatalog,
+        entries: _readerEntries,
         dockActions: _readerPreferences.dockActions,
-        onChanged: (list) => _applyReaderPreferences(
-          _readerPreferences.copyWith(dockActions: list),
-          true,
-        ),
+        headerActions: _readerPreferences.headerActions,
+        reduceMotion: widget.state.reduceMotion,
+        onHeaderChanged: (list) => save(current.copyWith(headerActions: list)),
+        onChanged: (list) => save(current.copyWith(dockActions: list)),
       ),
     );
     if (!mounted || result == null) return;
-    _runDockAction(result);
+    runReaderEntry(_readerEntries, result);
   }
 
-  Future<void> _refreshChapterBody() async {
-    if (_sourceBook.chapters.isEmpty || !_ready) return;
-    showNovelFeedback(context, '正在刷新本章…');
-    final future = _loadContent(refresh: true);
-    _rebuildReader(() => _content = future);
-    await future;
+  Future<void> _readerExtra(
+    String kind, {
+    String selected = '',
+    BuildContext? hostContext,
+  }) async {
+    _selection.clear();
+    final motion = widget.state.reduceMotion;
+    final prefs = _readerPreferences.extras;
+    final overlayContext = hostContext ?? context;
+    void save(ReaderExtras extras, [bool persist = true]) {
+      if (mounted) {
+        _applyReaderPreferences(
+          _readerPreferences.copyWith(extras: extras),
+          persist,
+        );
+      }
+    }
+
+    switch (kind) {
+      case 'eye':
+        await showJellySheet<void>(
+          context: overlayContext,
+          surfaceWrapper: _readerSurface,
+          reduceMotion: motion,
+          maxWidth: 640,
+          builder: (_) => ReaderEyeSheet(
+            eye: prefs.eye,
+            reduceMotion: motion,
+            onChanged: (eye, persist) =>
+                save(prefs.copyWith(eye: eye), persist),
+          ),
+        );
+      case 'selection':
+        final menu = await showJellySheet<ReaderMenuConfig>(
+          context: overlayContext,
+          surfaceWrapper: _readerSurface,
+          reduceMotion: motion,
+          maxWidth: 640,
+          heightFactor: .85,
+          builder: (_) =>
+              ReaderMenuSheet(config: prefs.menu, reduceMotion: motion),
+        );
+        if (menu != null) save(prefs.copyWith(menu: menu));
+      case 'rules':
+        if (selected.isNotEmpty) {
+          final rule = await showJellySheet<ReaderHighlightRule>(
+            context: overlayContext,
+            surfaceWrapper: _readerSurface,
+            reduceMotion: motion,
+            maxWidth: 640,
+            heightFactor: .86,
+            builder: (_) =>
+                ReaderRuleEditor(selected: selected, reduceMotion: motion),
+          );
+          if (rule != null) save(prefs.copyWith(rules: [...prefs.rules, rule]));
+          return;
+        }
+        await showJellySheet<void>(
+          context: overlayContext,
+          surfaceWrapper: _readerSurface,
+          reduceMotion: motion,
+          maxWidth: 640,
+          builder: (_) => ReaderRulesSheet(
+            rules: prefs.rules,
+            reduceMotion: motion,
+            onChanged: (rules) => save(prefs.copyWith(rules: rules)),
+          ),
+        );
+    }
   }
 
   void _previewChromeProgress(double value) {

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_interactions.dart';
@@ -206,7 +207,7 @@ class _LocalImportPageState extends State<LocalImportPage> {
                 _entry(
                   id: 'manual',
                   title: '手动导入',
-                  detail: '从系统文件选择器添加书籍。',
+                  detail: Platform.isAndroid ? '选择书籍或 CBZ。单独多选图片可按文件名排序并复制为一本漫画。' : '从系统文件选择器添加书籍。',
                   icon: CupertinoIcons.arrow_down_doc,
                   enabled: !busy,
                   onPressed: widget.onManual,
