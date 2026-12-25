@@ -469,24 +469,8 @@ class ReaderPagedView extends StatefulWidget {
 
 class _ReaderPagedViewState extends State<ReaderPagedView>
     with TickerProviderStateMixin {
-  late final _turn =
-      AnimationController(
-        vsync: this,
-        duration: ReaderTurnScope.duration,
-        value: 1,
-      )..addStatusListener((status) {
-        if (status == AnimationStatus.completed &&
-            mounted &&
-            _chapterOutgoing != null) {
-          setState(() => _chapterOutgoing = null);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) {
-              widget.onReady();
-              widget.onChanged();
-            }
-          });
-        }
-      });
+  late final AnimationController _turn, _arrival;
+  late final ReaderPaperClock _paperClock;
   bool _programmaticTurn = false;
   bool _swipeFeedbackSent = false;
   bool _swipeCancelled = false;
@@ -509,25 +493,6 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
       : _spreadCount;
   final _adjacentLayouts = <int, _AdjacentLayout>{};
   final _adjacentRequests = <int, Object>{};
-  late final _paperClock = ReaderPaperClock(_turn);
-  late final _arrival =
-      AnimationController(vsync: this, duration: NovelMotion.enter, value: 1)
-        ..addStatusListener((status) {
-          if (status == AnimationStatus.completed &&
-              mounted &&
-              (_previousPage != null ||
-                  _previousSize != null ||
-                  _initialArrival)) {
-            setState(() {
-              _previousPage = null;
-              _previousSize = null;
-              _previousLeaves = const [];
-              _previousLeafSize = null;
-              _initialArrival = false;
-              _modeReconfiguration = false;
-            });
-          }
-        });
   Widget? _previousPage;
   Size? _previousSize;
   Size? _previousLeafSize;
@@ -672,6 +637,44 @@ class _ReaderPagedViewState extends State<ReaderPagedView>
   @override
   void initState() {
     super.initState();
+    // 首次分页完成前也可能退出，避免在 dispose 时才向 TickerMode 查找祖先。
+    _turn =
+        AnimationController(
+          vsync: this,
+          duration: ReaderTurnScope.duration,
+          value: 1,
+        )..addStatusListener((status) {
+          if (status == AnimationStatus.completed &&
+              mounted &&
+              _chapterOutgoing != null) {
+            setState(() => _chapterOutgoing = null);
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) {
+                widget.onReady();
+                widget.onChanged();
+              }
+            });
+          }
+        });
+    _paperClock = ReaderPaperClock(_turn);
+    _arrival =
+        AnimationController(vsync: this, duration: NovelMotion.enter, value: 1)
+          ..addStatusListener((status) {
+            if (status == AnimationStatus.completed &&
+                mounted &&
+                (_previousPage != null ||
+                    _previousSize != null ||
+                    _initialArrival)) {
+              setState(() {
+                _previousPage = null;
+                _previousSize = null;
+                _previousLeaves = const [];
+                _previousLeafSize = null;
+                _initialArrival = false;
+                _modeReconfiguration = false;
+              });
+            }
+          });
     widget.controller._owner = this;
     _layoutStyle = widget.style;
     _pendingPosition = widget.position;

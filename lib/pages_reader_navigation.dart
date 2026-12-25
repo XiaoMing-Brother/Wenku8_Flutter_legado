@@ -12,10 +12,6 @@ extension _ReaderNavigation on _ReaderPageState {
       return;
     }
     final target = _chapter + direction;
-    if (target == -1) {
-      _returnToOpening();
-      return;
-    }
     if (target < 0 || target >= _sourceBook.chapters.length) {
       if (direction > 0) unawaited(_completeReadingAtEnd());
       AppHaptics.play(context, HapticCue.boundary);
@@ -134,6 +130,7 @@ extension _ReaderNavigation on _ReaderPageState {
   void _scheduleChromeHint() {
     if (!_ready ||
         _chromeTarget ||
+        _flightActive ||
         _chromeHintQueued ||
         widget.state.readerChromeHintSeen) {
       return;
@@ -198,7 +195,7 @@ extension _ReaderNavigation on _ReaderPageState {
   }
 
   void _toggleChrome() {
-    if ((_ready || _opening) && !_toolsOpen && !_catalogueOpen && !_findOpen) {
+    if (_ready && !_toolsOpen && !_catalogueOpen && !_findOpen) {
       AppHaptics.play(context, HapticCue.action);
       _showChrome(!_chromeTarget);
     }
@@ -212,10 +209,7 @@ extension _ReaderNavigation on _ReaderPageState {
     }
     _cancelExitRequest();
     if (_toolsOpen || _catalogueOpen || _findOpen || _noteOpen) return;
-    if (_opening) {
-      if (direction > 0) _openReader();
-      return;
-    }
+    if (_flightActive) return;
     if (!_ready) {
       return;
     }

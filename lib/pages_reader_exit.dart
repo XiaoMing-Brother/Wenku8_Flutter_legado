@@ -3,7 +3,7 @@ part of 'pages.dart';
 /// 阅读页退出流程、换源结果采纳与书籍详情入口。
 extension _ReaderExitFlow on _ReaderPageState {
   Future<void> _requestExit() async {
-    if (_allowExit) return;
+    if (_allowExit || _exitInProgress) return;
     if (_toolsOpen || _catalogueOpen || _findOpen) {
       _cancelExitRequest();
       return;
@@ -27,9 +27,14 @@ extension _ReaderExitFlow on _ReaderPageState {
   Future<void> _exitReader() async {
     if (_showingMoment || _allowExit || _exitInProgress) return;
     _exitInProgress = true;
+    // 入场中立即退出时先移除遮罩，避免加书架失败后挡住正文。
+    final interrupted = _flightActive;
+    if (interrupted) _rebuildReader(_clearFlight);
     try {
       if (!await _confirmAddToShelfOnExit() || !mounted) return;
       await _presentReadingMoment();
+      if (!mounted) return;
+      if (!interrupted) await _returnToDetail();
       if (!mounted) return;
       _rebuildReader(() => _allowExit = true);
       LocalPlatform.restoreReaderBars();
@@ -37,6 +42,10 @@ extension _ReaderExitFlow on _ReaderPageState {
       if (mounted) Navigator.pop(context);
     } finally {
       _exitInProgress = false;
+      if (mounted && interrupted && !_allowExit) {
+        _syncReadingActivity();
+        _scheduleChromeHint();
+      }
     }
   }
 

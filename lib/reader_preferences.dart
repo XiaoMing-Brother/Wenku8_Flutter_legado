@@ -351,6 +351,7 @@ class ReaderPreferences {
     this.pageSpeed = ReaderPageSpeed.normal,
     this.hideSystemStatus = false,
     this.chapterEntrance = false,
+    this.glyphFlight = false,
     this.preDownloadAhead = 1,
     this.preDownloadBehind = 0,
     this.nightTextBrightness = .82,
@@ -607,6 +608,7 @@ class ReaderPreferences {
   final ReaderPageSpeed pageSpeed;
   final bool hideSystemStatus;
   final bool chapterEntrance;
+  final bool glyphFlight;
 
   /// 预下载：切章后顺带缓存后 N 章 / 前 M 章正文，离线和换章都更快。
   /// 只抓正文写进离线缓存，不预先分页，避免占内存。
@@ -969,6 +971,7 @@ class ReaderPreferences {
     'pageSpeed': pageSpeed.name,
     'hideSystemStatus': hideSystemStatus,
     'chapterEntrance': chapterEntrance,
+    if (glyphFlight) 'glyphFlight': true,
     if (preDownloadAhead != 1) 'preDownloadAhead': preDownloadAhead,
     if (preDownloadBehind != 0) 'preDownloadBehind': preDownloadBehind,
     'nightTextBrightness': nightTextBrightness,
@@ -1057,6 +1060,7 @@ class ReaderPreferences {
       'hideSystemStatus',
       'showStatusInfo',
       'chapterEntrance',
+      'glyphFlight',
       'paragraphGapOverride',
       'catalogueReversed',
     ]) {
@@ -1200,6 +1204,7 @@ class ReaderPreferences {
       edgeBrightness: json['edgeBrightness'] == true,
       hideSystemStatus: json['hideSystemStatus'] == true,
       chapterEntrance: json['chapterEntrance'] == true,
+      glyphFlight: json['glyphFlight'] == true,
       preDownloadAhead: number('preDownloadAhead', 0, 20, 1).toInt(),
       preDownloadBehind: number('preDownloadBehind', 0, 10, 0).toInt(),
       pageEffect: ReaderPageEffect.values.firstWhere(
@@ -1359,6 +1364,7 @@ class ReaderPreferences {
     ReaderPageSpeed? pageSpeed,
     bool? hideSystemStatus,
     bool? chapterEntrance,
+    bool? glyphFlight,
     int? preDownloadAhead,
     int? preDownloadBehind,
     double? nightTextBrightness,
@@ -1448,6 +1454,7 @@ class ReaderPreferences {
     pageSpeed: pageSpeed ?? this.pageSpeed,
     hideSystemStatus: hideSystemStatus ?? this.hideSystemStatus,
     chapterEntrance: chapterEntrance ?? this.chapterEntrance,
+    glyphFlight: glyphFlight ?? this.glyphFlight,
     preDownloadAhead: preDownloadAhead ?? this.preDownloadAhead,
     preDownloadBehind: preDownloadBehind ?? this.preDownloadBehind,
     nightTextBrightness: nightTextBrightness ?? this.nightTextBrightness,
@@ -1561,6 +1568,7 @@ class ReaderPreferences {
     imageMaxHeightRatio: imageMaxHeightRatio,
     hideSystemStatus: hideSystemStatus,
     chapterEntrance: chapterEntrance,
+    glyphFlight: glyphFlight,
     preDownloadAhead: preDownloadAhead,
     preDownloadBehind: preDownloadBehind,
     statusTopOffset: statusTopOffset,

@@ -205,6 +205,7 @@ extension _ReaderProgress on _ReaderPageState {
         _autoLast = null;
         _autoScroll.start();
       }
+      _flightLayoutReady();
       _revealChapter();
       _landBookmark(saved, paragraphIndex: landingParagraph);
       _savePosition();

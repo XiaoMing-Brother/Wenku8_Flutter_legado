@@ -607,7 +607,10 @@ extension _ReaderScrollBuilders on _ReaderPageState {
                               onChapterTurned: _adoptPagedChapter,
                               content: content,
                               controller: _paged,
-                              preferences: prefs,
+                              preferences:
+                                  _flightActive && prefs.chapterEntrance
+                                  ? prefs.copyWith(chapterEntrance: false)
+                                  : prefs,
                               style: paragraphStyle,
                               title: chapter.title,
                               bookTitle: _sourceBook.title,

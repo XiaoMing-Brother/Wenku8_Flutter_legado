@@ -98,6 +98,8 @@ fabric.properties
 
 # Local QA captures, personal device logs and internal development notes
 .DS_Store
+.codex-*
+/analysis/
 AGENTS.md
 /_ref_legado_md3/
 /_ref_mr/

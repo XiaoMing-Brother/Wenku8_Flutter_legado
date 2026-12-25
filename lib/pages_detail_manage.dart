@@ -612,10 +612,18 @@ extension _DetailManage on _DetailPageState {
     }
     if (_readerOpening || !mounted || !context.mounted) return;
     _readerOpening = true;
+    GlyphFlightSource? flight;
     try {
+      if (!state.effectiveReduceMotion &&
+          !MediaQuery.disableAnimationsOf(context) &&
+          state.readerPreferencesFor(novel.id).glyphFlight &&
+          _detailSurface.currentContext?.size == MediaQuery.sizeOf(context)) {
+        flight = GlyphFlightSource.capture(_detailSurface, _detailCover);
+      }
       await pushNovelPage<void>(
         context,
         ReaderPage(
+          entryFlight: flight,
           novel: novel,
           state: state,
           repository: repository,
@@ -641,9 +649,10 @@ extension _DetailManage on _DetailPageState {
             widget.onSourceSwitched?.call(book);
           },
         ),
-        reduceMotion: state.reduceMotion,
+        reduceMotion: state.reduceMotion || flight != null,
       );
     } finally {
+      flight?.image.dispose();
       _readerOpening = false;
       // Reader exit persists its final anchor without broadcasting scroll
       // changes. Refresh the label and directory marker once, without replay.

@@ -2569,6 +2569,16 @@ class _ReaderToolsState extends State<ReaderTools>
         ],
         if (category == 'turn') ...[
           const ArchiveSection(title: '章节入场', code: 'READER / CHAPTER MOTION'),
+          _switch(
+            context,
+            '字落成页',
+            prefs.glyphFlight,
+            (value) => _preferences(prefs.copyWith(glyphFlight: value)),
+          ),
+          const AppText(
+            '从详情页开始或继续阅读时，封面化为墨尘，落成正文。',
+            style: TextStyle(fontSize: 12, height: 1.6),
+          ),
           Row(
             children: [
               const Expanded(child: AppText('章节入场动画')),

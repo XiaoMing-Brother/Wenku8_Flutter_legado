@@ -37,7 +37,7 @@ extension _ReaderScaffold on _ReaderPageState {
   }) => ActiveListenableBuilder(
     listenable: widget.state.readerSettingsChanges,
     builder: (context) {
-      if (_opening || _paginated) return const SizedBox.shrink();
+      if (_paginated) return const SizedBox.shrink();
       final preferences = _readerPreferences;
       if (footer ? !preferences.showsFooter : !preferences.showsHeader) {
         return const SizedBox.shrink();
@@ -222,28 +222,8 @@ extension _ReaderScaffold on _ReaderPageState {
                                   child: MediaQuery(
                                     data: _contentMedia(context),
                                     child: Builder(
-                                      builder: (context) => _opening
-                                          ? ReaderBackground(
-                                              night: _readerPreferences
-                                                  .usesNight(appDark),
-                                              store: widget.state.backgrounds,
-                                              preferences: _readerPreferences,
-                                              paper: _readerPreferences
-                                                  .background(appDark),
-                                              reduceMotion:
-                                                  widget.state.reduceMotion,
-                                              child: BookOpeningPage(
-                                                novel: _sourceBook,
-                                                mode: _readerMode,
-                                                onOpen: _openReader,
-                                                fontFamily: _readerFontFamily,
-                                                fontFamilyFallback: widget.state
-                                                    .readerFallbackFontFamiliesFor(
-                                                      widget.novel.id,
-                                                    ),
-                                              ),
-                                            )
-                                          : _article(context, chapter, appDark),
+                                      builder: (context) =>
+                                          _article(context, chapter, appDark),
                                     ),
                                   ),
                                 ),

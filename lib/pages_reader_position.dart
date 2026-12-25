@@ -28,7 +28,6 @@ extension _ReaderPosition on _ReaderPageState {
     _idleSave = null;
     if (_detailsOpen ||
         _sourceChanged ||
-        _opening ||
         !_ready ||
         _restoring ||
         (_paginated ? !_paged.ready : !_scroll.hasClients) ||
@@ -79,8 +78,7 @@ extension _ReaderPosition on _ReaderPageState {
     bool includeParagraph = true,
     bool bookmark = false,
   }) {
-    if (_opening ||
-        !_ready ||
+    if (!_ready ||
         _restoring ||
         (_paginated ? !_paged.ready : !_scroll.hasClients) ||
         _sourceBook.chapters.isEmpty) {
@@ -312,6 +310,7 @@ extension _ReaderPosition on _ReaderPageState {
     _restorePending = null;
     _restoring = false;
     _restoreQueued = false;
+    _flightLayoutReady();
     _landBookmark(saved);
     _listeningTarget = null;
     _listeningChanged();

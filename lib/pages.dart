@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show compute, setEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
@@ -22,6 +23,7 @@ import 'font_settings_page.dart';
 import 'palette_settings_page.dart';
 import 'my_page.dart';
 import 'official_books.dart';
+import 'orbis_word_fall/glyph_flight.dart';
 import 'illustration_layout_page.dart';
 import 'illustration_placement.dart';
 import 'automatic_illustrations.dart';
@@ -195,6 +197,7 @@ part 'pages_reader_controls.dart';
 part 'pages_reader_dock.dart';
 part 'pages_reader_editing.dart';
 part 'pages_reader_exit.dart';
+part 'pages_reader_flight.dart';
 part 'pages_reader_listening.dart';
 part 'pages_reader_navigation.dart';
 part 'pages_reader_paged.dart';
@@ -1035,357 +1038,6 @@ void openDetail(
       explorationKey: ('book', novel.id),
     ),
   );
-}
-
-/// 阅读器正文开篇插屏（起点/番茄式「书封首屏」）：封面、书名、作者、三列元数据、
-/// 简介，以及「来源 + 开始阅读」。打开书正式进正文前显示这一屏。
-class BookOpeningPage extends StatelessWidget {
-  const BookOpeningPage({
-    super.key,
-    required this.novel,
-    required this.mode,
-    required this.onOpen,
-    this.fontFamily,
-    this.fontFamilyFallback = const [],
-  });
-
-  final Novel novel;
-  final ReaderMode mode;
-  final VoidCallback onOpen;
-
-  /// 与阅读正文一致的字体族；为空时退回主题默认字体。
-  final String? fontFamily;
-  final List<String> fontFamilyFallback;
-
-  int? get _wordCount => switch (novel.wordCount) {
-    final value? when value > 0 => value,
-    _ => null,
-  };
-
-  String? get _updatedDate {
-    final value = novel.lastUpdate?.trim() ?? '';
-    if (value.isEmpty) return null;
-    final match = RegExp(
-      r'(\d{4})[-./年](\d{1,2})[-./月](\d{1,2})',
-    ).firstMatch(value);
-    if (match == null) return value;
-    return '${match.group(1)}.'
-        '${match.group(2)!.padLeft(2, '0')}.'
-        '${match.group(3)!.padLeft(2, '0')}';
-  }
-
-  String _wordValue(int value) {
-    if (value < 10000) return '$value';
-    final text = (value / 10000)
-        .toStringAsFixed(2)
-        .replaceFirst(RegExp(r'0+$'), '')
-        .replaceFirst(RegExp(r'\.$'), '');
-    return text;
-  }
-
-  String _wordLabel(int value) {
-    final unit = value >= 10000 ? '万字' : '字';
-    return '$unit/${novel.isComplete ? '完本' : '连载'}';
-  }
-
-  /// 类型列：只显示第一个主标签（起点扉页类型列通常只放主分类）。
-  String get _genreText {
-    final tags = novel.tags;
-    if (tags.isNotEmpty) return tags.first;
-    return novel.genre.trim();
-  }
-
-  /// 卷首语：优先使用扉页寄语。
-  ///
-  /// 起点这类书源没有单独的「扉页寄语」字段，简介里常混着更新公告
-  /// （如「动画特别篇已播出，欢迎观看」）。这里先按句切开，跳过明显是公告 /
-  /// 推广 / 更新提示的句子，取第一句真正的正文简介；都像公告时才退回原首句。
-  String? get _epigraph {
-    final summary = novel.summary.trim();
-    if (summary.isEmpty) return null;
-    final sentences = summary
-        .split(RegExp(r'[\r\n。！？!?]+'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (sentences.isEmpty) return null;
-    final promo = RegExp(
-      r'播出|欢迎|公告|更新|腾讯|优酷|爱奇艺|视频|动画|影视|敬请|请|活动|感谢|'
-      r'PS|ps|通知|上线|开播|定档|连载|完本|新书|推荐|收藏|月票|打赏',
-    );
-    String? pick;
-    for (final s in sentences) {
-      if (!promo.hasMatch(s) && s.length >= 4) {
-        pick = s;
-        break;
-      }
-    }
-    pick ??= sentences.first;
-    return pick.length > 24 ? pick.substring(0, 24) : pick;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final author = novel.author.trim();
-    final genre = isLocalBook(novel.id) ? novel.tags.join(' · ') : _genreText;
-    final facts = [
-      if (genre.isNotEmpty)
-        _BookOpeningFact(
-          value: genre,
-          label: '类型',
-          align: CrossAxisAlignment.start,
-        ),
-      if (_updatedDate case final date?)
-        _BookOpeningFact(
-          value: date,
-          label: '上架',
-          align: CrossAxisAlignment.center,
-        ),
-      if (_wordCount case final count?)
-        _BookOpeningFact(
-          value: _wordValue(count),
-          label: _wordLabel(count),
-          align: CrossAxisAlignment.end,
-        ),
-    ];
-    double dragDistance = 0;
-    // 扉页文字统一继承阅读正文的字体族，跟随用户在设置里选择的字体。
-    return DefaultTextStyle.merge(
-      style: TextStyle(
-        fontFamily: fontFamily,
-        fontFamilyFallback: fontFamilyFallback.isEmpty
-            ? null
-            : fontFamilyFallback,
-      ),
-      child: SafeArea(
-        key: const ValueKey('reader-book-opening'),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          // 点击任意处进正文（不再依赖滚动 overscroll）。
-          onTap: onOpen,
-          onHorizontalDragStart: (_) => dragDistance = 0,
-          onHorizontalDragUpdate: (details) {
-            dragDistance += details.primaryDelta ?? 0;
-          },
-          onHorizontalDragEnd: (_) {
-            if ((mode == ReaderMode.vertical ? dragDistance : -dragDistance) >=
-                42) {
-              onOpen();
-            }
-          },
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final height = constraints.maxHeight;
-              // 对照起点 App 扉页逐项比例定位：封面顶部 10.3%、高约 17.5%、宽约
-              // 29%（屏宽），整页内容按屏高比例排布、一屏内完整显示，不滚动。
-              final coverHeight = (height * .155).clamp(140.0, 340.0);
-              final coverWidth = coverHeight / 1.35;
-              final epigraph = _epigraph;
-              return Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SizedBox(height: height * .103),
-                    Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(5),
-                        decoration: BoxDecoration(
-                          color: scheme.surface,
-                          border: Border.all(
-                            color: scheme.outlineVariant.withValues(alpha: .55),
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: .10),
-                              blurRadius: 12,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
-                        ),
-                        child: NovelCover(
-                          novel,
-                          width: coverWidth,
-                          height: coverHeight,
-                        ),
-                      ),
-                    ),
-                    SizedBox(height: height * .030),
-                    AppText(
-                      novel.title,
-                      textAlign: TextAlign.center,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 26,
-                        height: 1.25,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    if (author.isNotEmpty) ...[
-                      SizedBox(height: height * .022),
-                      AppText(
-                        author,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 16,
-                          height: 1.4,
-                          letterSpacing: 1,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                    if (facts.isNotEmpty) ...[
-                      SizedBox(height: height * .030),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final fact in facts) Expanded(child: fact),
-                        ],
-                      ),
-                    ],
-                    SizedBox(height: height * .045),
-                    if (epigraph != null) ...[
-                      _openingDashedRule(scheme),
-                      SizedBox(height: height * .030),
-                      AppText(
-                        epigraph,
-                        textAlign: TextAlign.left,
-                        style: TextStyle(
-                          fontSize: 17,
-                          height: 1.6,
-                          letterSpacing: .5,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      SizedBox(height: height * .020),
-                      AppText(
-                        '— ${author.isEmpty ? novel.author : author}',
-                        textAlign: TextAlign.right,
-                        style: TextStyle(
-                          fontSize: 15,
-                          height: 1.4,
-                          letterSpacing: .5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                      SizedBox(height: height * .030),
-                      _openingDashedRule(scheme),
-                    ],
-                    // 弹性空白把版权页脚推到接近底部（对照图一页脚在 89% 处）。
-                    const Spacer(),
-                    AppText(
-                      '— 本作品由起点中文网进行电子制作与发行 —',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.6,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    AppText(
-                      '版权所有·侵权必究',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.6,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    SizedBox(height: height * .05),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 扉页里的横向虚线分隔。
-  Widget _openingDashedRule(ColorScheme scheme) => LayoutBuilder(
-    builder: (context, constraints) {
-      const dash = 6.0;
-      const gap = 5.0;
-      final count = (constraints.maxWidth / (dash + gap)).floor();
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (var i = 0; i < count; i++)
-            SizedBox(
-              width: dash,
-              height: 1,
-              child: ColoredBox(
-                color: scheme.onSurfaceVariant.withValues(alpha: .45),
-              ),
-            ),
-        ],
-      );
-    },
-  );
-}
-
-class _BookOpeningFact extends StatelessWidget {
-  const _BookOpeningFact({
-    required this.value,
-    required this.label,
-    this.align = CrossAxisAlignment.start,
-  });
-
-  final String value;
-  final String label;
-  final CrossAxisAlignment align;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textAlign = switch (align) {
-      CrossAxisAlignment.end => TextAlign.right,
-      CrossAxisAlignment.center => TextAlign.center,
-      _ => TextAlign.left,
-    };
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      child: Column(
-        crossAxisAlignment: align,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // 三列字号统一、单行；过长的值（如多标签类型）用省略号截断，
-          // 与起点原版一致，而不是把字缩到极小破坏字号协调。
-          AppText(
-            value,
-            textAlign: textAlign,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 20,
-              height: 1.25,
-              fontWeight: FontWeight.w500,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 22),
-          AppText(
-            label,
-            textAlign: textAlign,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 14,
-              height: 1.3,
-              color: scheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// One destination owns directory loading and reading, so Back never exposes
@@ -3663,6 +3315,8 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
   bool _introStarted = false;
   bool _contentStarted = false;
   bool _readerOpening = false;
+  final _detailSurface = GlobalKey();
+  final _detailCover = GlobalKey();
   bool _shelfChanging = false;
   bool _cacheOpen = false;
   bool _refreshing = false;
@@ -3954,7 +3608,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
     final directory = _directory();
     final safe = MediaQuery.viewPaddingOf(context);
     final edge = MediaQuery.sizeOf(context).width >= 700 ? 40.0 : 24.0;
-    return PopScope(
+    final page = PopScope(
       canPop: !_sourceSwitching,
       child: ArchiveFeaturePage.immersive(
         // This page has no inline field: every editor is a glass overlay route
@@ -4170,6 +3824,7 @@ class _DetailPageState extends State<DetailPage> with TickerProviderStateMixin {
         ),
       ),
     );
+    return RepaintBoundary(key: _detailSurface, child: page);
   }
 }
 
@@ -5055,6 +4710,7 @@ typedef _PreparedReaderChapter = ({
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
     super.key,
+    this.entryFlight,
     required this.novel,
     required this.state,
     required this.repository,
@@ -5072,6 +4728,7 @@ class ReaderPage extends StatefulWidget {
   final NovelRepository repository;
   final int initialChapter;
   final bool directEntry;
+  final GlyphFlightSource? entryFlight;
   final bool promptAddToShelfOnExit;
   final ReaderBookmark? initialBookmark;
   final ReadingPosition? initialPosition;
@@ -5088,7 +4745,11 @@ class ReaderPage extends StatefulWidget {
 
 class _ReaderPageState extends State<ReaderPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  late bool _opening;
+  final _flightSurface = GlobalKey();
+  bool _flightActive = false;
+  GlyphFlightScene? _flightScene;
+  Timer? _flightTimeout;
+  late final AnimationController _flightClock;
 
   ReaderPreferences get _readerPreferences =>
       widget.state.readerPreferencesFor(widget.novel.id);
@@ -5372,7 +5033,7 @@ class _ReaderPageState extends State<ReaderPage>
       _activityAttached &&
       _activityForeground &&
       _activityRouteCurrent &&
-      !_opening &&
+      !_flightActive &&
       _ready &&
       _currentContent?.paragraphs.isNotEmpty == true &&
       !_restoring &&
@@ -5994,12 +5655,13 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void initState() {
     super.initState();
-    _opening =
-        _sourceBook.chapters.isNotEmpty &&
-        widget.initialChapter == 0 &&
-        widget.initialBookmark == null &&
-        widget.initialPosition == null &&
-        !widget.state.hasRead(widget.novel.id);
+    if (widget.entryFlight != null) {
+      _flightClock = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1200),
+      );
+      _beginFlight();
+    }
     _paper = _readerPreferences.paper;
     _readingActivity = ReadingActivitySession(
       store: widget.state.readingActivity,
@@ -6113,6 +5775,10 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
+    if (widget.entryFlight != null) {
+      _clearFlight();
+      _flightClock.dispose();
+    }
     widget.state.illustrationChanges.removeListener(_illustrationLayoutChanged);
     _selection.removeListener(_syncReadingActivity);
     _readingActivity.dispose();
@@ -6231,9 +5897,6 @@ class _ReaderPageState extends State<ReaderPage>
   }) {
     if (index < 0 || index >= _sourceBook.chapters.length) {
       return;
-    }
-    if (_opening) {
-      setState(() => _opening = false);
     }
     if (index != _chapter &&
         prepared == null &&
@@ -6453,7 +6116,7 @@ class _ReaderPageState extends State<ReaderPage>
       if (!mounted) return;
       if (action is ReaderOpenBookmark) {
         await _handleReaderAction(action);
-      } else if (action is int && (action != _chapter || _opening)) {
+      } else if (action is int && action != _chapter) {
         _go(action);
       } else if (action is BookReadingTarget) {
         _openBookTarget(action);
@@ -6550,6 +6213,7 @@ class _ReaderPageState extends State<ReaderPage>
           }
         });
         final reduce =
+            _flightActive ||
             !_readerPreferences.chapterEntrance ||
             widget.state.reduceMotion ||
             MediaQuery.disableAnimationsOf(context);
@@ -6564,7 +6228,10 @@ class _ReaderPageState extends State<ReaderPage>
     } catch (error, stack) {
       debugPrint('[reader] content load failed: $error');
       debugPrintStack(stackTrace: stack);
-      if (mounted && generation == _contentGeneration) _showChrome(true);
+      if (mounted && generation == _contentGeneration) {
+        _finishFlight();
+        _showChrome(true);
+      }
       return (content: null, error: error);
     }
   }
@@ -6680,7 +6347,7 @@ class _ReaderPageState extends State<ReaderPage>
     final appDark = appTheme.brightness == Brightness.dark;
     // 阅读页内部的界面文字跟随有效区域：显式简繁时用简体区域，避免 AppText
     // 再按香港/台湾区域转换一次，正文与目录只保留文本管线这一层转换。
-    return ReaderTextRegion(
+    final reader = ReaderTextRegion(
       region: _readerTextRegion,
       child: PopScope<void>(
         canPop: _allowExit,
@@ -6697,34 +6364,7 @@ class _ReaderPageState extends State<ReaderPage>
         ),
       ),
     );
-  }
-
-  void _openReader() {
-    if (!_opening) return;
-    _cancelExitRequest();
-    AppHaptics.play(context, HapticCue.pageTurn);
-    setState(() => _opening = false);
-  }
-
-  void _returnToOpening() {
-    if (_opening || _boundaryQueued) return;
-    _boundaryQueued = true;
-    final generation = _contentGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _boundaryQueued = false;
-      if (!mounted || generation != _contentGeneration || _chapter != 0) {
-        return;
-      }
-      _savePosition(notify: false);
-      _stopAutoScroll();
-      _suspendListeningFollow();
-      AppHaptics.play(context, HapticCue.pageTurn);
-      setState(() {
-        _ready = false;
-        _opening = true;
-      });
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    return _withFlight(reader);
   }
 
   bool _canHandoff(BuildContext context) {

@@ -17,6 +17,7 @@ extension _DetailIdentity on _DetailPageState {
           onLongPress: _changeCover,
           child: NovelCover(
             _coverNovel,
+            key: _detailCover,
             width: coverWidth,
             height: coverWidth * 1.4,
             heroTag: coverHeroTag,

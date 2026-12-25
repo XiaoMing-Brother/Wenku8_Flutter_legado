@@ -688,6 +688,7 @@ lib/offline_repository.dart
 lib/offline_widgets.dart
 lib/online_book_handoff.dart
 lib/online_component.dart
+lib/orbis_word_fall/glyph_flight.dart
 lib/pages.dart
 lib/pages_detail_actions.dart
 lib/pages_detail_directory.dart
@@ -704,6 +705,7 @@ lib/pages_reader_controls.dart
 lib/pages_reader_dock.dart
 lib/pages_reader_editing.dart
 lib/pages_reader_exit.dart
+lib/pages_reader_flight.dart
 lib/pages_reader_listening.dart
 lib/pages_reader_navigation.dart
 lib/pages_reader_paged.dart
