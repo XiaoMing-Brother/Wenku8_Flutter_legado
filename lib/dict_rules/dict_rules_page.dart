@@ -72,8 +72,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
     final rule = await showJellySheet<DictRule>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .88,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _DictRuleEditor(rule: current),
     );
     if (!mounted || rule == null) return;
@@ -167,8 +166,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
     await showJellySheet<void>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .78,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _DictRuleTester(store: _store, initialRule: rule),
     );
   }
@@ -198,7 +196,6 @@ class _DictRulesPageState extends State<DictRulesPage> {
         hint: '搜索字典名称、查询地址或提取规则',
         onChanged: (_) => setState(() {}),
         status: _toolbar(context),
-        showStatus: !_store.engineAvailable,
         error: _error,
         loading: _loading,
         empty: _empty(context),
@@ -378,7 +375,7 @@ class _DictRulesPageState extends State<DictRulesPage> {
     }
   }
 
-  Widget _empty(BuildContext context) => _store.rules.isEmpty
+  Widget _empty(BuildContext context) => _query.text.trim().isEmpty
       ? ContentNotice(
           icon: CupertinoIcons.book,
           title: appText(context, '还没有字典规则'),
@@ -467,6 +464,7 @@ class _DictRuleEditorState extends State<_DictRuleEditor> {
         const SizedBox(height: 14),
         Expanded(
           child: ListView(
+            padding: const EdgeInsets.only(top: 6),
             children: [
               _field('字典名称', _name, hint: '例如：汉典'),
               _field(
@@ -512,6 +510,7 @@ class _DictRuleEditorState extends State<_DictRuleEditor> {
         ),
         const SizedBox(height: 10),
         GlassTextButton(
+          fullWidth: true,
           key: const ValueKey('dict-rule-editor-save'),
           onPressed: _save,
           child: const AppText('保存规则'),
@@ -585,65 +584,65 @@ class _DictRuleTesterState extends State<_DictRuleTester> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const ArchiveSection(title: '测试字典规则', code: 'READER / ONLINE PREVIEW'),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          initialValue: _rule?.name,
-          decoration: const InputDecoration(labelText: '字典规则'),
-          items: [
-            for (final rule in widget.store.rules)
-              DropdownMenuItem(value: rule.name, child: Text(rule.name)),
-          ],
-          onChanged: (value) {
-            setState(() {
-              _rule = widget.store.rules
-                  .where((rule) => rule.name == value)
-                  .firstOrNull;
-            });
-          },
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _word,
-                decoration: const InputDecoration(labelText: '查询词'),
-                onSubmitted: (_) => _run(),
+  Widget build(BuildContext context) => ArchiveSheetLayout(
+    title: '测试字典规则',
+    code: 'READER / ONLINE PREVIEW',
+    body: Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          RuleTestPicker<DictRule>(
+            title: '字典规则',
+            rules: widget.store.rules,
+            selected: _rule,
+            label: (rule) => rule.name,
+            onChanged: _busy
+                ? null
+                : (rule) => setState(() {
+                    _rule = rule;
+                    _error = null;
+                    _result = '';
+                  }),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _word,
+                  decoration: const InputDecoration(labelText: '查询词'),
+                  onSubmitted: (_) => _run(),
+                ),
+              ),
+              const SizedBox(width: 10),
+              GlassTextButton(
+                onPressed: _busy || _rule == null ? null : _run,
+                child: AppText(_busy ? '查询中…' : '查询'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: ContentPanel(
+              padding: const EdgeInsets.all(12),
+              child: SingleChildScrollView(
+                child: _error != null
+                    ? AppText(
+                        _error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      )
+                    : SelectableText(
+                        _result.isEmpty ? '查询结果会显示在这里' : _result,
+                        style: const TextStyle(fontSize: 14, height: 1.65),
+                      ),
               ),
             ),
-            const SizedBox(width: 10),
-            GlassTextButton(
-              onPressed: _busy ? null : _run,
-              child: AppText(_busy ? '查询中…' : '查询'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: ContentPanel(
-            padding: const EdgeInsets.all(12),
-            child: SingleChildScrollView(
-              child: _error != null
-                  ? AppText(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    )
-                  : SelectableText(
-                      _result.isEmpty ? '查询结果会显示在这里' : _result,
-                      style: const TextStyle(fontSize: 14, height: 1.65),
-                    ),
-            ),
           ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

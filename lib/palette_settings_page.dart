@@ -123,7 +123,7 @@ class _PaletteSettingsPageState extends State<PaletteSettingsPage>
     final color = await showJellySheet<Color>(
       context: context,
       reduceMotion: state.effectiveReduceMotion,
-      heightFactor: .76,
+      size: ArchiveSheetSize.medium,
       builder: (_) => _SeedEditor(initial: state.appPalette.color),
     );
     if (color != null && mounted) {

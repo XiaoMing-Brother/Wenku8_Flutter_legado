@@ -410,7 +410,7 @@ class _BookmarkLibraryPageState extends State<BookmarkLibraryPage>
     final result = await showJellySheet<String>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .82,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(

@@ -2249,7 +2249,7 @@ Widget sectionHeader(
   required String code,
 }) => ArchiveSection(title: title, subtitle: subtitle, code: code);
 
-/// 列表行主标题：极简现代使用 HyperOS 的 16 / w400，经典档案保留原有粗细。
+/// 两套皮肤的列表标题统一使用半粗体。
 TextStyle appListTitleStyle(BuildContext context, {Color? color}) {
   final modern = UiSkinTokens.of(context).modern;
   return (modern
@@ -2258,9 +2258,9 @@ TextStyle appListTitleStyle(BuildContext context, {Color? color}) {
       .copyWith(color: color);
 }
 
-/// 列表行副信息：极简现代 13 / w400，经典档案保持 12。
+/// 列表行副信息。
 TextStyle appListDetailStyle(BuildContext context, {Color? color}) => TextStyle(
-  fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
+  fontSize: 12,
   height: 1.4,
   color: color ?? Theme.of(context).colorScheme.onSurfaceVariant,
 );
@@ -2844,6 +2844,8 @@ class ContentNotice extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final modern = UiSkinTokens.of(context).modern;
+    final inSheet =
+        context.findAncestorWidgetOfExactType<ArchiveSheetNavigator>() != null;
     return LayoutBuilder(
       builder: (context, constraints) {
         // 固定 180 高度的空态容器里，极简皮肤要压缩图标与间距，避免按钮被裁切。
@@ -2909,6 +2911,7 @@ class ContentNotice extends StatelessWidget {
                 if (onRetry != null) ...[
                   SizedBox(height: compact ? 10 : 16),
                   GlassTextButton(
+                    fullWidth: inSheet,
                     onPressed: onRetry,
                     child: AppText(actionLabel),
                   ),
@@ -3028,10 +3031,240 @@ class _NovelPageRoute<T> extends CupertinoPageRoute<T> {
       : NovelMotion.exit;
 }
 
+enum ArchiveSheetSize { small, medium, large }
+
+class ArchiveSheetHeading extends StatelessWidget {
+  const ArchiveSheetHeading({
+    super.key,
+    required this.title,
+    required this.code,
+    this.actions = const [],
+  });
+
+  final String title, code;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final detail = ArchiveSheetNavigator.isDetail(context);
+    return Row(
+      children: [
+        if (detail)
+          GlassIconButton(
+            icon: CupertinoIcons.chevron_back,
+            label: '返回上一级',
+            onPressed: () => Navigator.maybePop(context),
+          ),
+        Expanded(
+          child: ArchiveSection(
+            title: title,
+            code: code,
+            centeredTitle: detail,
+          ),
+        ),
+        ...actions,
+      ],
+    );
+  }
+}
+
+class ArchiveSheetLayout extends StatelessWidget {
+  const ArchiveSheetLayout({
+    super.key,
+    required this.title,
+    required this.code,
+    required this.body,
+    this.actions = const [],
+  });
+
+  final String title, code;
+  final Widget body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+          child: ArchiveSheetHeading(
+            title: title,
+            code: code,
+            actions: actions,
+          ),
+        ),
+        Flexible(child: body),
+      ],
+    );
+  }
+}
+
+class ArchiveSheetNavigator extends StatefulWidget {
+  const ArchiveSheetNavigator({
+    super.key,
+    required this.child,
+    required this.reduceMotion,
+  });
+  final Widget child;
+  final bool reduceMotion;
+
+  static bool isDetail(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<_SheetDetail>() != null;
+
+  static void finish<T>(BuildContext context, T result) {
+    final detail = context.findAncestorWidgetOfExactType<_SheetDetail>();
+    if (detail == null) {
+      Navigator.pop(context, result);
+    } else {
+      detail.finish(result);
+    }
+  }
+
+  @override
+  State<ArchiveSheetNavigator> createState() => _ArchiveSheetNavigatorState();
+}
+
+class _SheetDetail extends StatelessWidget {
+  const _SheetDetail({required this.finish, required this.builder});
+  final ValueChanged<Object?> finish;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) => Builder(builder: builder);
+}
+
+class _ArchiveSheetNavigatorState extends State<ArchiveSheetNavigator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _motion;
+
+  @override
+  void initState() {
+    super.initState();
+    _motion = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
+  }
+
+  Widget? _detail;
+  VoidCallback? _cancel;
+
+  Future<T?> open<T>(WidgetBuilder builder) async {
+    if (_detail != null) return null;
+    final route = ModalRoute.of(context)!;
+    final focus = FocusManager.instance.primaryFocus;
+    focus?.unfocus();
+    final completer = Completer<T?>();
+    T? result;
+    final entry = LocalHistoryEntry(
+      onRemove: () {
+        if (!completer.isCompleted) completer.complete(result);
+      },
+    );
+    _cancel = () {
+      if (!completer.isCompleted) completer.complete(null);
+    };
+    route.addLocalHistoryEntry(entry);
+    setState(() {
+      _detail = _SheetDetail(
+        builder: builder,
+        finish: (value) {
+          if (completer.isCompleted) return;
+          result = value as T?;
+          entry.remove();
+        },
+      );
+    });
+    if (widget.reduceMotion) {
+      _motion.value = 1;
+    } else {
+      _motion.forward();
+    }
+    final value = await completer.future;
+    if (!mounted) return null;
+    if (!widget.reduceMotion) {
+      try {
+        await _motion.reverse().orCancel;
+      } on TickerCanceled {
+        return null;
+      }
+    }
+    _cancel = null;
+    if (widget.reduceMotion) _motion.value = 0;
+    setState(() => _detail = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted &&
+          route.isCurrent &&
+          focus?.context != null &&
+          focus!.canRequestFocus) {
+        focus.requestFocus();
+      }
+    });
+    return value;
+  }
+
+  @override
+  void dispose() {
+    _cancel?.call();
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _detail != null;
+    final content = AnimatedBuilder(
+      animation: _motion,
+      child: widget.child,
+      builder: (context, child) {
+        final progress = Curves.easeOutCubic.transform(_motion.value);
+        return ClipRect(
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Visibility(
+                visible: !active || !_motion.isCompleted,
+                maintainState: true,
+                child: IgnorePointer(
+                  ignoring: active,
+                  child: FractionalTranslation(
+                    translation: Offset(-progress, 0),
+                    child: child,
+                  ),
+                ),
+              ),
+              if (active)
+                IgnorePointer(
+                  ignoring: !_motion.isCompleted,
+                  child: FractionalTranslation(
+                    translation: Offset(1 - progress, 0),
+                    child: _detail,
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (widget.reduceMotion) return content;
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      alignment: Alignment.topCenter,
+      curve: Curves.easeOutCubic,
+      child: content,
+    );
+  }
+}
+
 Future<T?> showJellySheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   String barrierLabel = '关闭弹层',
+  ArchiveSheetSize? size,
+  bool secondary = false,
+  bool navigable = false,
   bool reduceMotion = false,
   bool guardDragDismiss = false,
 
@@ -3046,23 +3279,37 @@ Future<T?> showJellySheet<T>({
   Widget Function(Widget)? surfaceWrapper,
   Rect? anchor,
   BuildContext? sourceContext,
-}) => _showGlassOverlay<T>(
-  context: context,
-  builder: builder,
-  barrierLabel: barrierLabel,
-  reduceMotion: reduceMotion,
-  kind: GlassOverlayKind.sheet,
-  guardDragDismiss: guardDragDismiss,
-  confirmation: confirmation,
-  flush: flush,
-  previewing: previewing,
-  heightFactor: heightFactor,
-  maxWidth: maxWidth,
-  maxHeight: maxHeight,
-  surfaceWrapper: surfaceWrapper,
-  anchor: anchor,
-  sourceContext: sourceContext,
-);
+}) {
+  if (!context.mounted) return Future<T?>.value();
+  if (secondary) {
+    final host = context.findAncestorStateOfType<_ArchiveSheetNavigatorState>();
+    if (host != null) return host.open<T>(builder);
+  }
+  final calm = reduceMotion || MediaQuery.disableAnimationsOf(context);
+  return _showGlassOverlay<T>(
+    context: context,
+    builder: size == null && !navigable
+        ? builder
+        : (_) => ArchiveSheetNavigator(
+            reduceMotion: calm,
+            child: Builder(builder: builder),
+          ),
+    barrierLabel: barrierLabel,
+    reduceMotion: reduceMotion,
+    kind: GlassOverlayKind.sheet,
+    guardDragDismiss: guardDragDismiss,
+    confirmation: confirmation,
+    flush: flush,
+    previewing: previewing,
+    heightFactor: size == ArchiveSheetSize.large ? .85 : heightFactor,
+    maxWidth: size == null ? maxWidth : 720,
+    maxHeight: maxHeight,
+    surfaceWrapper: surfaceWrapper,
+    anchor: anchor,
+    sourceContext: sourceContext,
+    sheetSize: size,
+  );
+}
 
 /// The trigger holds its layout slot while its material stretches into the
 /// route. Restore it after the reverse transition, never behind a second lens.
@@ -3212,6 +3459,7 @@ Future<T?> _showGlassOverlay<T>({
   double? maxWidth,
   double? maxHeight,
   Widget Function(Widget)? surfaceWrapper,
+  ArchiveSheetSize? sheetSize,
 }) async {
   if (!context.mounted) return null;
   if (_activeGlassOverlays[context] == true) return null;
@@ -3224,8 +3472,17 @@ Future<T?> _showGlassOverlay<T>({
   final parent = ModalRoute.of(context);
   // 固定高度表单共用三档。二级面板留出上一级的边缘，短内容仍按需收缩。
   var extent = heightFactor;
-  if (extent != null && !flush && anchor == null && !confirmation && previewing == null) {
-    extent = extent <= .6 ? .6 : extent <= .76 ? .66 : .88;
+  if (sheetSize == null &&
+      extent != null &&
+      !flush &&
+      anchor == null &&
+      !confirmation &&
+      previewing == null) {
+    extent = extent <= .6
+        ? .6
+        : extent <= .76
+        ? .66
+        : .88;
     if (parent is _GlassOverlayRoute && parent.heightFactor != null) {
       extent = math.min(extent, math.max(.56, parent.heightFactor! - .04));
     }
@@ -3246,6 +3503,7 @@ Future<T?> _showGlassOverlay<T>({
     themes: InheritedTheme.capture(from: context, to: navigator.context),
     previewing: previewing,
     heightFactor: extent,
+    sheetSize: sheetSize,
     maxWidth: maxWidth,
     maxHeight: maxHeight,
     surfaceWrapper: surfaceWrapper,
@@ -3604,6 +3862,7 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
     this.heightFactor,
     this.maxWidth,
     this.maxHeight,
+    this.sheetSize,
     this.surfaceWrapper,
     this.preferBelow = false,
     this.guardDragDismiss = false,
@@ -3624,6 +3883,7 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
   final double? heightFactor;
   final double? maxWidth;
   final double? maxHeight;
+  final ArchiveSheetSize? sheetSize;
   final Widget Function(Widget)? surfaceWrapper;
   final bool preferBelow;
   final bool guardDragDismiss;
@@ -3849,10 +4109,11 @@ class _GlassOverlayRoute<T> extends PopupRoute<T>
                 dockSheet ? origin.bottom : origin?.top ?? calm.bottom,
                 calm.bottom,
               );
-              final available = math.min(
-                maxHeight ?? double.infinity,
-                math.max(0.0, calmBottom - calm.top - 22),
-              );
+              final available = math.min(switch (sheetSize) {
+                ArchiveSheetSize.small => constraints.maxHeight * .45,
+                ArchiveSheetSize.medium => constraints.maxHeight * .65,
+                _ => maxHeight ?? double.infinity,
+              }, math.max(0.0, calmBottom - calm.top - 22));
               // Same panel, displaced instead of reshaped: the keyboard only
               // takes room away when the panel would run past the top edge.
               final panelHeight = math.min(
@@ -4036,7 +4297,10 @@ class _GlassSheetState extends State<_GlassSheet>
         if ((details.primaryVelocity ?? 0) > 550 ||
             _drag.value > box.size.height * .24) {
           AppHaptics.play(context, HapticCue.action);
-          if (widget.guardDragDismiss) {
+          if (ModalRoute.of(context)?.willHandlePopInternally == true) {
+            _restore();
+            Navigator.of(context).maybePop();
+          } else if (widget.guardDragDismiss) {
             // Editors opt in without changing existing sheets' drag contract.
             if (ModalRoute.of(context)?.popDisposition ==
                 RoutePopDisposition.doNotPop) {

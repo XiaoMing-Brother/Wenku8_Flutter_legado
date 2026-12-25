@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'app_ui.dart';
-import 'ui_skin.dart';
 import 'archive_search_page.dart';
 import 'feature_pages.dart';
 
@@ -32,22 +31,19 @@ class RuleListPage extends StatefulWidget {
     this.testLabel = '测试',
     this.builtinLabel,
     this.onBuiltin,
-    this.dockToggle,
     this.pickMode = false,
-    this.showStatus = false,
   });
   final String id, title, code, menuLabel, hint, testLabel;
   final String? builtinLabel, error;
   final TextEditingController query;
   final ValueChanged<String> onChanged;
   final Widget status, empty;
-  final bool loading, reduceMotion, pickMode, showStatus;
+  final bool loading, reduceMotion, pickMode;
   final int itemCount;
   final IndexedWidgetBuilder itemBuilder;
   final ReorderCallback onReorder;
   final VoidCallback onAdd, onPaste, onFile, onExport, onTest;
   final VoidCallback? onBuiltin;
-  final Widget? dockToggle;
 
   @override
   State<RuleListPage> createState() => _RuleListPageState();
@@ -89,12 +85,9 @@ class _RuleListPageState extends State<RuleListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final modern = UiSkinTokens.of(context).modern;
-    final showStatus = modern || widget.showStatus || widget.error != null;
     final padding = ArchiveSearchPage.listPadding(
       context,
       hasDock: !widget.pickMode,
-      hasStatus: showStatus,
     );
     return ArchiveSearchPage(
       title: widget.title,
@@ -105,15 +98,12 @@ class _RuleListPageState extends State<RuleListPage> {
       onChanged: widget.onChanged,
       inputKey: ValueKey('${widget.id}-search'),
       lockSearch: _dragging,
-      status: modern
-          ? widget.error == null
-                ? widget.status
-                : SingleChildScrollView(
-                    primary: false,
-                    child: FeatureError(widget.error),
-                  )
-          : FeatureError(widget.error),
-      showStatus: showStatus,
+      status: widget.error == null
+          ? widget.status
+          : SingleChildScrollView(
+              primary: false,
+              child: FeatureError(widget.error),
+            ),
       actions: [
         if (!widget.pickMode)
           GlassMenuAnchor(
@@ -130,7 +120,6 @@ class _RuleListPageState extends State<RuleListPage> {
       dock: widget.pickMode
           ? null
           : ArchiveActionDock(
-              toggle: widget.dockToggle,
               addLabel: '新建规则',
               onAdd: widget.loading ? null : (_) => widget.onAdd(),
               actions: [
@@ -175,4 +164,80 @@ class _RuleListPageState extends State<RuleListPage> {
             ),
     );
   }
+}
+
+class RuleTestPicker<T extends Object> extends StatelessWidget {
+  const RuleTestPicker({
+    super.key,
+    required this.title,
+    required this.rules,
+    required this.selected,
+    required this.label,
+    required this.onChanged,
+  });
+
+  final String title;
+  final List<T> rules;
+  final T? selected;
+  final String Function(T) label;
+  final ValueChanged<T>? onChanged;
+
+  Future<void> _pick(BuildContext context) async {
+    final choice = await showJellySheet<T>(
+      context: context,
+      secondary: true,
+      size: ArchiveSheetSize.large,
+      reduceMotion: MediaQuery.disableAnimationsOf(context),
+      builder: (sheet) => ArchiveSheetLayout(
+        title: '选择$title',
+        code: 'RULES / SELECTION',
+        body: ListView.separated(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          itemCount: rules.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 14),
+          itemBuilder: (context, index) {
+            final item = rules[index];
+            return ContentPanel(
+              onTap: () => ArchiveSheetNavigator.finish(sheet, item),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: AppText(
+                      label(item),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: appListTitleStyle(context),
+                    ),
+                  ),
+                  if (item == selected)
+                    const ArchiveIcon(CupertinoIcons.checkmark, size: 18),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    if (context.mounted && choice != null && choice != selected) {
+      onChanged?.call(choice);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => GlassTextButton(
+    fullWidth: true,
+    onPressed: rules.isEmpty || onChanged == null ? null : () => _pick(context),
+    child: Row(
+      children: [
+        Expanded(
+          child: AppText(
+            selected == null ? '选择$title' : '$title · ${label(selected!)}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        const ArchiveIcon(CupertinoIcons.chevron_right, size: 16),
+      ],
+    ),
+  );
 }

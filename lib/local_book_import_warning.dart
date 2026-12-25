@@ -17,9 +17,8 @@ Future<void> showLocalBookImportIssues(
 }) => showJellySheet<void>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: .86,
-  maxWidth: 640,
   guardDragDismiss: true,
+  size: ArchiveSheetSize.large,
   builder: (_) => LocalBookImportIssuesSheet(book: book, books: books),
 );
 

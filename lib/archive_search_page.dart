@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'app_palette.dart';
 import 'app_search_field.dart';
 import 'app_ui.dart';
 import 'glass_palette.dart';
@@ -23,7 +24,7 @@ class ArchiveSearchPage extends StatefulWidget {
     this.reduceMotion = false,
     this.lockSearch = false,
     this.showSearch = true,
-    this.showStatus = false,
+    this.showStatus = true,
   });
 
   final String title, code, hint;
@@ -51,7 +52,7 @@ class ArchiveSearchPage extends StatefulWidget {
     BuildContext context, {
     bool hasDock = true,
     bool hasSearch = true,
-    bool hasStatus = false,
+    bool hasStatus = true,
   }) {
     final page = featurePadding(context);
     return EdgeInsets.fromLTRB(
@@ -123,11 +124,6 @@ class _ArchiveSearchPageState extends State<ArchiveSearchPage>
       return;
     }
     if (position.outOfRange) return;
-    if (!UiSkinTokens.of(context).modern) {
-      _fold.stop();
-      _setFold(offset / _collapseDistance);
-      return;
-    }
     // 反向滚动看累计位移，不要求长列表先回到页首。
     if (delta < 0) {
       _reverseTravel -= delta;
@@ -161,15 +157,9 @@ class _ArchiveSearchPageState extends State<ArchiveSearchPage>
   }
 
   void _expand() {
-    _revealed = UiSkinTokens.of(context).modern;
+    _revealed = true;
     _reverseTravel = 0;
     final animation = _animateFold(0);
-    if (!_revealed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _focus.requestFocus();
-      });
-      return;
-    }
     animation.then((_) {
       if (!mounted) return;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -192,8 +182,7 @@ class _ArchiveSearchPageState extends State<ArchiveSearchPage>
         !_focus.hasFocus &&
         !_fold.isAnimating &&
         _fold.value > 0 &&
-        _fold.value < 1 &&
-        UiSkinTokens.of(context).modern) {
+        _fold.value < 1) {
       // 松手时吸附到可点按的一端，避免两个搜索入口都停在禁用区间。
       _revealed = _fold.value < .5;
       _animateFold(_revealed ? 0 : 1);
@@ -220,7 +209,10 @@ class _ArchiveSearchPageState extends State<ArchiveSearchPage>
                   child: Container(
                     color: UiSkinTokens.of(context).modern
                         ? Theme.of(context).scaffoldBackgroundColor
-                        : null,
+                        : Theme.of(
+                                context,
+                              ).extension<AppTonalColors>()?.pageStart ??
+                              Theme.of(context).colorScheme.surface,
                     padding: padding,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -376,14 +368,11 @@ class ArchiveActionDock extends StatelessWidget {
     required this.actions,
     required this.addLabel,
     required this.onAdd,
-    this.toggle,
   });
   static const height = 64.0;
-  static const toggleWidth = 108.0;
   final List<ArchiveDockAction> actions;
   final String addLabel;
   final ValueChanged<BuildContext>? onAdd;
-  final Widget? toggle;
 
   @override
   Widget build(BuildContext context) {
@@ -402,10 +391,7 @@ class ArchiveActionDock extends StatelessWidget {
       thickness: modern ? 18 : 20,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Row(
-        children: [
-          for (final action in actions) Expanded(child: action),
-          if (toggle != null) SizedBox(width: toggleWidth, child: toggle),
-        ],
+        children: [for (final action in actions) Expanded(child: action)],
       ),
     );
     Widget addButton(BuildContext anchor) {
@@ -463,12 +449,7 @@ class ArchiveActionDock extends StatelessWidget {
 
     return SizedBox(
       height: height,
-      width:
-          actions.length * 70.0 +
-          (toggle == null ? 0 : toggleWidth) +
-          12 +
-          height +
-          12,
+      width: actions.length * 70.0 + 12 + height + 12,
       child: Row(
         children: [
           Expanded(
@@ -558,52 +539,6 @@ class ArchiveDockAction extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class ArchiveDockToggle extends StatelessWidget {
-  const ArchiveDockToggle({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.onChanged,
-    this.toggleKey,
-  });
-
-  final String label;
-  final bool value;
-  final Future<void> Function(bool)? onChanged;
-  final Key? toggleKey;
-
-  @override
-  Widget build(BuildContext context) {
-    final modern = UiSkinTokens.of(context).modern;
-    return SizedBox(
-      width: ArchiveActionDock.toggleWidth,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          AppControls.toggle(
-            context,
-            key: toggleKey,
-            value: value,
-            onChanged: onChanged,
-          ),
-          if (modern) const SizedBox(height: 2),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: AppText(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: modern ? 13 : 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

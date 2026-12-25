@@ -2,13 +2,11 @@ part of 'pages.dart';
 
 /// 详情页书架与分享动作：入架提示、分类选择、分享与复制链接。
 extension _DetailShelf on _DetailPageState {
-
   Future<void> _openReadRecord() async {
     await showJellySheet<void>(
       context: context,
       reduceMotion: _reduceMotion,
-      heightFactor: .82,
-      maxWidth: 620,
+      size: ArchiveSheetSize.large,
       builder: (_) => BookReadRecordSheet(
         state: state,
         bookId: novel.id,

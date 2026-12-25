@@ -19,7 +19,7 @@ Future<({int updated, int failed})?> showBookTagsSheet(
   final result = await showJellySheet<(String, String)>(
     context: context,
     reduceMotion: reduceMotion,
-    heightFactor: .5,
+    size: ArchiveSheetSize.medium,
     builder: (sheet) => SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       child: Column(
@@ -57,6 +57,7 @@ Future<({int updated, int failed})?> showBookTagsSheet(
           ),
           const SizedBox(height: 16),
           GlassTextButton(
+            fullWidth: true,
             key: const ValueKey('batch-tags-save'),
             onPressed: () => Navigator.pop(sheet, (tags.text, remark.text)),
             child: const AppText('应用到所选书籍'),

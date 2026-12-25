@@ -548,18 +548,13 @@ extension _SettingsSections on SettingsPage {
   }
 }
 
-/// 极简现代设置行沿用 `mi_like_ui` 的 16 / w400；经典档案保持原有的 14 / w600。
 class _SettingTitle extends StatelessWidget {
   const _SettingTitle(this.text);
   final String text;
 
   @override
-  Widget build(BuildContext context) => AppText(
-    text,
-    style: UiSkinTokens.of(context).modern
-        ? ModernTypography.settingTitle
-        : const TextStyle(fontWeight: FontWeight.w600),
-  );
+  Widget build(BuildContext context) =>
+      AppText(text, style: appListTitleStyle(context));
 }
 
 class _SettingsList extends StatefulWidget {
@@ -624,7 +619,7 @@ class _SettingsListState extends State<_SettingsList> {
     final selected = await showJellySheet<FeatureEntry>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
-      heightFactor: .84,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
@@ -632,7 +627,8 @@ class _SettingsListState extends State<_SettingsList> {
           const SizedBox(height: 14),
           GlassTextButton(
             fullWidth: true,
-            onPressed: () => _showReaderGuide(sheet, widget.state, widget.repository),
+            onPressed: () =>
+                _showReaderGuide(sheet, widget.state, widget.repository),
             child: const AppText('开始阅读与点按手势'),
           ),
           for (final entry in entries)
@@ -751,14 +747,18 @@ class _SettingsListState extends State<_SettingsList> {
   }
 }
 
-Future<void> _showReaderGuide(BuildContext context, LibraryState state, NovelRepository? repository) async {
+Future<void> _showReaderGuide(
+  BuildContext context,
+  LibraryState state,
+  NovelRepository? repository,
+) async {
   final local = repository is OfflineNovelRepository ? repository.local : null;
   final sources = repository == null ? null : bookSourceLibraryOf(repository);
   final prefs = state.readerPreferences;
   final action = await showJellySheet<String>(
     context: context,
-    heightFactor: .82,
     reduceMotion: state.reduceMotion,
+    size: ArchiveSheetSize.large,
     builder: (sheet) => ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
@@ -769,24 +769,51 @@ Future<void> _showReaderGuide(BuildContext context, LibraryState state, NovelRep
           if (repository != null) '从备份迁移',
         ]) ...[
           const SizedBox(height: 14),
-          GlassTextButton(fullWidth: true, onPressed: () => Navigator.pop(sheet, choice), child: AppText(choice)),
+          GlassTextButton(
+            fullWidth: true,
+            onPressed: () => Navigator.pop(sheet, choice),
+            child: AppText(choice),
+          ),
         ],
         const SizedBox(height: 24),
         const ArchiveSection(title: '正文点按示意', code: 'READER / GESTURES'),
         const AppText('以下按当前通用设置展示。控件展开后，再点正文即可收起。'),
         for (var row = 0; row < 3; row++) ...[
           const SizedBox(height: 8),
-          Row(children: [
-            for (var col = 0; col < 3; col++)
-              Expanded(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: ColoredBox(color: Theme.of(sheet).colorScheme.surfaceContainerHighest,
-                  child: Padding(padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: AppText(readerTapAt(prefs, (col + .5) / 3, (row + .5) / 3).label,
-                      textAlign: TextAlign.center, style: const TextStyle(fontSize:12)))))),
-          ]),
+          Row(
+            children: [
+              for (var col = 0; col < 3; col++)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    child: ColoredBox(
+                      color: Theme.of(
+                        sheet,
+                      ).colorScheme.surfaceContainerHighest,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: AppText(
+                          readerTapAt(
+                            prefs,
+                            (col + .5) / 3,
+                            (row + .5) / 3,
+                          ).label,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ],
         const SizedBox(height: 14),
-        GlassTextButton(fullWidth:true,onPressed: () => Navigator.pop(sheet),child: AppText(state.showWelcome ? '跳过，稍后在使用帮助查看' : '知道了')),
+        GlassTextButton(
+          fullWidth: true,
+          onPressed: () => Navigator.pop(sheet),
+          child: AppText(state.showWelcome ? '跳过，稍后在使用帮助查看' : '知道了'),
+        ),
       ],
     ),
   );
@@ -794,16 +821,28 @@ Future<void> _showReaderGuide(BuildContext context, LibraryState state, NovelRep
   if (!context.mounted) return;
   switch (action) {
     case '导入本地书':
-      final importer = LocalBookImporter(books:local!,library:state);
+      final importer = LocalBookImporter(books: local!, library: state);
       try {
         await importer.openImportPage(context);
       } finally {
         importer.dispose();
       }
     case '添加书源':
-      await pushNovelPage<void>(context, BookSourcesPage(library:sources!, repository:repository,
-        onOpenBook:(page,book)=>openDetail(page,book,state,repository!)), reduceMotion:state.reduceMotion);
+      await pushNovelPage<void>(
+        context,
+        BookSourcesPage(
+          library: sources!,
+          repository: repository,
+          onOpenBook: (page, book) =>
+              openDetail(page, book, state, repository!),
+        ),
+        reduceMotion: state.reduceMotion,
+      );
     case '从备份迁移':
-      await pushNovelPage<void>(context, LibraryBackupPage(state:state,repository:repository!), reduceMotion:state.reduceMotion);
+      await pushNovelPage<void>(
+        context,
+        LibraryBackupPage(state: state, repository: repository!),
+        reduceMotion: state.reduceMotion,
+      );
   }
 }

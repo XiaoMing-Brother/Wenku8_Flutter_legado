@@ -14,6 +14,7 @@ import 'reader_annotation_editor.dart';
 import 'reader_bookmark_excerpt.dart';
 import 'local_platform.dart';
 import 'reader_preferences.dart';
+import 'reader_extras_sheet.dart' show ReaderRulesSheet;
 import 'chinese_conversion.dart';
 import 'reader_appearance.dart';
 import 'ui_skin.dart';
@@ -54,7 +55,7 @@ class _ReaderKeyRecorderState extends State<_ReaderKeyRecorder> {
         'capturePageKey',
       );
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context, code);
+        ArchiveSheetNavigator.finish(context, code);
       }
     } catch (_) {
       if (mounted) setState(() => _error = '按键录入不可用，请关闭后重试');
@@ -62,18 +63,19 @@ class _ReaderKeyRecorderState extends State<_ReaderKeyRecorder> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => SingleChildScrollView(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ArchiveSection(
+        ArchiveSheetHeading(
           title: widget.previous ? '录入上一页按键' : '录入下一页按键',
           code: 'READER / PAGE KEY',
         ),
         AppText(_error ?? '按下并松开一个实体键。同一按键重新录入后使用新的方向，系统返回键不参与绑定。'),
         GlassTextButton(
+          fullWidth: true,
           onPressed: () => Navigator.pop(context),
           child: const AppText('取消'),
         ),
@@ -361,6 +363,7 @@ class _ReaderChapterProgressState extends State<ReaderChapterProgress> {
                     const SizedBox(height: 8),
                     GlassTextButton(
                       key: const ValueKey('reader-open-find'),
+                      fullWidth: true,
                       onPressed: widget.position == null ? null : widget.onFind,
                       child: const AppText('章内查找'),
                     ),
@@ -524,10 +527,8 @@ class _ReaderToolsState extends State<ReaderTools>
   ReaderLook get _look => _readerPreferences.lookFor(_night);
   double get _fontSize => widget.state.readerFontSizeFor(widget.novel.id);
   double get _lineHeight => widget.state.readerLineHeightFor(widget.novel.id);
-  bool get _replaceRulesEnabled => widget.state.replaceRulesEnabledFor(
-    widget.novel.id,
-    fallback: ReplaceRuleStore.shared.enabled,
-  );
+  bool get _replaceRulesEnabled =>
+      widget.state.replaceRulesEnabledFor(widget.novel.id);
   bool get _replaceRulesOverridden =>
       widget.state.replaceRulesOverriddenFor(widget.novel.id);
   bool _changingScope = false;
@@ -544,8 +545,8 @@ class _ReaderToolsState extends State<ReaderTools>
     final selected = await showJellySheet<ReaderThemeSelection>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
-      heightFactor: .92,
-      maxWidth: 720,
+      secondary: true,
+      size: ArchiveSheetSize.large,
       builder: (_) => ReaderThemePicker(
         initialNight: night,
         selectedId: prefs.lookFor(_night).theme?.id,
@@ -575,19 +576,25 @@ class _ReaderToolsState extends State<ReaderTools>
     final selected = await showJellySheet<ReaderTapAction>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      secondary: true,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const ArchiveSection(title: '点按动作', code: 'READER / TAP ACTION'),
+              const ArchiveSheetHeading(
+                title: '点按动作',
+                code: 'READER / TAP ACTION',
+              ),
               GlassChoiceGroup<ReaderTapAction>(
                 name: 'tap-action',
                 label: '第 ${index ~/ 3 + 1} 行，第 ${index % 3 + 1} 列',
                 value: grid[index],
                 options: {for (final action in choices) action: action.label},
-                onChanged: (value) => Navigator.pop(sheet, value),
+                onChanged: (value) =>
+                    ArchiveSheetNavigator.finish(sheet, value),
               ),
             ],
           ),
@@ -605,6 +612,8 @@ class _ReaderToolsState extends State<ReaderTools>
     final code = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      secondary: true,
+      size: ArchiveSheetSize.small,
       builder: (_) => _ReaderKeyRecorder(previous: previous),
     );
     await LocalPlatform.readerControls
@@ -694,7 +703,7 @@ class _ReaderToolsState extends State<ReaderTools>
     }
   }
 
-  Future<void> _followGlobalReplaceRules() async {
+  Future<void> _resetReplaceRules() async {
     try {
       await widget.state.clearReplaceRulesOverride(widget.novel.id);
       if (mounted) setState(() {});
@@ -824,13 +833,17 @@ class _ReaderToolsState extends State<ReaderTools>
   Future<void> _editBookmark(ReaderBookmark mark) async {
     setState(() => _storageError = null);
     try {
-      await showReaderAnnotationEditor(
+      await pushNovelPage<ReaderBookmark>(
         context,
-        state: widget.state,
-        novelId: widget.novel.id,
-        novel: widget.novel,
-        bookmark: mark,
-        rangeContextResolver: widget.rangeContextResolver,
+        ReaderAnnotationEditor(
+          state: widget.state,
+          novelId: widget.novel.id,
+          novel: widget.novel,
+          bookmark: mark,
+          rangeContextResolver: widget.rangeContextResolver,
+          asPage: true,
+        ),
+        reduceMotion: widget.state.reduceMotion,
       );
     } catch (_) {
       if (mounted) {
@@ -925,7 +938,19 @@ class _ReaderToolsState extends State<ReaderTools>
             ),
         ],
       );
-      final panel = compact
+      final panel = _category == 'rules'
+          ? ReaderRulesSheet(
+              rules: _readerPreferences.extras.rules,
+              reduceMotion: widget.state.reduceMotion,
+              onBack: _returnCategories,
+              onChanged: (rules) {
+                final prefs = _readerPreferences;
+                _preferences(
+                  prefs.copyWith(extras: prefs.extras.copyWith(rules: rules)),
+                );
+              },
+            )
+          : compact
           ? SingleChildScrollView(
               key: const ValueKey('reader-settings-scroll'),
               primary: false,
@@ -933,7 +958,7 @@ class _ReaderToolsState extends State<ReaderTools>
             )
           : contents;
       return PopScope<Object>(
-        canPop: !nested,
+        canPop: !nested || !Visibility.of(context),
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop && nested) {
             _returnCategories();
@@ -1006,7 +1031,7 @@ class _ReaderToolsState extends State<ReaderTools>
   }
 
   void _openCategory(String id, BuildContext tileContext) {
-    if (const {'eye', 'rules', 'selection'}.contains(id)) {
+    if (const {'eye', 'selection'}.contains(id)) {
       widget.onReaderExtra?.call(id);
       return;
     }
@@ -1094,21 +1119,19 @@ class _ReaderToolsState extends State<ReaderTools>
             maintainSize: true,
             maintainState: true,
             maintainAnimation: true,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: GlassTextButton(
-                key: const ValueKey('reader-paragraph-gap-original'),
-                compact: true,
-                onPressed: _readerPreferences.paragraphGapOverride
-                    ? () => _preferences(
-                        _readerPreferences.copyWith(
-                          paragraphGap: 12,
-                          paragraphGapOverride: false,
-                        ),
-                      )
-                    : null,
-                child: const AppText('恢复原书段距'),
-              ),
+            child: GlassTextButton(
+              key: const ValueKey('reader-paragraph-gap-original'),
+              compact: true,
+              fullWidth: true,
+              onPressed: _readerPreferences.paragraphGapOverride
+                  ? () => _preferences(
+                      _readerPreferences.copyWith(
+                        paragraphGap: 12,
+                        paragraphGapOverride: false,
+                      ),
+                    )
+                  : null,
+              child: const AppText('恢复原书段距'),
             ),
           ),
       ],
@@ -1350,37 +1373,47 @@ class _ReaderToolsState extends State<ReaderTools>
                       if (group.$1 == '高级设置')
                         GlassTextButton(
                           fullWidth: true,
-                          onPressed: () => setState(() => _advanced = !_advanced),
-                          child: AppText(_advanced ? '收起高级设置' :
-                            widget.scope == ReaderToolsScope.appearance ? '高级设置 · 页眉页脚' : '高级设置 · 页眉页脚、高亮、选文'),
+                          onPressed: () =>
+                              setState(() => _advanced = !_advanced),
+                          child: AppText(
+                            _advanced
+                                ? '收起高级设置'
+                                : widget.scope == ReaderToolsScope.appearance
+                                ? '高级设置 · 页眉页脚'
+                                : '高级设置 · 页眉页脚、高亮、选文',
+                          ),
                         )
-                      else ArchiveSection(
-                        title: group.$1,
-                        code: group.$1 == '排版与外观'
-                            ? 'READER / TYPOGRAPHY'
-                            : 'READER / READING',
-                      ),
+                      else
+                        ArchiveSection(
+                          title: group.$1,
+                          code: group.$1 == '排版与外观'
+                              ? 'READER / TYPOGRAPHY'
+                              : 'READER / READING',
+                        ),
                       const SizedBox(height: 8),
                       if (group.$1 != '高级设置' || _advanced)
-                      GridView.builder(
-                        key: ValueKey(
-                          'reader-settings-category-grid-${group.$1}',
+                        GridView.builder(
+                          key: ValueKey(
+                            'reader-settings-category-grid-${group.$1}',
+                          ),
+                          // The sheet/list already owns its insets. Inheriting the
+                          // reader's system padding here leaves a second gap.
+                          padding: EdgeInsets.zero,
+                          primary: false,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: group.$2.length,
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                crossAxisSpacing: 10,
+                                mainAxisSpacing: 10,
+                                mainAxisExtent:
+                                    104 + math.max(0, textScale - 1) * 64,
+                              ),
+                          itemBuilder: (context, index) =>
+                              tile(group.$2[index]),
                         ),
-                        // The sheet/list already owns its insets. Inheriting the
-                        // reader's system padding here leaves a second gap.
-                        padding: EdgeInsets.zero,
-                        primary: false,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: group.$2.length,
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: columns,
-                          crossAxisSpacing: 10,
-                          mainAxisSpacing: 10,
-                          mainAxisExtent: 104 + math.max(0, textScale - 1) * 64,
-                        ),
-                        itemBuilder: (context, index) => tile(group.$2[index]),
-                      ),
                       const SizedBox(height: 16),
                     ],
                 ],
@@ -1419,7 +1452,7 @@ class _ReaderToolsState extends State<ReaderTools>
     required bool compact,
     bool shrinkWrap = false,
   }) {
-    const padding = EdgeInsets.fromLTRB(24, 4, 24, 24);
+    const padding = EdgeInsets.fromLTRB(24, 8, 24, 24);
     if (compact) {
       return Padding(
         padding: padding,
@@ -1447,13 +1480,11 @@ class _ReaderToolsState extends State<ReaderTools>
     required String category,
   }) => _settingsItems([
     if (category == 'body' || category == 'title' || category == 'page')
-      Align(
-        alignment: Alignment.centerRight,
-        child: GlassTextButton(
-          compact: true,
-          onPressed: widget.onReset,
-          child: const AppText('恢复默认排版'),
-        ),
+      GlassTextButton(
+        compact: true,
+        fullWidth: true,
+        onPressed: widget.onReset,
+        child: const AppText('恢复默认排版'),
       ),
     if (category == 'page')
       const ArchiveSection(title: '布局', code: 'READER / LAYOUT'),
@@ -1700,13 +1731,11 @@ class _ReaderToolsState extends State<ReaderTools>
               ],
             ),
             if (_replaceRulesOverridden)
-              Align(
-                alignment: Alignment.centerRight,
-                child: GlassTextButton(
-                  compact: true,
-                  onPressed: _followGlobalReplaceRules,
-                  child: const AppText('跟随全局设置'),
-                ),
+              GlassTextButton(
+                compact: true,
+                fullWidth: true,
+                onPressed: _resetReplaceRules,
+                child: const AppText('恢复默认（关闭）'),
               ),
           ],
         ),
@@ -1726,6 +1755,7 @@ class _ReaderToolsState extends State<ReaderTools>
       _adjustment(
         GlassTextButton(
           key: const ValueKey('reader-font-choice'),
+          fullWidth: true,
           onPressed: () => pushNovelPage<void>(
             context,
             FontSettingsPage(
@@ -2437,6 +2467,7 @@ class _ReaderToolsState extends State<ReaderTools>
           widget.listeningBuilder != null)
         GlassTextButton(
           key: const ValueKey('reader-local-listening'),
+          fullWidth: true,
           onPressed: () => Navigator.pop(context, const ReaderOpenListening()),
           child: const Row(
             children: [
@@ -2449,6 +2480,7 @@ class _ReaderToolsState extends State<ReaderTools>
       if (category == 'turn' && widget.canHandoff)
         GlassTextButton(
           key: const ValueKey('reader-handoff-entry'),
+          fullWidth: true,
           onPressed: () => Navigator.pop(context, const ReaderOpenHandoff()),
           child: const Row(
             children: [
@@ -2488,6 +2520,7 @@ class _ReaderToolsState extends State<ReaderTools>
                             style: TextStyle(fontSize: 12, height: 1.6),
                           ),
                           GlassTextButton(
+                            fullWidth: true,
                             onPressed: () async {
                               try {
                                 await _systemControls.invokeMethod<void>(
@@ -2702,6 +2735,7 @@ class _ReaderToolsState extends State<ReaderTools>
           ),
           GlassTextButton(
             key: const ValueKey('reader-auto-scroll-start'),
+            fullWidth: true,
             onPressed: widget.position == null
                 ? null
                 : () => Navigator.pop(context, const ReaderStartAutoScroll()),
@@ -3135,8 +3169,8 @@ class _ReaderValueSliderState extends State<ReaderValueSlider> {
     );
     return Row(
       children: [
-        SizedBox(
-          width: 60,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 60, maxWidth: 84),
           child: AppText(
             widget.label,
             maxLines: 1,
@@ -3149,11 +3183,14 @@ class _ReaderValueSliderState extends State<ReaderValueSlider> {
         stepButton(CupertinoIcons.plus, 1),
         SizedBox(
           width: 52,
-          child: AppText(
-            widget.format(_draft),
-            maxLines: 1,
-            textAlign: TextAlign.end,
-            style: TextStyle(fontSize: 12, color: muted),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerEnd,
+            child: AppText(
+              widget.format(_draft),
+              maxLines: 1,
+              style: TextStyle(fontSize: 12, color: muted),
+            ),
           ),
         ),
       ],

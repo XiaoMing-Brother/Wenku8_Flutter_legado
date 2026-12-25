@@ -3,7 +3,7 @@ import 'package:html/parser.dart' as html;
 
 const epubMarkupVersion = 1;
 
-/// EPUB XHTML permits empty script/style elements. HTML5's raw-text tokenizer
+/// EPUB XHTML permits empty script/style/title elements. HTML5's tokenizer
 /// ignores their closing slash and otherwise consumes the following book body.
 /// Normalize only these empty elements, retaining the existing lenient HTML DOM.
 Document parseLocalEpubMarkup(
@@ -65,7 +65,7 @@ String _closeEmptyRawText(String source) {
     }
     // Namespaced/longer names are not HTML raw-text elements.
     if (nameEnd < end && !' \t\r\n\f/'.contains(source[nameEnd])) continue;
-    if ((name == 'script' || name == 'style') &&
+    if ((name == 'script' || name == 'style' || name == 'title') &&
         source.codeUnitAt(end - 1) == 47) {
       out.write(source.substring(copied, end + 1));
       out.write('</$name>');

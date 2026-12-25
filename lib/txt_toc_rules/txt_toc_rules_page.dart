@@ -85,8 +85,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
     final rule = await showJellySheet<TxtTocRule>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .92,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _TxtTocRuleEditor(rule: current),
     );
     if (!mounted || rule == null) return;
@@ -200,8 +199,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
     await showJellySheet<void>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .92,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _TxtTocRuleTester(store: _store, initialRule: rule),
     );
   }
@@ -433,7 +431,7 @@ class _TxtTocRulesPageState extends State<TxtTocRulesPage> {
     }
   }
 
-  Widget _empty(BuildContext context) => _store.rules.isEmpty
+  Widget _empty(BuildContext context) => _query.text.trim().isEmpty
       ? ContentNotice(
           icon: CupertinoIcons.list_bullet,
           title: appText(context, '还没有 TXT 目录规则'),
@@ -532,6 +530,7 @@ class _TxtTocRuleEditorState extends State<_TxtTocRuleEditor> {
         const SizedBox(height: 14),
         Expanded(
           child: ListView(
+            padding: const EdgeInsets.only(top: 6),
             children: [
               _field('规则名称', _name, hint: '例如：标准章节'),
               _field(
@@ -580,6 +579,7 @@ class _TxtTocRuleEditorState extends State<_TxtTocRuleEditor> {
         ),
         const SizedBox(height: 10),
         GlassTextButton(
+          fullWidth: true,
           key: const ValueKey('txt-toc-rule-editor-save'),
           onPressed: _save,
           child: const AppText('保存规则'),
@@ -671,38 +671,22 @@ class _TxtTocRuleTesterState extends State<_TxtTocRuleTester> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget build(BuildContext context) => ArchiveSheetLayout(
+    title: '测试 TXT 目录规则',
+    code: 'READER / TOC PREVIEW',
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
-        const ArchiveSection(
-          title: '测试 TXT 目录规则',
-          code: 'READER / TOC PREVIEW',
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<int>(
-          initialValue: _rule?.id,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: '目录规则'),
-          items: [
-            for (final rule in widget.store.rules)
-              DropdownMenuItem(
-                value: rule.id,
-                child: Text(
-                  '${rule.enabled ? '' : '已停用 · '}${rule.displayName}',
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-          ],
-          onChanged: (value) {
-            setState(() {
-              _rule = widget.store.rules
-                  .where((rule) => rule.id == value)
-                  .firstOrNull;
-              _tested = false;
-            });
-          },
+        RuleTestPicker<TxtTocRule>(
+          title: '目录规则',
+          rules: widget.store.rules,
+          selected: _rule,
+          label: (rule) => '${rule.enabled ? '' : '已停用 · '}${rule.displayName}',
+          onChanged: (rule) => setState(() {
+            _rule = rule;
+            _tested = false;
+            _matches = const [];
+          }),
         ),
         const SizedBox(height: 10),
         TextField(
@@ -713,14 +697,13 @@ class _TxtTocRuleTesterState extends State<_TxtTocRuleTester> {
           onChanged: (_) => setState(() => _tested = false),
         ),
         const SizedBox(height: 10),
-        Align(
-          alignment: Alignment.centerRight,
-          child: GlassTextButton(
-            key: const ValueKey('txt-toc-rule-test-run'),
-            onPressed: _rule == null ? null : _run,
-            child: const AppText('测试规则'),
-          ),
+        GlassTextButton(
+          fullWidth: true,
+          key: const ValueKey('txt-toc-rule-test-run'),
+          onPressed: _rule == null ? null : _run,
+          child: const AppText('测试规则'),
         ),
+        const SizedBox(height: 10),
         if (_tested) ...[
           if (_error != null)
             Text(
@@ -736,35 +719,26 @@ class _TxtTocRuleTesterState extends State<_TxtTocRuleTester> {
             ),
           const SizedBox(height: 10),
         ],
-        Expanded(
-          child: SingleChildScrollView(
-            child: _matches.isEmpty
-                ? AppText(
-                    _tested ? '没有匹配的标题，请检查表达式或换一段原文。' : '测试结果会显示在这里。',
-                    style: const TextStyle(fontSize: 13, height: 1.6),
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final match in _matches)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: AppText(
-                            '${match.heading == TxtTocHeading.volume ? '卷' : '章'}'
-                            ' · 第 ${match.index} 行 · ${match.text}',
-                            style: TextStyle(
-                              fontSize: 14,
-                              height: 1.6,
-                              fontWeight: match.heading == TxtTocHeading.volume
-                                  ? FontWeight.w600
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-          ),
-        ),
+        if (!_tested)
+          const AppText('测试结果会显示在这里。')
+        else if (_matches.isEmpty && _error == null)
+          const ContentNotice(
+            icon: CupertinoIcons.search,
+            title: '没有匹配的标题',
+            message: '请检查表达式或换一段原文。',
+          )
+        else
+          for (final match in _matches)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: ContentPanel(
+                child: AppText(
+                  '${match.heading == TxtTocHeading.volume ? '卷' : '章'}'
+                  ' · 第 ${match.index} 行 · ${match.text}',
+                  style: appListTitleStyle(context),
+                ),
+              ),
+            ),
       ],
     ),
   );

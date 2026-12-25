@@ -61,7 +61,7 @@ class _PendingCoverMatchPageState extends State<PendingCoverMatchPage> {
   List<Novel> _targets() {
     final result = <Novel>[];
     for (final id in widget.state.shelf) {
-      if (!isPendingBook(id) || widget.state.pendingBook(id) == null) continue;
+      if (widget.state.pendingBook(id)?.isLocalReference != false) continue;
       if (PersonalCovers.shared.choice(id) != null) continue;
       final book = widget.state.cachedNovel(id);
       if (book == null) continue;

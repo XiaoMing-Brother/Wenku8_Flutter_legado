@@ -62,6 +62,31 @@ class ReadingPosition {
     this.legadoCharOffset,
     this.legadoChapterTitle = '',
   });
+  static ReadingPosition? fromLegado({
+    required int? chapter,
+    required int charOffset,
+    required int readAt,
+    required String chapterTitle,
+  }) {
+    if (chapter == null &&
+        readAt <= 0 &&
+        charOffset <= 0 &&
+        chapterTitle.isEmpty) {
+      return null;
+    }
+    return ReadingPosition(
+      chapter: chapter ?? 0,
+      chapterId: 0,
+      offset: 0,
+      fraction: 0,
+      fontSize: 19,
+      width: 0,
+      updatedAt: readAt,
+      legadoCharOffset: charOffset > 0 ? charOffset : null,
+      legadoChapterTitle: chapterTitle,
+    );
+  }
+
   final int chapter;
   final int chapterId;
   final double offset;
@@ -882,7 +907,8 @@ class LibraryState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await recoverLibraryRestore(prefs);
     final state = LibraryState(prefs)
-      ..showWelcome = !prefs.containsKey('welcomeSeen.v1') &&
+      ..showWelcome =
+          !prefs.containsKey('welcomeSeen.v1') &&
           !prefs.containsKey('readerPreferences') &&
           !prefs.containsKey('shelf') &&
           !prefs.containsKey('history');
@@ -1718,8 +1744,8 @@ class LibraryState extends ChangeNotifier {
   String? onlyReaderLanguageFor(int id) => _bookReaderStyles[id]?.onlyLanguage;
   bool replaceRulesOverriddenFor(int id) =>
       _bookReaderStyles[id]?.replaceRulesEnabled != null;
-  bool replaceRulesEnabledFor(int id, {required bool fallback}) =>
-      _bookReaderStyles[id]?.replaceRulesEnabled ?? fallback;
+  bool replaceRulesEnabledFor(int id) =>
+      _bookReaderStyles[id]?.replaceRulesEnabled ?? false;
 
   Future<void> setReplaceRulesEnabled(int id, bool enabled) async {
     if (_restoreBarrier case final barrier?) {
@@ -2790,21 +2816,24 @@ class LibraryState extends ChangeNotifier {
   /// Replaces one pending book with the readable book chosen by the user.
   /// 书架内书籍保留原位置、时间与分类；仅历史记录中的书不加入书架。
   Future<void> replacePendingShelfBook(PendingBook pending, Novel novel) async {
-    if (!_pendingBooks.containsKey(pending.id) ||
-        novel.id <= 0 ||
-        isLocalBook(novel.id) ||
-        novel.id == pending.id) {
-      return;
+    final local = isLocalBook(novel.id);
+    if (novel.id <= 0 ||
+        isPendingBook(novel.id) ||
+        local != pending.isLocalReference) {
+      throw const FormatException('书籍来源与待关联记录不符');
     }
     if (_restoreBarrier case final barrier?) {
       await barrier.future;
       return replacePendingShelfBook(pending, novel);
     }
-    final onShelf = _shelf.contains(pending.id);
-    final groups = onShelf
-        ? organization.groupsOf(pending.id)
-        : const {LocalLibraryPreferences.unfiled};
     await _queuePositionWrite(() async {
+      if (!identical(_pendingBooks[pending.id], pending)) {
+        throw const FormatException('书目已变更，请重新选择');
+      }
+      final onShelf = _shelf.contains(pending.id);
+      final groups = onShelf
+          ? organization.groupsOf(pending.id)
+          : const {LocalLibraryPreferences.unfiled};
       final record = encodePendingBooks(
         _pendingBooks.values.where((book) => book.id != pending.id),
       );
@@ -2814,21 +2843,37 @@ class LibraryState extends ChangeNotifier {
                 _added[pending.id] ??
                 DateTime.now().millisecondsSinceEpoch
           : null;
+      // 本地书由本地书库提供，不能再写进联网收藏。
       final shelf = onShelf
-          ? ({..._shelf}
-              ..remove(pending.id)
-              ..add(novel.id))
+          ? <int>{
+              for (final id in _shelf)
+                if (id != pending.id) id else if (!local) novel.id,
+            }
           : null;
-      final pendingPosition = _positions[pending.id];
+      final pendingPosition =
+          _positions[pending.id] ??
+          (local
+              ? ReadingPosition.fromLegado(
+                  chapter: pending.lastChapter,
+                  charOffset: pending.lastCharOffset,
+                  readAt: pending.lastReadAt,
+                  chapterTitle: pending.lastChapterTitle,
+                )
+              : null);
       final existingPosition = _positions[novel.id];
       final migratePosition =
           pendingPosition != null &&
           (existingPosition == null ||
               pendingPosition.updatedAt > existingPosition.updatedAt);
+      final chapter = local && migratePosition && novel.chapters.isNotEmpty
+          ? chapterForPosition(novel, pendingPosition) ??
+                pendingPosition.chapter.clamp(0, novel.chapters.length - 1)
+          : null;
       final migratedPosition = migratePosition
           ? ReadingPosition.fromJson({
               ...pendingPosition.toJson(),
-              'chapterId': 0,
+              'chapter': ?chapter,
+              'chapterId': chapter == null ? 0 : novel.chapters[chapter].id,
             })
           : null;
       final pendingChapter = _chapters[pending.id];
@@ -2840,8 +2885,18 @@ class LibraryState extends ChangeNotifier {
         pending.id,
         novel.id,
       );
+      final hidden = {..._hiddenHistory}..remove(pending.id);
+      final pinRecord = bookOverrides.remappedPinRecord(pending.id, novel.id);
+      if (_hiddenHistory.contains(pending.id) && !hasRead(novel.id)) {
+        hidden.add(novel.id);
+      } else if (!_hiddenHistory.contains(pending.id) && migratePosition) {
+        hidden.remove(novel.id);
+      }
       try {
-        await _commitLibraryRecords({
+        final changes = <String, Object?>{
+          BookOverrides.preferenceKey: ?pinRecord,
+          if (!setEquals(hidden, _hiddenHistory))
+            'reading_history_hidden': hidden.map((id) => '$id').toList(),
           if (shelf != null) 'shelf': shelf.map((id) => '$id').toList(),
           'shelf_added_${novel.id}': ?timestamp,
           'novel_meta_${novel.id}': ?snapshot,
@@ -2859,7 +2914,22 @@ class LibraryState extends ChangeNotifier {
             'chapter_${novel.id}': pendingChapter,
           },
           ReadingActivityStore.preferenceKey: ?activityRecord,
-        });
+        };
+        if (groups.contains(LocalLibraryPreferences.unfiled)) {
+          await _commitLibraryRecords(changes);
+        } else {
+          await organization.assignGroups(
+            {
+              novel.id: {...groups, ...organization.groupsOf(novel.id)}
+                ..remove(LocalLibraryPreferences.unfiled),
+              pending.id: const {LocalLibraryPreferences.unfiled},
+            },
+            commitWithLibrary: (record) => _commitLibraryRecords({
+              ...changes,
+              LocalLibraryPreferences.key: record,
+            }),
+          );
+        }
       } catch (_) {
         if (snapshot != null && identical(_persistedNovels[novel.id], novel)) {
           _persistedNovels.remove(novel.id);
@@ -2871,6 +2941,12 @@ class LibraryState extends ChangeNotifier {
           ..clear()
           ..addAll(shelf);
       }
+      if (pinRecord != null) {
+        bookOverrides.applyRemappedPin(pending.id, novel.id);
+      }
+      _hiddenHistory
+        ..clear()
+        ..addAll(hidden);
       _pendingBooks.remove(pending.id);
       _added.remove(pending.id);
       if (timestamp != null) _added[novel.id] = timestamp;
@@ -2895,17 +2971,6 @@ class LibraryState extends ChangeNotifier {
       _historyChanged();
       if (!_disposed) notifyListeners();
     });
-    if (!groups.contains(LocalLibraryPreferences.unfiled)) {
-      try {
-        await organization.assignGroups({
-          novel.id: groups,
-          pending.id: const {LocalLibraryPreferences.unfiled},
-        });
-      } on Object {
-        // The book is already readable; a failed category copy is recoverable
-        // from the shelf menu.
-      }
-    }
   }
 
   Future<void> setShelfMembership(

@@ -136,30 +136,32 @@ class _ReaderMoreSheetState extends State<ReaderMoreSheet> {
       final index = await showJellySheet<int>(
         context: context,
         reduceMotion: widget.reduceMotion,
-        builder: (sheet) => ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-          children: [
-            ArchiveSection(
-              title: '用「${_entries[id]!.label}」替换',
-              code: 'READER / REPLACE',
-            ),
-            for (var i = 0; i < next.length; i++)
-              Padding(
-                padding: const EdgeInsets.only(top: 14),
-                child: GlassTextButton(
-                  fullWidth: true,
-                  onPressed: () => Navigator.pop(sheet, i),
-                  child: AppText(_entries[next[i]]!.label),
+        secondary: true,
+        size: ArchiveSheetSize.medium,
+        builder: (sheet) => ArchiveSheetLayout(
+          title: '用「${_entries[id]!.label}」替换',
+          code: 'READER / REPLACE',
+          body: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            children: [
+              for (var i = 0; i < next.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(top: 14),
+                  child: GlassTextButton(
+                    fullWidth: true,
+                    onPressed: () => ArchiveSheetNavigator.finish(sheet, i),
+                    child: AppText(_entries[next[i]]!.label),
+                  ),
                 ),
+              const SizedBox(height: 14),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: () => Navigator.pop(sheet),
+                child: const AppText('取消'),
               ),
-            const SizedBox(height: 14),
-            GlassTextButton(
-              fullWidth: true,
-              onPressed: () => Navigator.pop(sheet),
-              child: const AppText('取消'),
-            ),
-          ],
+            ],
+          ),
         ),
       );
       if (!mounted || index == null) return;

@@ -103,7 +103,8 @@ class BookOverride {
       summary: text(raw['summary']),
       remark: text(raw['remark']),
       tags: [
-        for (final tag in (raw['tags'] is List ? raw['tags'] as List : const []))
+        for (final tag
+            in (raw['tags'] is List ? raw['tags'] as List : const []))
           if (tag is String && tag.trim().isNotEmpty) tag.trim(),
       ],
       pinned: raw['pinned'] == true,
@@ -184,6 +185,23 @@ class BookOverrides extends ChangeNotifier {
   List<String> tagsOf(int id) => overrideFor(id).tags;
 
   bool isPinned(int id) => overrideFor(id).pinned;
+
+  /// 由书架迁移事务统一写盘，成功后再更新内存。
+  String? remappedPinRecord(int from, int to) {
+    if (!isPinned(from)) return null;
+    final previous = overrideFor(from).copyWith(pinned: false);
+    final record = toRecord()..remove('$from');
+    if (!previous.isEmpty) record['$from'] = previous.toJson();
+    record['$to'] = overrideFor(to).copyWith(pinned: true).toJson();
+    return jsonEncode(record);
+  }
+
+  void applyRemappedPin(int from, int to) {
+    final previous = overrideFor(from).copyWith(pinned: false);
+    _entries.remove(from);
+    if (!previous.isEmpty) _entries[from] = previous;
+    _entries[to] = overrideFor(to).copyWith(pinned: true);
+  }
 
   /// 正文地址只接受 http(s)，留空表示沿用书源地址。
   static String? _bookUrl(String? value) {
@@ -269,10 +287,7 @@ class BookOverrides extends ChangeNotifier {
   }
 
   Future<void> _save() async {
-    if (!await _preferences.setString(
-      preferenceKey,
-      jsonEncode(toRecord()),
-    )) {
+    if (!await _preferences.setString(preferenceKey, jsonEncode(toRecord()))) {
       throw const FormatException('书籍信息保存失败');
     }
     notifyListeners();

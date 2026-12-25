@@ -119,7 +119,7 @@ internal class HighRefreshRateController(
             RefreshRatePolicy.Mode(current.modeId, current.physicalWidth, current.physicalHeight, current.refreshRate),
             display.supportedModes.map {
                 RefreshRatePolicy.Mode(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate)
-            }, settings.getFloat("target", 0f)) ?: return
+            }, settings.getFloat("target", RefreshRatePolicy.DEFAULT_TARGET)) ?: return
         preference = selected
         val attrs = activity.window.attributes
         if (attrs.preferredDisplayModeId != selected.modeId || attrs.preferredRefreshRate != selected.rate) {

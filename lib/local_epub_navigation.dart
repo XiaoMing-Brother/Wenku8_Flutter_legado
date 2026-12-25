@@ -27,6 +27,12 @@ html.Element? epubTableOfContents(html.Document document) => document
 
 String epubNavigationLabel(html.Element? element) {
   if (element == null) return '';
+  if (element.querySelector('ruby') != null) {
+    element = element.clone(true);
+    for (final reading in element.querySelectorAll('rt, rp, rtc')) {
+      reading.remove();
+    }
+  }
   final text = element.text.trim();
   if (text.isNotEmpty) return text;
   return element
@@ -37,6 +43,43 @@ String epubNavigationLabel(html.Element? element) {
       .where((label) => label.trim().isNotEmpty)
       .join(' ')
       .trim();
+}
+
+/// Some converters wrap links in paragraphs or spans. Never take the first
+/// link of a nested list as its parent's destination.
+void walkEpubContents(
+  html.Document document,
+  void Function(String href, String title, String volume, int depth) visit,
+) {
+  void walk(html.Element list, String parent, int depth) {
+    for (final li in list.children.where((e) => e.localName == 'li')) {
+      html.Element? link, label;
+      final lists = <html.Element>[];
+      for (final child in li.children) {
+        if (child.localName == 'ol' || child.localName == 'ul') {
+          lists.add(child);
+        } else {
+          link ??= child.localName == 'a'
+              ? child
+              : child.querySelector('a[href]');
+          label ??= child;
+        }
+      }
+      final title = epubNavigationLabel(link ?? label);
+      final href = link?.attributes['href'];
+      if (href != null && title.isNotEmpty) {
+        visit(href, title, lists.isEmpty ? parent : title, depth);
+      }
+      if (depth < 32) {
+        for (final nested in lists) {
+          walk(nested, title.isEmpty ? parent : title, depth + 1);
+        }
+      }
+    }
+  }
+
+  final list = epubTableOfContents(document)?.querySelector('ol, ul');
+  if (list != null) walk(list, '', 0);
 }
 
 /// Authored navigation is independent of spine chapter boundaries. EPUB3 TOC
@@ -82,18 +125,9 @@ List<EpubNavigationLink> readEpubNavigation({
         read(navPath),
         normalizeEmptyRawText: normalizeMarkup,
       );
-      final nav = epubTableOfContents(doc);
-      void walk(html.Element root, int depth) {
-        for (final li in root.children.where((e) => e.localName == 'li')) {
-          final a = li.children.where((e) => e.localName == 'a').firstOrNull;
-          add(navPath, a?.attributes['href'], epubNavigationLabel(a), depth);
-          final ol = li.children.where((e) => e.localName == 'ol').firstOrNull;
-          if (ol != null && depth < 32) walk(ol, depth + 1);
-        }
-      }
-
-      final ol = nav?.querySelector('ol');
-      if (ol != null) walk(ol, 0);
+      walkEpubContents(doc, (href, title, _, depth) {
+        add(navPath, href, title, depth);
+      });
     } on FormatException {
       warnings.add('原书 NAV 无法读取，已尝试 NCX 目录。');
     }

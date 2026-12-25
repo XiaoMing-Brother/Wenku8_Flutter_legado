@@ -473,32 +473,13 @@ ImportedBook _epub(
   if (epubNav != null) {
     try {
       final document = parseDocument(epubNav.path);
-      final nav = epubTableOfContents(document);
-      void walk(html.Element root, String parent, [int depth = 0]) {
-        for (final li in root.children.where((e) => e.localName == 'li')) {
-          final a = li.children.where((e) => e.localName == 'a').firstOrNull;
-          final ol = li.children.where((e) => e.localName == 'ol').firstOrNull;
-          final title = epubNavigationLabel(
-            a ?? li.children.where((e) => e.localName == 'span').firstOrNull,
-          );
-          final href = a?.attributes['href'];
-          if (href != null) {
-            try {
-              labels[target(epubNav.path, href)] = (
-                title: title,
-                volume: ol == null ? parent : title,
-              );
-            } on FormatException {
-              // Keep valid internal entries when a navigation also has a link
-              // to an external website.
-            }
-          }
-          if (ol != null) walk(ol, title, depth + 1);
+      walkEpubContents(document, (href, title, volume, _) {
+        try {
+          labels[target(epubNav.path, href)] = (title: title, volume: volume);
+        } on FormatException {
+          // Ignore external links without discarding the rest of the TOC.
         }
-      }
-
-      final ol = nav?.querySelector('ol');
-      if (ol != null) walk(ol, '');
+      });
     } on FormatException {
       warnings.add('原书导航无法读取，已按原书顺序和正文标题恢复章节。');
     }

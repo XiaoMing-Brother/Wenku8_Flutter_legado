@@ -94,10 +94,9 @@ class _ReaderThemePickerState extends State<ReaderThemePicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const ArchiveSection(
+            const ArchiveSheetHeading(
               title: '内置主题',
               code: 'READER / THEME LIBRARY',
-              centeredTitle: true,
             ),
             const SizedBox(height: 8),
             Row(
@@ -158,7 +157,10 @@ class _ReaderThemePickerState extends State<ReaderThemePicker> {
                           accent: theme.id == widget.selectedId
                               ? widget.selectedAccent
                               : null,
-                          onTap: () => Navigator.pop(context, theme.selection),
+                          onTap: () => ArchiveSheetNavigator.finish(
+                            context,
+                            theme.selection,
+                          ),
                         );
                       },
                     ),

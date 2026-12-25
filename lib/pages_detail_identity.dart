@@ -753,7 +753,7 @@ extension _DetailIdentity on _DetailPageState {
     final result = await showJellySheet<String>(
       context: context,
       reduceMotion: _reduceMotion,
-      heightFactor: .5,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -770,6 +770,7 @@ extension _DetailIdentity on _DetailPageState {
             ),
             const SizedBox(height: 12),
             GlassTextButton(
+              fullWidth: true,
               key: const ValueKey('detail-remark-save'),
               onPressed: () => Navigator.pop(sheet, controller.text),
               child: const AppText('保存'),

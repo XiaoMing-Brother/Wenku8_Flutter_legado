@@ -8,6 +8,7 @@ import 'app_typography.dart';
 import 'book_identity.dart';
 import 'book_text_encoding.dart';
 import 'local_import_options.dart';
+import 'local_library_preferences.dart';
 import 'performance_preferences.dart';
 import 'eink_preferences.dart';
 import 'haptic_preferences.dart';
@@ -583,7 +584,10 @@ Future<void> recoverLibraryRestore(SharedPreferences prefs) async {
     throw const FormatException('本地恢复日志格式有误');
   }
   for (final entry in journal.entries) {
-    if (entry.key is! String || !isLibraryRecordKey(entry.key)) {
+    // 分类可随书架一起回滚，外部备份仍只接受原有的记录类型。
+    if (entry.key is! String ||
+        (entry.key != LocalLibraryPreferences.key &&
+            !isLibraryRecordKey(entry.key))) {
       throw const FormatException('本地恢复日志包含未知记录');
     }
     final value = entry.value;

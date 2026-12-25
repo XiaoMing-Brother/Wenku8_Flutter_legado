@@ -44,7 +44,7 @@ Future<DateTimeRange?> pickReadingReportRange(
   return showJellySheet<DateTimeRange>(
     context: context,
     reduceMotion: MediaQuery.disableAnimationsOf(context),
-    maxWidth: 620,
+    size: ArchiveSheetSize.large,
     builder: (_) => ReadingReportDateSheet(today: today, range: range),
   );
 }
@@ -144,6 +144,7 @@ class _ReadingReportDateSheetState extends State<ReadingReportDateSheet> {
         ),
         const SizedBox(height: 16),
         GlassTextButton(
+          fullWidth: true,
           key: const ValueKey('report-date-confirm'),
           onPressed: () =>
               Navigator.pop(context, DateTimeRange(start: _start, end: _end)),

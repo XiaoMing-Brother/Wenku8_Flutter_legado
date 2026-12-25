@@ -54,7 +54,7 @@ Future<String?> chooseShelfCategory(
 }) => showJellySheet<String>(
   context: context,
   reduceMotion: reduceMotion,
-  maxHeight: MediaQuery.sizeOf(context).height * .72,
+  size: ArchiveSheetSize.medium,
   builder: (sheet) {
     final scheme = Theme.of(sheet).colorScheme;
     // 两套皮肤的按钮上下内边距分别为 8 和 10，玻璃背景至少高 48。
@@ -69,6 +69,7 @@ Future<String?> chooseShelfCategory(
           const SizedBox(height: 16),
           for (final entry in options.entries)
             GlassTextButton(
+              fullWidth: true,
               selected: entry.key == selected,
               onPressed: () => Navigator.pop(sheet, entry.key),
               child: ConstrainedBox(
@@ -195,7 +196,7 @@ Future<String?> chooseBookCategory(
   final result = await showJellySheet<String>(
     context: context,
     reduceMotion: reduceMotion,
-    heightFactor: .6,
+    size: ArchiveSheetSize.medium,
     builder: (sheet) => ListView(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [

@@ -2,10 +2,12 @@ package org.mewx.wenku8_flutter
 
 /** Resolution-preserving selection, without assuming a particular panel rate. */
 internal object RefreshRatePolicy {
+    const val DEFAULT_TARGET = -1f
+
     data class Mode(val id: Int, val width: Int, val height: Int, val rate: Float)
     data class Preference(val modeId: Int, val rate: Float)
 
-    fun select(sdk: Int, current: Mode, modes: List<Mode>, target: Float = 0f): Preference? {
+    fun select(sdk: Int, current: Mode, modes: List<Mode>, target: Float = DEFAULT_TARGET): Preference? {
         if (target == -1f) return Preference(0, 0f)
         val available = modes.asSequence()
             .filter { it.width == current.width && it.height == current.height }

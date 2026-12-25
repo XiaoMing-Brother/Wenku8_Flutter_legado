@@ -1,6 +1,8 @@
 # 内置纸纹阅读背景
 
-这 8 张纸纹来自小红书用户 `howdiditend` 的笔记《阅读背景⁸⁷（日夜8张纸质纹理）》：
+`night_sky.jpg` 是「米纸」的默认夜间背景，取自 Legado MD3 的 `app/src/main/assets/bg/宁静夜色.jpg`。
+
+以下 8 张纸纹来自小红书用户 `howdiditend` 的笔记《阅读背景⁸⁷（日夜8张纸质纹理）》：
 
 https://www.xiaohongshu.com/discovery/item/6b010c6d000000002a00eb52
 

@@ -258,6 +258,7 @@ assets/reader_paper/day_snow.jpg
 assets/reader_paper/night_charcoal.jpg
 assets/reader_paper/night_ink.jpg
 assets/reader_paper/night_navy.jpg
+assets/reader_paper/night_sky.jpg
 assets/reader_paper/README.md
 assets/reader_themes.json
 assets/reading_art/archive-117.png

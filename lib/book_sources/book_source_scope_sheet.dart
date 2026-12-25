@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -21,8 +19,8 @@ Future<BookSourceSearchScope?> showBookSourceScopeSheet({
 }) => showJellySheet<BookSourceSearchScope>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: .84,
-  maxWidth: 720,
+  size: ArchiveSheetSize.large,
+  secondary: true,
   builder: (_) => BookSourceScopeSheet(
     library: library,
     initialScope: initialScope,
@@ -132,7 +130,7 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
     setState(() => _saving = true);
     try {
       if (widget.persist) await widget.library.setSearchScope(_scope);
-      if (mounted) Navigator.pop(context, _scope);
+      if (mounted) ArchiveSheetNavigator.finish(context, _scope);
     } on Object {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -179,34 +177,21 @@ class _BookSourceScopeSheetState extends State<BookSourceScopeSheet> {
               .toList();
     final groupStart = _term.isEmpty ? 1 : 0;
     final sourceStart = groupStart + (groups.isEmpty ? 0 : groups.length + 1);
-    return SizedBox(
-      height: math.min(680, MediaQuery.sizeOf(context).height * .78),
-      child: Column(
+    return ArchiveSheetLayout(
+      title: '搜索范围',
+      code: 'SOURCE / SEARCH SCOPE',
+      actions: [
+        if (_preparing) const CupertinoActivityIndicator(radius: 8),
+        if (!ArchiveSheetNavigator.isDetail(context))
+          GlassIconButton(
+            icon: CupertinoIcons.xmark,
+            label: '关闭搜索范围',
+            onPressed: () => Navigator.pop(context),
+          ),
+      ],
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ArchiveSection(
-                    title: '搜索范围',
-                    code: 'SOURCE / SEARCH SCOPE',
-                  ),
-                ),
-                if (_preparing)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 8),
-                    child: CupertinoActivityIndicator(radius: 8),
-                  ),
-                GlassIconButton(
-                  icon: CupertinoIcons.xmark,
-                  label: '关闭搜索范围',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
             child: AppText(

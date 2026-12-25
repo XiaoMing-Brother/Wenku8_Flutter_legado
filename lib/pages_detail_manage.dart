@@ -2,7 +2,6 @@ part of 'pages.dart';
 
 /// 详情页管理动作：变量编辑、置顶、标记已读、改封面、缓存与换源。
 extension _DetailManage on _DetailPageState {
-
   BookSource? _bookSourceFor(String key) {
     for (final source in _bookSources?.sources ?? const <BookSource>[]) {
       if (source.key == key) return source;
@@ -131,7 +130,7 @@ extension _DetailManage on _DetailPageState {
     final result = await showJellySheet<String>(
       context: context,
       reduceMotion: _reduceMotion,
-      heightFactor: .66,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -172,6 +171,7 @@ extension _DetailManage on _DetailPageState {
             ),
             const SizedBox(height: 12),
             GlassTextButton(
+              fullWidth: true,
               key: const ValueKey('detail-variable-save'),
               onPressed: () => Navigator.pop(sheet, controller.text),
               child: const AppText('保存'),
@@ -265,7 +265,7 @@ extension _DetailManage on _DetailPageState {
     final result = await showJellySheet<BookOverride>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .84,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -287,6 +287,7 @@ extension _DetailManage on _DetailPageState {
             ),
             const SizedBox(height: 12),
             GlassTextButton(
+              fullWidth: true,
               key: const ValueKey('detail-info-save'),
               onPressed: () => Navigator.pop(
                 sheet,
@@ -361,8 +362,7 @@ extension _DetailManage on _DetailPageState {
     final choice = await showJellySheet<String>(
       context: context,
       reduceMotion: _reduceMotion,
-      heightFactor: .82,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => ChangeCoverSheet(
         book: book,
         library: _bookSources,
@@ -489,7 +489,7 @@ extension _DetailManage on _DetailPageState {
       await showJellySheet<void>(
         context: context,
         reduceMotion: _reduceMotion,
-        maxWidth: 720,
+        size: ArchiveSheetSize.large,
         builder: (_) => OfflineVolumeCacheSheet(
           repository: repository as OfflineNovelRepository,
           novel: novel,
@@ -529,8 +529,7 @@ extension _DetailManage on _DetailPageState {
       candidate = await showJellySheet<Novel>(
         context: context,
         reduceMotion: _reduceMotion,
-        heightFactor: .82,
-        maxWidth: 720,
+        size: ArchiveSheetSize.large,
         builder: (_) => SourceSwitchSheet(
           novel: current,
           repository: repository,

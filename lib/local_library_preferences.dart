@@ -337,74 +337,6 @@ class LocalLibraryPreferences extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  List<Map<String, dynamic>> get homepageModules {
-    final raw = preferences.getString('homepageModules.v1');
-    if (raw == null) return [];
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return [];
-      final modules = [
-        for (final (index, item) in decoded.whereType<Map>().indexed)
-          (index: index, value: Map<String, dynamic>.from(item)),
-      ];
-      modules.sort((a, b) {
-        final left = num.tryParse('${a.value['sortOrder']}') ?? 0;
-        final right = num.tryParse('${b.value['sortOrder']}') ?? 0;
-        final order = left.compareTo(right);
-        return order != 0 ? order : a.index.compareTo(b.index);
-      });
-      return [for (final item in modules) item.value];
-    } on FormatException {
-      return [];
-    }
-  }
-
-  Future<int> mergeHomepageModules(List<dynamic> modules, Map<String,String> groups) async {
-    final existing = homepageModules;
-    final ids = existing.map((item) => item['id']).toSet();
-    final before = existing.length;
-    for (final item in modules.whereType<Map>()) {
-      final source = item['sourceUrl']?.toString().trim() ?? '';
-      final url = item['url']?.toString().trim() ?? '';
-      final title = [
-        item['customTitle'],
-        item['title'],
-        item['moduleKey'],
-      ].map((value) => value?.toString().trim() ?? '')
-       .firstWhere((name) => name.isNotEmpty, orElse: () => '');
-      if (source.isEmpty || title.isEmpty) continue;
-      final id = item['id']?.toString().trim() ?? '';
-      final key = id.isEmpty ? jsonEncode([source,url,title]) : id;
-      if (!ids.add(key)) continue;
-      final setId = item['customSetId']?.toString() ?? '';
-      existing.add({
-        'id': key,
-        'sourceUrl': source,
-        'url': url,
-        'title': title,
-        'moduleKey': item['moduleKey']?.toString() ?? '',
-        'type': item['type']?.toString() ?? '',
-        'group': groups[setId] ?? item['customSetTitle']?.toString() ?? '',
-        'isEnabled': _legadoModuleEnabled(item['isEnabled']),
-        'sortOrder': int.tryParse('${item['sortOrder']}') ?? 0,
-        'args': item['args'],
-      });
-    }
-    if (existing.length == before) return 0;
-    if (!await preferences.setString('homepageModules.v1', jsonEncode(existing))) {
-      throw const FormatException('首页模块保存失败');
-    }
-    if (!_disposed) notifyListeners();
-    return existing.length - before;
-  }
-
-  static bool _legadoModuleEnabled(dynamic value) {
-    if (value == null) return true;
-    if (value is bool) return value;
-    if (value is num) return value != 0;
-    return !const {'false', '0', 'no'}.contains(value.toString().trim().toLowerCase());
-  }
-
   String get pdfMode => preferences.getString('localPdfMode') ?? 'auto';
 
   Future<void> setPdfMode(String value) async {
@@ -535,7 +467,14 @@ class LocalLibraryPreferences extends ChangeNotifier {
       _localSelected = all;
     }
     selected = all;
-    shelfSelected = all;
+    final saved = raw['shelfSelected'];
+    shelfSelected =
+        saved is String &&
+            (isCategoryEnabled(saved) ||
+                categoryAuthor(saved) != null ||
+                categoryTag(saved) != null)
+        ? saved
+        : all;
     final legacyShelfReading = _legacyLocalReadingFilter(rawShelfCategory);
     if (legacyShelfReading != null) {
       shelfContent = shelfContent.copyWith(
@@ -843,7 +782,14 @@ class LocalLibraryPreferences extends ChangeNotifier {
     final record = jsonDecode(_record()) as Map<String, dynamic>;
     record['organization'] = valid;
     record['selected'] = all;
-    record['shelfSelected'] = all;
+    final group = valid['groups'][shelfSelected] as Map?;
+    final keepSelection =
+        isBuiltinEnabled(shelfSelected) ||
+        categoryAuthor(shelfSelected) != null ||
+        categoryTag(shelfSelected) != null ||
+        (group != null && group['deleted'] != true && group['show'] != false);
+    final nextSelection = keepSelection ? shelfSelected : all;
+    record['shelfSelected'] = nextSelection;
     final nextShelfContent = isLocalCategory(shelfContent.category)
         ? shelfContent
         : shelfContent.copyWith(category: all);
@@ -851,7 +797,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
     await _saveCombinedLocalRecords(record);
     _accept(valid, replace: true);
     selected = all;
-    shelfSelected = all;
+    shelfSelected = nextSelection;
     shelfContent = nextShelfContent;
     // The synchronized organization record only contains group assignments.
     if (!_disposed) notifyListeners();
@@ -914,7 +860,7 @@ class LocalLibraryPreferences extends ChangeNotifier {
     'sort': LocalLibrarySort.recentAdded.name,
     'readingFilter': 'all',
     'selected': all,
-    'shelfSelected': all,
+    'shelfSelected': shelfSelected,
     'disabledBuiltins': [..._disabledBuiltins],
     'hideEmptyCategories': hideEmptyCategories,
     'organization': assignments == null
@@ -983,7 +929,6 @@ class LocalLibraryPreferences extends ChangeNotifier {
     final next = _visibleShelfContent(value);
     final record = jsonDecode(_record(content: next)) as Map<String, dynamic>;
     record['selected'] = all;
-    record['shelfSelected'] = all;
     await commit(jsonEncode(record));
     shelfContent = next;
     if (!_disposed) notifyListeners();
@@ -1264,7 +1209,10 @@ class LocalLibraryPreferences extends ChangeNotifier {
   ///
   /// 与 [assignMany] 的「移动到分类」不同，这里按传入集合整体替换；
   /// 只有一个分类时仍写旧格式，多个分类才额外保存 `groups` 列表。
-  Future<int> assignGroups(Map<int, Iterable<String>> assignments) {
+  Future<int> assignGroups(
+    Map<int, Iterable<String>> assignments, {
+    Future<void> Function(String record)? commitWithLibrary,
+  }) {
     final incoming = {
       for (final entry in assignments.entries) entry.key: entry.value.toSet(),
     };
@@ -1298,9 +1246,11 @@ class LocalLibraryPreferences extends ChangeNotifier {
             _sameGroupList(previous['groups'], next['groups']);
         if (!same) updates[entry.key] = next;
       }
-      if (updates.isEmpty) return 0;
-      final record = {..._assignments, ...updates};
-      if (!await preferences.setString(key, _record(assignments: record))) {
+      if (updates.isEmpty && commitWithLibrary == null) return 0;
+      final record = _record(assignments: {..._assignments, ...updates});
+      if (commitWithLibrary != null) {
+        await commitWithLibrary(record);
+      } else if (!await preferences.setString(key, record)) {
         throw const FormatException('本地分类保存失败');
       }
       _assignments.addAll(updates);

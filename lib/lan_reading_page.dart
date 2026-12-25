@@ -326,10 +326,11 @@ class _LanReadingPageState extends State<LanReadingPage> {
                                 : () => _run(() async {
                                     if (await confirmNovelAction(
                                       context,
-                                      title: '删除所有局域网配对？',
-                                      message: '阅读记录保留，旧配对与连接码失效。',
+                                      title: '删除全部局域网配对？',
+                                      message:
+                                          '将从本机移除 ${sync.peers.length} 台设备的配对记录，旧连接码失效。阅读记录保留，再次同步需重新配对。',
                                       destructive: true,
-                                      confirmLabel: '删除配对',
+                                      confirmLabel: '删除全部局域网配对',
                                       reduceMotion: widget.reduceMotion,
                                     )) {
                                       await sync.forget();

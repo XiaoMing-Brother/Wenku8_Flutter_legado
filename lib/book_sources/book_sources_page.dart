@@ -29,6 +29,7 @@ import 'book_source_store.dart';
 import 'batch_change_source_page.dart';
 import '../catalog.dart';
 import '../local_books.dart' show isLocalBook;
+import '../pending_book.dart';
 
 /// Source registry using the app's existing archive panels and glass controls.
 class BookSourcesPage extends StatefulWidget {
@@ -65,7 +66,6 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
   bool _importing = false;
   bool _selecting = false;
   final Set<String> _selected = {};
-  String _searchQuery = '';
   _SourceFilter _filter = _SourceFilter.all;
   String? _groupFilter;
   _SourceSort _sort = _SourceSort.importOrder;
@@ -122,8 +122,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final result = await showJellySheet<BookSourceImportResult>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .86,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _SourceImportSheet(
         link: link,
         controller: controller,
@@ -248,7 +247,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final confirmed = await confirmNovelAction(
       context,
       title: '删除书源？',
-      message: '选中的 ${keys.length} 个书源将从本机书源库中移除，已在本机的书源书籍记录会保留。',
+      message: '选中的 ${keys.length} 个书源将从本机书源库中移除。已有书籍记录会保留，重新打开前需要再次导入对应书源。',
       destructive: true,
       confirmLabel: '删除书源',
       reduceMotion: MediaQuery.disableAnimationsOf(context),
@@ -265,7 +264,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
   }
 
   List<BookSource> get _visibleSources {
-    final query = _searchQuery.trim().toLowerCase();
+    final query = _query.text.trim().toLowerCase();
     final values = [
       for (final source in _library.sources)
         if (_matchesFilter(source) && _matchesQuery(source, query)) source,
@@ -389,8 +388,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final group = await showJellySheet<String>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .68,
-      maxWidth: 560,
+      size: ArchiveSheetSize.medium,
       builder: (_) => _GroupInputSheet(
         title: add ? '加入分组' : '移出分组',
         groups: groups,
@@ -420,8 +418,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final selected = await showJellySheet<String>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .66,
-      maxWidth: 560,
+      size: ArchiveSheetSize.medium,
       builder: (_) => _OptionPickerSheet<String>(
         title: '按分组筛选',
         code: 'SOURCE / GROUP',
@@ -508,16 +505,19 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
       showJellySheet<void>(
         context: context,
         reduceMotion: MediaQuery.disableAnimationsOf(context),
-        heightFactor: .82,
+        size: ArchiveSheetSize.large,
         builder: (_) => _SourceCheckSheet(library: _library, sources: sources),
       );
 
   Future<void> _openBatch() async {
     final repository = widget.repository;
     if (repository == null) return;
-    final books = (widget.books ?? const <Novel>[])
-        .where((book) => book.source != null && !isLocalBook(book.id))
-        .toList();
+    final books = (widget.books ?? const <Novel>[]).where((book) {
+      final source = book.source;
+      return source != null &&
+          !isLocalBook(book.id) &&
+          !PendingBook.isLocalOrigin(source.sourceKey, source.bookUrl);
+    }).toList();
     if (books.isEmpty) {
       _feedback('没有可换源的联网书籍');
       return;
@@ -685,7 +685,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         await showJellySheet<void>(
           context: context,
           reduceMotion: MediaQuery.disableAnimationsOf(context),
-          heightFactor: .78,
+          size: ArchiveSheetSize.large,
           builder: (_) => _SourceDebugSheet(library: _library, source: source),
         );
       case 'debugger':
@@ -753,16 +753,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     animation: _library.changes,
     builder: (context, _) {
       final visible = _visibleSources;
-      final showStatus =
-          UiSkinTokens.of(context).modern ||
-          _importing ||
-          _selecting ||
-          _preparing ||
-          !_library.engineAvailable;
-      final padding = ArchiveSearchPage.listPadding(
-        context,
-        hasStatus: showStatus,
-      );
+      final padding = ArchiveSearchPage.listPadding(context);
       return ArchiveSearchPage(
         title: '书源',
         code: 'SOURCE / REGISTRY',
@@ -781,9 +772,8 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         inputKey: const ValueKey('book-source-search'),
         controller: _query,
         hint: '搜索名称、链接或分组',
-        onChanged: (value) => setState(() => _searchQuery = value.trim()),
+        onChanged: (_) => setState(() {}),
         status: _toolbar(context, visible.length),
-        showStatus: showStatus,
         lockSearch: _selecting,
         dock: _selecting
             ? SizedBox(
@@ -815,16 +805,16 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
                     onPressed: _openSortMenu,
                   ),
                   ArchiveDockAction(
-                    icon: CupertinoIcons.checkmark_circle,
-                    label: '多选',
-                    onPressed: (_) => _toggleSelecting(),
-                  ),
-                  ArchiveDockAction(
-                    icon: CupertinoIcons.checkmark_circle,
+                    icon: CupertinoIcons.checkmark_shield,
                     label: '校验',
                     onPressed: visible.isEmpty
                         ? null
                         : (_) => _openValidation(visible),
+                  ),
+                  ArchiveDockAction(
+                    icon: CupertinoIcons.checkmark_circle,
+                    label: '多选',
+                    onPressed: (_) => _toggleSelecting(),
                   ),
                 ],
               ),
@@ -907,30 +897,33 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         '搜索范围：${_library.searchScopeLabel}。';
   }
 
-  Widget _empty(BuildContext context) => _library.sources.isEmpty
-      ? ContentNotice(
-          icon: CupertinoIcons.tray,
-          title: appText(context, '还没有书源'),
-          message: appText(
-            context,
-            '点击底部「＋」导入阅读（Legado）格式的书源 JSON 后，搜索结果会和官方站点结果一起显示。',
-          ),
-        )
-      : ContentNotice(
-          icon: CupertinoIcons.search,
-          title: appText(context, '没有匹配的书源'),
-          message: appText(context, '调整搜索词、启用状态或分组筛选后再试。'),
-          secondaryAction: GlassTextButton(
-            compact: true,
-            onPressed: () => setState(() {
-              _searchQuery = '';
-              _query.clear();
-              _filter = _SourceFilter.all;
-              _groupFilter = null;
-            }),
-            child: const AppText('清除筛选'),
-          ),
-        );
+  Widget _empty(BuildContext context) {
+    final searching = _query.text.trim().isNotEmpty;
+    if (!searching && _filter == _SourceFilter.all && _groupFilter == null) {
+      return ContentNotice(
+        icon: CupertinoIcons.tray,
+        title: appText(context, '还没有书源'),
+        message: appText(
+          context,
+          '点击底部「＋」导入阅读（Legado）格式的书源 JSON 后，搜索结果会和官方站点结果一起显示。',
+        ),
+      );
+    }
+    return ContentNotice(
+      icon: CupertinoIcons.search,
+      title: appText(context, '没有匹配的书源'),
+      message: appText(context, '调整搜索词、启用状态或分组筛选后再试。'),
+      actionLabel: searching ? '清除搜索' : '清除筛选',
+      onRetry: () => setState(() {
+        if (searching) {
+          _query.clear();
+        } else {
+          _filter = _SourceFilter.all;
+          _groupFilter = null;
+        }
+      }),
+    );
+  }
 
   Widget _selectionDock(BuildContext context) {
     final modern = UiSkinTokens.of(context).modern;
@@ -948,9 +941,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
         selectedSources.every((source) => source.enabled);
     final glass = LiquidGlass(
       key: const ValueKey('book-source-selection-dock'),
-      radius: modern
-          ? ArchiveActionDock.height / 2
-          : DockLayout.heightOf(context) / 2,
+      radius: ArchiveActionDock.height / 2,
       thickness: modern ? 18 : 16,
       blur: modern
           ? GlassSurfaceTokens.floatingDockBlurFor(
@@ -1040,13 +1031,10 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     return Semantics(
       button: true,
       enabled: onPressed != null,
-      label: label,
       child: JellyTapSurface(
         onTap: onPressed,
         child: SizedBox(
-          height: modern
-              ? ArchiveActionDock.height
-              : DockLayout.heightOf(context),
+          height: ArchiveActionDock.height,
           child: Center(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1422,8 +1410,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
     final selected = await showJellySheet<String>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .68,
-      maxWidth: 560,
+      size: ArchiveSheetSize.medium,
       builder: (_) => _OptionPickerSheet<String>(
         title: kind.label,
         code: 'SOURCE / FILTER',
@@ -1849,11 +1836,7 @@ class _BookSourcesPageState extends State<BookSourcesPage> {
                     details,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: modern ? 13 : 12,
-                      height: 1.4,
-                      color: muted,
-                    ),
+                    style: TextStyle(fontSize: 12, height: 1.4, color: muted),
                   ),
                 ),
               ],
@@ -2403,8 +2386,7 @@ Future<BookSource?> editReaderBookSource(
   final edited = await showJellySheet<BookSource>(
     context: context,
     reduceMotion: reduceMotion,
-    heightFactor: .92,
-    maxWidth: 720,
+    size: ArchiveSheetSize.large,
     builder: (_) => _SourceEditorSheet(source: source),
   );
   if (edited == null || !context.mounted) return null;
@@ -2441,7 +2423,7 @@ class _CheckSession extends ChangeNotifier {
 
   static const _historyKey = 'sourceValidation.history.v1';
   late Future<void> _historyWrites;
-  final history = <({String label,List<String> rows})>[];
+  final history = <({String label, List<String> rows})>[];
 
   Future<void> _readHistory() async {
     try {
@@ -2450,7 +2432,10 @@ class _CheckSession extends ChangeNotifier {
       if (raw == null) return;
       for (final item in (jsonDecode(raw) as List).take(5)) {
         if (history.length >= 5) break;
-        history.add((label:item['label'] as String,rows:List<String>.from(item['rows'])));
+        history.add((
+          label: item['label'] as String,
+          rows: List<String>.from(item['rows']),
+        ));
       }
       notifyListeners();
     } on Object {
@@ -2461,14 +2446,18 @@ class _CheckSession extends ChangeNotifier {
   Future<void> _saveHistory() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_historyKey, jsonEncode([
-        for (final item in history) {'label': item.label, 'rows':item.rows},
-      ]));
+      await prefs.setString(
+        _historyKey,
+        jsonEncode([
+          for (final item in history) {'label': item.label, 'rows': item.rows},
+        ]),
+      );
     } on Object {
       _status = '$_status · 记录仅保留在本次运行';
       notifyListeners();
     }
   }
+
   final BookSourceLibrary library;
   List<BookSource> sources = [];
   final _results = <String, _CheckRow>{};
@@ -2483,7 +2472,7 @@ class _CheckSession extends ChangeNotifier {
   }
 
   void _record() {
-    final now = DateTime.now().toString().substring(5,16);
+    final now = DateTime.now().toString().substring(5, 16);
     final mode = switch (_mode) {
       SourceCheckMode.quick => '快速',
       SourceCheckMode.standard => '标准',
@@ -2493,10 +2482,13 @@ class _CheckSession extends ChangeNotifier {
     // 保存有限的摘要，避免长错误正文或整份书源进入偏好设置。
     for (final row in _results.values.take(200)) {
       final line = '${row.source.name} · ${row.ms} ms · ${row.message}';
-      rows.add(line.length > 180 ? '${line.substring(0,180)}…' : line);
+      rows.add(line.length > 180 ? '${line.substring(0, 180)}…' : line);
     }
     if (_results.length > rows.length) rows.add('仅展示前 200 条');
-    history.insert(0, (label: '$now · $mode · $_status · ${_results.length} 条', rows: rows));
+    history.insert(0, (
+      label: '$now · $mode · $_status · ${_results.length} 条',
+      rows: rows,
+    ));
     if (history.length > 5) history.removeLast();
     _historyWrites = _historyWrites.then((_) => _saveHistory());
   }
@@ -2576,7 +2568,6 @@ class _CheckSession extends ChangeNotifier {
     _status = '已停止，未完成的书源不计入结果';
     _record();
   });
-
 }
 
 class _SourceCheckSheetState extends State<_SourceCheckSheet> {
@@ -2608,31 +2599,56 @@ class _SourceCheckSheetState extends State<_SourceCheckSheet> {
 
   Future<void> _history() {
     final records = session.history.toList();
+    int? expanded;
     return showJellySheet<void>(
       context: context,
       reduceMotion: MediaQuery.disableAnimationsOf(context),
-      heightFactor: .82,
-      builder: (_) => ListView.separated(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        itemCount:records.length+1,
-        separatorBuilder: (_,_)=>const SizedBox(height:14),
-        itemBuilder: (context, index) {
-          if(index==0) return const ArchiveSection(title:'最近五次校验',code:'SOURCE / HISTORY');
-          final record=records[index-1];
-          return ContentPanel(
-            onTap:()=>showJellySheet<void>(
-              context:context,reduceMotion:MediaQuery.disableAnimationsOf(context),
-              heightFactor:.82,
-              builder:(_)=>ListView.separated(
-                padding:const EdgeInsets.fromLTRB(24,8,24,24),
-                itemCount:record.rows.length+1,
-                separatorBuilder:(_,_)=>const SizedBox(height:14),
-                itemBuilder:(_,at)=>at==0
-                  ? ArchiveSection(title:'校验摘要',subtitle:record.label,code:'SOURCE / CHECK')
-                  : ContentPanel(child:SelectableText(record.rows[at-1])),
-              )),
-            child:AppText(record.label,style:const TextStyle(fontWeight:FontWeight.w600)));
-        },
+      secondary: true,
+      size: ArchiveSheetSize.large,
+      builder: (_) => ArchiveSheetLayout(
+        title: '最近五次校验',
+        code: 'SOURCE / HISTORY',
+        body: StatefulBuilder(
+          builder: (context, update) => ListView.separated(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+            itemCount: records.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 14),
+            itemBuilder: (context, index) {
+              final record = records[index];
+              final open = expanded == index;
+              return ContentPanel(
+                onTap: () => update(() => expanded = open ? null : index),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: AppText(
+                            record.label,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        ArchiveIcon(
+                          open
+                              ? CupertinoIcons.chevron_up
+                              : CupertinoIcons.chevron_down,
+                          size: 16,
+                        ),
+                      ],
+                    ),
+                    if (open)
+                      for (final row in record.rows)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 14),
+                          child: SelectableText(row),
+                        ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -2659,10 +2675,13 @@ class _SourceCheckSheetState extends State<_SourceCheckSheet> {
                 title: '文字书源校验',
                 code: 'SOURCE / VALIDATION',
               ),
-              if (session._run != null)
-                const AppText('关闭面板后继续校验，重新打开可查看进度。'),
+              if (session._run != null) const AppText('关闭面板后继续校验，重新打开可查看进度。'),
               if (session.history.isNotEmpty)
-                GlassTextButton(fullWidth: true, onPressed: _history, child: const AppText('最近校验记录')),
+                GlassTextButton(
+                  fullWidth: true,
+                  onPressed: _history,
+                  child: const AppText('最近校验记录'),
+                ),
               const SizedBox(height: 12),
               GlassChoiceGroup<SourceCheckMode>(
                 name: 'validation-mode',
@@ -2704,7 +2723,9 @@ class _SourceCheckSheetState extends State<_SourceCheckSheet> {
                 fullWidth: true,
                 onPressed: session._run != null
                     ? session._stop
-                    : (_query.text.trim().isEmpty ? null : () => session._start(_query.text.trim())),
+                    : (_query.text.trim().isEmpty
+                          ? null
+                          : () => session._start(_query.text.trim())),
                 child: AppText(session._run != null ? '停止校验' : '开始校验'),
               ),
               if (issues.isNotEmpty || _onlyIssues) ...[
@@ -2735,11 +2756,16 @@ class _SourceCheckSheetState extends State<_SourceCheckSheet> {
           onTap: () => showJellySheet<void>(
             context: context,
             reduceMotion: MediaQuery.disableAnimationsOf(context),
+            secondary: true,
+            size: ArchiveSheetSize.medium,
             builder: (_) => ListView(
               shrinkWrap: true,
               padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
               children: [
-                ArchiveSection(title: row.source.name, code: 'SOURCE / RESULT'),
+                ArchiveSheetHeading(
+                  title: row.source.name,
+                  code: 'SOURCE / RESULT',
+                ),
                 const SizedBox(height: 14),
                 SelectableText(row.message),
               ],
@@ -3153,8 +3179,7 @@ Future<void> showBookSourceLoginSheet(
     final result = await showJellySheet<BookSourceLoginState>(
       context: context,
       reduceMotion: animationsDisabled,
-      heightFactor: .58,
-      maxWidth: 560,
+      size: ArchiveSheetSize.medium,
       builder: (_) => BookSourceWebLoginSheet(
         source: source,
         library: library,
@@ -3179,8 +3204,7 @@ Future<void> showBookSourceLoginSheet(
   final result = await showJellySheet<BookSourceLoginState>(
     context: context,
     reduceMotion: animationsDisabled,
-    heightFactor: .88,
-    maxWidth: 640,
+    size: ArchiveSheetSize.large,
     builder: (_) =>
         BookSourceLoginSheet(source: source, library: library, initial: state),
   );
@@ -3421,8 +3445,8 @@ class _BookSourceLoginSheetState extends State<BookSourceLoginSheet> {
               final value = await showJellySheet<String>(
                 context: context,
                 reduceMotion: MediaQuery.disableAnimationsOf(context),
-                heightFactor: .66,
-                maxWidth: 560,
+                secondary: true,
+                size: ArchiveSheetSize.medium,
                 builder: (_) => _OptionPickerSheet<String>(
                   title: field.title,
                   code: 'SOURCE / LOGIN OPTION',
@@ -3968,57 +3992,43 @@ class _OptionPickerSheet<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: math.min(560, MediaQuery.sizeOf(context).height * .7),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: ArchiveSection(title: title, code: code),
-              ),
-              GlassIconButton(
-                icon: CupertinoIcons.xmark,
-                label: '关闭',
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
+    child: ArchiveSheetLayout(
+      title: title,
+      code: code,
+      actions: [
+        if (!ArchiveSheetNavigator.isDetail(context))
+          GlassIconButton(
+            icon: CupertinoIcons.xmark,
+            label: '关闭',
+            onPressed: () => Navigator.pop(context),
           ),
-        ),
-        Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-            itemCount: options.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 14),
-            itemBuilder: (context, index) {
-              final option = options[index];
-              final active = option.$1 == selected;
-              return ContentPanel(
-                onTap: () => Navigator.pop(context, option.$1),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: AppText(
-                        option.$2,
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                    ),
-                    if (active)
-                      ArchiveIcon(
-                        CupertinoIcons.check_mark,
-                        size: 18,
-                        color: Theme.of(
-                          context,
-                        ).extension<AppTonalColors>()?.action,
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
       ],
+      body: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+        itemCount: options.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 14),
+        itemBuilder: (context, index) {
+          final option = options[index];
+          return ContentPanel(
+            onTap: () => ArchiveSheetNavigator.finish(context, option.$1),
+            child: Row(
+              children: [
+                Expanded(
+                  child: AppText(option.$2, style: appListTitleStyle(context)),
+                ),
+                if (option.$1 == selected)
+                  ArchiveIcon(
+                    CupertinoIcons.check_mark,
+                    size: 18,
+                    color: Theme.of(
+                      context,
+                    ).extension<AppTonalColors>()?.action,
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     ),
   );
 }
@@ -4099,7 +4109,7 @@ class _GroupInputSheetState extends State<_GroupInputSheet> {
                           Expanded(
                             child: AppText(
                               group,
-                              style: const TextStyle(fontSize: 14),
+                              style: appListTitleStyle(context),
                             ),
                           ),
                           const ArchiveIcon(
@@ -4118,16 +4128,16 @@ class _GroupInputSheetState extends State<_GroupInputSheet> {
             child: Row(
               children: [
                 Expanded(
-                  child: TextField(
+                  child: CupertinoTextField(
                     controller: _text,
                     autocorrect: false,
                     enableSuggestions: false,
                     textInputAction: TextInputAction.done,
                     onSubmitted: (_) => _submit(),
-                    decoration: InputDecoration(
-                      hintText: appText(context, '新分组名称'),
-                      border: const OutlineInputBorder(),
-                      isDense: true,
+                    placeholder: appText(context, '新分组名称'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
                     ),
                   ),
                 ),

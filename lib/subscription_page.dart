@@ -11,7 +11,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'app_interactions.dart';
 import 'archive_search_page.dart';
 import 'app_ui.dart';
-import 'ui_skin.dart';
 import 'book_documents.dart';
 import 'feature_pages.dart';
 import 'local_platform.dart';
@@ -104,6 +103,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final text = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.reduceMotion,
+      size: ArchiveSheetSize.small,
       builder: (sheet) {
         void submit() {
           if (form.currentState!.validate()) form.currentState!.save();
@@ -148,6 +148,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 ),
                 const SizedBox(height: 20),
                 GlassTextButton(
+                  fullWidth: true,
                   onPressed: submit,
                   child: const AppText('添加订阅源'),
                 ),
@@ -200,7 +201,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final result = await showJellySheet<(String, String)>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .52,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -226,6 +227,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
             _RowDetail(text: source.address),
             const Spacer(),
             GlassTextButton(
+              fullWidth: true,
               key: const ValueKey('subscription-edit-save'),
               onPressed: () => Navigator.pop(sheet, (
                 nameController.text.trim(),
@@ -433,7 +435,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       final selected = await showJellySheet<String>(
         context: context,
         reduceMotion: widget.reduceMotion,
-        heightFactor: .65,
+        size: ArchiveSheetSize.medium,
         builder: (sheet) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
@@ -524,7 +526,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       final text = await showJellySheet<String>(
         context: context,
         reduceMotion: widget.reduceMotion,
-        heightFactor: .66,
+        size: ArchiveSheetSize.medium,
         builder: (sheet) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Form(
@@ -556,6 +558,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 ),
                 const SizedBox(height: 14),
                 GlassTextButton(
+                  fullWidth: true,
                   onPressed: () {
                     if (form.currentState!.validate()) {
                       Navigator.pop(sheet, controller.text.trim());
@@ -765,12 +768,12 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final result = await showJellySheet<(_SubscriptionFilter, String?)>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .65,
-      maxWidth: 560,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => StatefulBuilder(
         builder: (context, update) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               const ArchiveSection(
@@ -778,8 +781,9 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 code: 'SUBSCRIPTIONS / FILTERS',
               ),
               const SizedBox(height: 16),
-              Expanded(
+              Flexible(
                 child: ListView(
+                  shrinkWrap: true,
                   padding: EdgeInsets.zero,
                   children: [
                     Wrap(
@@ -854,6 +858,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
               ),
               const SizedBox(height: 12),
               GlassTextButton(
+                fullWidth: true,
                 onPressed: () => Navigator.pop(sheet, (filter, group)),
                 child: const AppText('应用筛选'),
               ),
@@ -871,7 +876,6 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
 
   void _clearFilters() {
     setState(() {
-      _search.clear();
       _filter = _SubscriptionFilter.all;
       _groupFilter = null;
     });
@@ -892,7 +896,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
     final action = await showJellySheet<({String action, String group})>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .7,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -985,7 +989,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       final name = await showJellySheet<String>(
         context: context,
         reduceMotion: widget.reduceMotion,
-        heightFactor: .46,
+        size: ArchiveSheetSize.medium,
         builder: (sheet) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
@@ -1006,6 +1010,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
               ),
               const Spacer(),
               GlassTextButton(
+                fullWidth: true,
                 onPressed: () => Navigator.pop(sheet, controller.text.trim()),
                 child: const AppText('保存'),
               ),
@@ -1070,19 +1075,16 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
 
   @override
   Widget build(BuildContext context) {
-    final query = _search.text.trim().toLowerCase();
+    final searching = _search.text.trim().isNotEmpty;
     final sources = _sources;
     final visible = _visibleSources;
     final groups = _allGroups;
     final filtering =
-        query.isNotEmpty ||
-        _filter != _SubscriptionFilter.all ||
-        _groupFilter != null;
+        _filter != _SubscriptionFilter.all || _groupFilter != null;
     final padding = ArchiveSearchPage.listPadding(
       context,
       hasDock: sources != null,
       hasSearch: sources != null,
-      hasStatus: UiSkinTokens.of(context).modern,
     );
     return ArchiveSearchPage(
       title: '订阅',
@@ -1140,14 +1142,13 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
       ],
       reduceMotion: widget.reduceMotion,
       showSearch: sources != null,
-      showStatus: UiSkinTokens.of(context).modern,
       controller: _search,
       hint: '搜索名称、地址或分组',
       onChanged: (_) => setState(() {}),
       status: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: _RowDetail(
-          text: _statusText(visible.length, searching: query.isNotEmpty),
+          text: _statusText(visible.length, searching: searching),
         ),
       ),
       dock: sources == null
@@ -1159,9 +1160,7 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
                 ArchiveDockAction(
                   icon: CupertinoIcons.line_horizontal_3_decrease,
                   label: '筛选',
-                  selected:
-                      _filter != _SubscriptionFilter.all ||
-                      _groupFilter != null,
+                  selected: filtering,
                   onPressed: _busy ? null : (_) => _chooseFilters(groups),
                 ),
                 ArchiveDockAction(
@@ -1185,17 +1184,22 @@ class _SubscriptionPageState extends State<SubscriptionPage> {
           : visible.isEmpty
           ? Padding(
               padding: padding,
-              child: ContentNotice(
-                icon: filtering
-                    ? CupertinoIcons.search
-                    : CupertinoIcons.antenna_radiowaves_left_right,
-                title: filtering ? '未找到订阅源' : '还没有订阅源',
-                message: filtering
-                    ? null
-                    : '添加 RSS 或 Atom 地址，或从 Legado 导入订阅源 JSON。',
-                actionLabel: filtering ? '清除筛选' : '添加订阅源',
-                onRetry: filtering ? _clearFilters : (_busy ? null : _add),
-              ),
+              child: searching || filtering
+                  ? ContentNotice(
+                      icon: CupertinoIcons.search,
+                      title: '未找到订阅源',
+                      actionLabel: searching ? '清除搜索' : '清除筛选',
+                      onRetry: searching
+                          ? () => setState(_search.clear)
+                          : _clearFilters,
+                    )
+                  : ContentNotice(
+                      icon: CupertinoIcons.antenna_radiowaves_left_right,
+                      title: '还没有订阅源',
+                      message: '添加 RSS 或 Atom 地址，或从 Legado 导入订阅源 JSON。',
+                      actionLabel: '添加订阅源',
+                      onRetry: _busy ? null : _add,
+                    ),
             )
           : ListView.separated(
               padding: padding,
@@ -1370,9 +1374,7 @@ class _SubscriptionWebPageState extends State<_SubscriptionWebPage> {
     if (startJs.isNotEmpty) {
       final script = '<script>$startJs</script>';
       final end = html.toLowerCase().lastIndexOf('</body>');
-      html = end >= 0
-          ? html.replaceRange(end, end, script)
-          : '$html$script';
+      html = end >= 0 ? html.replaceRange(end, end, script) : '$html$script';
     }
     final style = _startStyle;
     if (style.isNotEmpty) html = '<style>$style</style>$html';
@@ -1408,11 +1410,7 @@ class _SubscriptionWebPageState extends State<_SubscriptionWebPage> {
     final target = subscriptionUri(current) ?? widget.uri;
     if (await launchUrl(target, mode: LaunchMode.externalApplication)) return;
     if (mounted) {
-      showNovelFeedback(
-        context,
-        '打开浏览器失败',
-        reduceMotion: widget.reduceMotion,
-      );
+      showNovelFeedback(context, '打开浏览器失败', reduceMotion: widget.reduceMotion);
     }
   }
 
@@ -1781,7 +1779,7 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
         await showJellySheet<void>(
           context: context,
           reduceMotion: widget.reduceMotion,
-          heightFactor: .86,
+          size: ArchiveSheetSize.large,
           builder: (sheet) => Padding(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
             child: Column(
@@ -1814,6 +1812,7 @@ class _SubscriptionArticlesPageState extends State<_SubscriptionArticlesPage> {
                 ),
                 const SizedBox(height: 12),
                 GlassTextButton(
+                  fullWidth: true,
                   onPressed: () => Navigator.pop(sheet),
                   child: const AppText('完成阅读'),
                 ),

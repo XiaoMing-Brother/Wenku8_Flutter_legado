@@ -41,7 +41,7 @@ class FrameRatePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHa
         val display = display()
         val current = mode(display.mode)
         val modes = display.supportedModes.map(::mode)
-        val target = context.getSharedPreferences("frame_rate_settings", 0).getFloat("target", 0f)
+        val target = context.getSharedPreferences("frame_rate_settings", 0).getFloat("target", RefreshRatePolicy.DEFAULT_TARGET)
         val selected = RefreshRatePolicy.select(Build.VERSION.SDK_INT, current, modes, target)
         val window = activity?.window ?: error("请在文库页面调整帧率")
         val attrs = window.attributes

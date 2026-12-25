@@ -95,6 +95,7 @@ Future<LocalImportReport> importLocalDocuments({
   Future<Novel> Function(String name, String reference)? importReference,
   Future<Novel> Function(BookDocumentSelection selection)? importSelection,
   bool releaseSources = false,
+  bool singleBook = false,
   void Function(int completed, int total)? onProgress,
   void Function(Iterable<BookDocumentSelection> remaining)? onCleanupFailed,
 }) async {
@@ -127,6 +128,9 @@ Future<LocalImportReport> importLocalDocuments({
       if (prepared.isEmpty) throw const FormatException('文件中没有可导入的书籍');
       for (final item in prepared) {
         if (item.path != null && item.path != source.path) owned.add(item);
+      }
+      if (singleBook && prepared.length != 1) {
+        throw const FormatException('文件中含有多本书，请单独选择这本书的原文件');
       }
       total += prepared.length - 1;
       final report = await importLocalBatch(

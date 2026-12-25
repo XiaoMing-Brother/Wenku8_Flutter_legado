@@ -63,7 +63,6 @@ class _ReaderWebReviewSheetState extends State<ReaderWebReviewSheet> {
         ),
       );
     }
-    // 段评页本身就是完整网页，直接铺满弹层，不再叠 App 的标题壳。
     return Stack(
       fit: StackFit.expand,
       children: [

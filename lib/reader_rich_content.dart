@@ -93,7 +93,8 @@ const readerInlineImagePlaceholder = '\uFFFC';
 const readerInlineImageDefaultWidth = 28.0;
 const readerInlineImageDefaultHeight = 21.0;
 
-class ReaderRichParagraphIndex {  ReaderRichParagraphIndex(ReaderRichParagraph paragraph)
+class ReaderRichParagraphIndex {
+  ReaderRichParagraphIndex(ReaderRichParagraph paragraph)
     : _emphasis = _ReaderEmphasisIndex(paragraph.emphasis),
       _ruby = _ReaderRangeIndex([
         for (final ruby in paragraph.ruby)
@@ -472,8 +473,7 @@ class ReaderRichParagraph {
 
   /// 段落在排版时的行内图尺寸，顺序与 [spans] 里的 `WidgetSpan` 一致。
   List<Size> inlineImageSizes(double fontSize) => [
-    for (final item in inlineImages)
-      readerInlineImageSize(item, fontSize),
+    for (final item in inlineImages) readerInlineImageSize(item, fontSize),
   ];
 
   /// 段内某偏移处的行内图；没有则返回 null。
@@ -500,7 +500,10 @@ class ReaderRichParagraph {
       for (var i = 0; i < boundaries.length - 1; i++)
         TextSpan(
           text: value.substring(boundaries[i], boundaries[i + 1]),
-          style: emphasized(const TextStyle(), indexed.at(from + boundaries[i])),
+          style: emphasized(
+            const TextStyle(),
+            indexed.at(from + boundaries[i]),
+          ),
         ),
     ];
   }
@@ -674,8 +677,8 @@ class ReaderRichParagraph {
       inlineImages: [
         for (final image
             in value['inlineImages'] is List
-            ? value['inlineImages'] as List
-            : const [])
+                ? value['inlineImages'] as List
+                : const [])
           ?switch (ReaderInlineImage.fromJson(image)) {
             final parsed? when parsed.offset < length => parsed,
             _ => null,
@@ -720,7 +723,10 @@ class ReaderRichBody {
     return '$body\n\n$prefix${base64Url.encode(utf8.encode(meta))}-->';
   }
 
-  static ReaderRichBody decode(String source) {
+  static ReaderRichBody decode(
+    String source, {
+    bool tolerateInvalidMetadata = false,
+  }) {
     if (!source.contains(prefix)) return ReaderRichBody(source.split('\n\n'));
     final paragraphs = <String>[],
         formats = <int, ReaderRichParagraph>{},
@@ -732,17 +738,25 @@ class ReaderRichBody {
         paragraphs.add(part);
         continue;
       }
-      final value = jsonDecode(
-        utf8.decode(
-          base64Url.decode(part.substring(prefix.length, part.length - 3)),
-        ),
-      );
+      // 阅读时允许单组排版损坏，维护和迁移仍严格校验，避免覆盖原始数据。
+      dynamic value;
+      try {
+        value = jsonDecode(
+          utf8.decode(
+            base64Url.decode(part.substring(prefix.length, part.length - 3)),
+          ),
+        );
+      } on FormatException {
+        if (tolerateInvalidMetadata) continue;
+        rethrow;
+      }
       if (value is! Map ||
           value['count'] is! int ||
           value['count'] > paragraphs.length ||
           value['count'] < 0 ||
           value['blocks'] is! Map ||
           value['notes'] is! Map) {
+        if (tolerateInvalidMetadata) continue;
         throw const FormatException('原书排版数据格式有误');
       }
       final base = paragraphs.length - (value['count'] as int);
@@ -759,7 +773,7 @@ class ReaderRichBody {
         final index = int.tryParse('${e.key}');
         if (index != null &&
             index >= 0 &&
-            base + index < paragraphs.length &&
+            index < value['count'] &&
             e.value is Map) {
           formats[base + index] = ReaderRichParagraph.fromJson(
             e.value,

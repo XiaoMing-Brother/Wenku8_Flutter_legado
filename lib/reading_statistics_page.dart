@@ -178,6 +178,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage>
   Future<void> _configure() => showJellySheet<void>(
     context: context,
     reduceMotion: widget.state.reduceMotion,
+    size: ArchiveSheetSize.large,
     builder: (context) => StatefulBuilder(
       builder: (context, updateSheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -349,6 +350,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage>
     final selection = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(

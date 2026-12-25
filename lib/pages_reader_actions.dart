@@ -27,6 +27,7 @@ extension _ReaderActions on _ReaderPageState {
             : _readerDockKey.currentContext,
         reduceMotion: widget.state.reduceMotion,
         previewing: preview,
+        navigable: true,
         maxWidth: 720,
         maxHeight: math.min(760, MediaQuery.sizeOf(context).height * .86),
         surfaceWrapper: _readerSurface,
@@ -163,6 +164,7 @@ extension _ReaderActions on _ReaderPageState {
         context: context,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
+        size: ArchiveSheetSize.large,
         builder: (_) => LanSendBookSheet(
           sync: sync,
           book: _sourceBook,
@@ -216,6 +218,7 @@ extension _ReaderActions on _ReaderPageState {
     try {
       final result = await showJellySheet<Object>(
         context: context,
+        size: ArchiveSheetSize.large,
         anchor: _readerDockAnchor,
         sourceContext: _chrome.value == 0
             ? null

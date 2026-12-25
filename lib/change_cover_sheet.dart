@@ -250,11 +250,13 @@ class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
     return showJellySheet<String>(
       context: context,
       reduceMotion: widget.reduceMotion,
+      secondary: true,
+      size: ArchiveSheetSize.small,
       builder: (sheet) => ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
-          ArchiveSection(
+          ArchiveSheetHeading(
             title: url ? '使用图片地址' : '新建封面图集',
             code: url ? 'COVER / URL' : 'COVER / ALBUM',
           ),
@@ -269,8 +271,9 @@ class _ChangeCoverSheetState extends State<ChangeCoverSheet> {
             onChanged: (text) => value = text.trim(),
           ),
           GlassTextButton(
+            fullWidth: true,
             onPressed: () {
-              if (value.isNotEmpty) Navigator.pop(sheet, value);
+              if (value.isNotEmpty) ArchiveSheetNavigator.finish(sheet, value);
             },
             child: AppText(url ? '使用这张图片' : '选择图片加入图集'),
           ),

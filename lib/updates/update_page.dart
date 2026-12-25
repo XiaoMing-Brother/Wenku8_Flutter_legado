@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_interactions.dart';
 import '../app_ui.dart';
@@ -369,6 +370,24 @@ class AppUpdatePage extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 24),
+          GlassTextButton(
+            key: const ValueKey('app-github-repository'),
+            onPressed: () => _open(context, () async {
+              final url = Uri.https('github.com', '/$updateRepository');
+              if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+                throw StateError('无法打开仓库');
+              }
+            }),
+            child: const Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(CupertinoIcons.link, size: 18),
+                SizedBox(width: 8),
+                AppText('GitHub 仓库'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           if (service != null && service.checksEnabled) ...[
             ContentPanel(
               child: Column(

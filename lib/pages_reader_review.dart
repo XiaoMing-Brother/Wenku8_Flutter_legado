@@ -250,12 +250,22 @@ extension _ReaderReviewActions on _ReaderPageState {
         context: context,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
-        heightFactor: .8,
-        flush: true,
-        builder: (_) => ReaderWebReviewSheet(
-          url: url,
-          html: html,
-          failureTitle: failureTitle,
+        size: ArchiveSheetSize.large,
+        builder: (sheet) => ArchiveSheetLayout(
+          title: '段评',
+          code: 'READER / REVIEWS',
+          actions: [
+            GlassIconButton(
+              icon: CupertinoIcons.xmark,
+              label: '关闭段评',
+              onPressed: () => Navigator.pop(sheet),
+            ),
+          ],
+          body: ReaderWebReviewSheet(
+            url: url,
+            html: html,
+            failureTitle: failureTitle,
+          ),
         ),
       );
     } finally {
@@ -375,8 +385,7 @@ extension _ReaderReviewActions on _ReaderPageState {
       context: context,
       reduceMotion: widget.state.reduceMotion,
       surfaceWrapper: _readerSurface,
-      heightFactor: .7,
-      maxWidth: 680,
+      size: ArchiveSheetSize.medium,
       builder: (_) => ReaderReviewSheet(
         bookId: widget.novel.id,
         chapterId: chapter.id,

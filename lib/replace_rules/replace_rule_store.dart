@@ -25,8 +25,8 @@ class ReplaceRuleImportResult {
 
 /// App-owned replacement library shared by the reader and settings.
 ///
-/// The global switch only controls whether rules are applied by default.
-/// Individual books can override it without rewriting their content cache.
+/// Rules apply by default; individual books can override this without
+/// rewriting their content cache.
 class ReplaceRuleStore extends ChangeNotifier {
   ReplaceRuleStore({Directory? directory}) : _directory = directory;
 
@@ -41,14 +41,12 @@ class ReplaceRuleStore extends ChangeNotifier {
   Future<void>? _loading;
   Future<void> _writes = Future.value();
   List<ReplaceRule> _rules = const [];
-  bool _enabled = true;
   bool _disposed = false;
   int _revision = 0;
 
   List<ReplaceRule> get rules => List.unmodifiable(_rules);
-  bool get enabled => _enabled;
   int get revision => _revision;
-  String get signature => '$_revision:${_enabled ? 1 : 0}';
+  String get signature => '$_revision';
   List<String> get groups {
     final values =
         _rules
@@ -88,7 +86,6 @@ class ReplaceRuleStore extends ChangeNotifier {
           if (rule.pattern.trim().isNotEmpty) rules.add(rule);
         }
         _rules = _sorted(rules);
-        _enabled = raw['enabled'] != false;
       }().catchError((Object error, StackTrace stack) {
         _loading = null;
         Error.throwWithStackTrace(error, stack);
@@ -117,7 +114,6 @@ class ReplaceRuleStore extends ChangeNotifier {
     await root.create(recursive: true);
     final document = jsonEncode({
       'version': version,
-      'enabled': _enabled,
       'rules': [for (final rule in _rules) rule.toJson()],
     });
     final file = File('${root.path}/rules.json');
@@ -135,14 +131,6 @@ class ReplaceRuleStore extends ChangeNotifier {
   void _changed() {
     _revision++;
     if (!_disposed) notifyListeners();
-  }
-
-  Future<void> setEnabled(bool enabled) async {
-    await load();
-    if (_enabled == enabled) return;
-    _enabled = enabled;
-    await _save();
-    _changed();
   }
 
   String _newId() =>

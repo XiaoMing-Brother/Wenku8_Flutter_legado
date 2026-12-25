@@ -22,12 +22,17 @@ Future<void> organizeBookmark(
     final category = await showJellySheet<String>(
       context: context,
       reduceMotion: state.reduceMotion,
+      secondary: true,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const ArchiveSection(title: '书签分类', code: 'EXCERPTS / CATEGORY'),
+            const ArchiveSheetHeading(
+              title: '书签分类',
+              code: 'EXCERPTS / CATEGORY',
+            ),
             const SizedBox(height: 18),
             CupertinoTextField(
               key: const ValueKey('bookmark-category-name'),
@@ -45,12 +50,12 @@ Future<void> organizeBookmark(
               runSpacing: 6,
               children: [
                 GlassTextButton(
-                  onPressed: () => Navigator.pop(sheet, ''),
+                  onPressed: () => ArchiveSheetNavigator.finish(sheet, ''),
                   child: const AppText('未分类'),
                 ),
                 for (final name in names)
                   GlassTextButton(
-                    onPressed: () => Navigator.pop(sheet, name),
+                    onPressed: () => ArchiveSheetNavigator.finish(sheet, name),
                     child: AppText(name),
                   ),
               ],
@@ -59,7 +64,8 @@ Future<void> organizeBookmark(
             GlassPillButton(
               icon: CupertinoIcons.checkmark,
               label: '保存分类',
-              onPressed: () => Navigator.pop(sheet, text.text.trim()),
+              onPressed: () =>
+                  ArchiveSheetNavigator.finish(sheet, text.text.trim()),
             ),
           ],
         ),

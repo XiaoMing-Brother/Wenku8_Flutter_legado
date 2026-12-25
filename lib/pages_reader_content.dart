@@ -62,10 +62,21 @@ extension _ReaderContentPipeline on _ReaderPageState {
   }
 
   Future<String> _filterReaderTextAsync(String body, int chapterIndex) async {
-    var text = await _resegmentReaderBodyAsync(
+    // EPUB 导入时已经去过章名。再次删段会使排版索引和目录锚点错位。
+    if (body.contains(ReaderRichBody.prefix)) {
+      return filterRichReaderText(
+        body,
+        (text) => _filterReaderProse(text, chapterIndex),
+      );
+    }
+    final text = await _resegmentReaderBodyAsync(
       await _stripDuplicateChapterTitle(body, chapterIndex),
       chapterIndex,
     );
+    return _filterReaderProse(text, chapterIndex);
+  }
+
+  Future<String> _filterReaderProse(String text, int chapterIndex) async {
     // Legado 的 ContentProcessor 先做简繁转换，再跑净化规则；
     // 规则匹配到的文本因此是转换后的文本。
     text = _filterReaderConvert(text);

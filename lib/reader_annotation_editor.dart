@@ -43,8 +43,8 @@ Future<ReaderBookmark?> showReaderAnnotationEditor(
     context: context,
     reduceMotion: state.reduceMotion,
     guardDragDismiss: true,
-    maxWidth: 620,
     surfaceWrapper: surfaceWrapper,
+    size: ArchiveSheetSize.large,
     builder: (_) => ReaderAnnotationEditor(
       state: state,
       novelId: novelId,
@@ -72,7 +72,9 @@ class ReaderAnnotationEditor extends StatefulWidget {
     this.quote = '',
     this.initialStyle,
     this.rangeContextResolver,
+    this.asPage = false,
   });
+  final bool asPage;
   final LibraryState state;
   final int novelId;
   final Novel? novel;
@@ -240,12 +242,14 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
         final chosen = await showJellySheet<int>(
           context: context,
           reduceMotion: widget.state.reduceMotion,
+          secondary: true,
+          size: ArchiveSheetSize.medium,
           builder: (sheet) => SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const ArchiveSection(
+                const ArchiveSheetHeading(
                   title: '调整哪个片段',
                   code: 'BOOKMARK / SOURCE RANGE',
                 ),
@@ -258,7 +262,8 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
                 for (final (index, range) in _ranges.indexed)
                   GlassTextButton(
                     key: ValueKey('annotation-range-component-$index'),
-                    onPressed: () => Navigator.pop(sheet, index),
+                    fullWidth: true,
+                    onPressed: () => ArchiveSheetNavigator.finish(sheet, index),
                     child: AppText(
                       '片段 ${index + 1} · ${source.chapters.where((s) => s.chapterId == range.chapterId).firstOrNull?.title ?? '原章节'} · 第 ${range.startParagraph + 1}–${range.endParagraph + 1} 段',
                     ),
@@ -407,6 +412,23 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
 
   @override
   Widget build(BuildContext context) {
+    return PopScope<ReaderBookmark>(
+      canPop: !Visibility.of(context) || _closing || !_saving && !_dirty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: widget.asPage
+          ? ArchiveFeaturePage(
+              title: '书签与批注',
+              code: 'PERSONAL / ANNOTATION',
+              onBack: _close,
+              child: _content(context),
+            )
+          : _content(context),
+    );
+  }
+
+  Widget _content(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
@@ -430,17 +452,15 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
       borderRadius: BorderRadius.circular(ArchiveDesign.panelRadius),
       borderSide: BorderSide.none,
     );
-    return PopScope<ReaderBookmark>(
-      canPop: _closing || !_saving && !_dirty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _close();
-      },
-      child: SingleChildScrollView(
-        key: const ValueKey('reader-annotation-scroll'),
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
+    return SingleChildScrollView(
+      key: const ValueKey('reader-annotation-scroll'),
+      padding: widget.asPage
+          ? featurePadding(context)
+          : const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.asPage)
             Row(
               children: [
                 Expanded(
@@ -456,154 +476,151 @@ class _ReaderAnnotationEditorState extends State<ReaderAnnotationEditor> {
                 ),
               ],
             ),
-            if (_quote.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 112),
-                child: SingleChildScrollView(
-                  key: const ValueKey('reader-annotation-excerpt-scroll'),
-                  controller: _excerptScroll,
-                  primary: false,
-                  // A read-only excerpt has no editable caret to reveal when
-                  // delayed keyboard metrics arrive after its selection focus.
-                  child: SelectionArea(
-                    focusNode: _excerptFocus,
-                    child: Text(
-                      _quote,
+          if (_quote.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 112),
+              child: SingleChildScrollView(
+                key: const ValueKey('reader-annotation-excerpt-scroll'),
+                controller: _excerptScroll,
+                primary: false,
+                // A read-only excerpt has no editable caret to reveal when
+                // delayed keyboard metrics arrive after its selection focus.
+                child: SelectionArea(
+                  focusNode: _excerptFocus,
+                  child: Text(
+                    _quote,
+                    style: inputStyle.copyWith(
+                      height: 1.7,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          GlassTextButton(
+            key: const ValueKey('annotation-adjust-range'),
+            onPressed: _saving || _selectingRange ? null : _adjustRange,
+            child: AppText(_selectingRange ? '正在载入原文…' : '调整原文范围'),
+          ),
+          if (_rangeChange != null)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: AppText(
+                '范围将在保存后更新；隐藏文字和其他片段保持不变。',
+                style: TextStyle(fontSize: 12, height: 1.6),
+              ),
+            ),
+          GlassChoiceGroup<ReaderMarkStyle>(
+            name: 'reader-mark-style',
+            label: '标记方式',
+            value: _style,
+            options: {
+              for (final style in [
+                ReaderMarkStyle.none,
+                ReaderMarkStyle.underline,
+                ReaderMarkStyle.highlight,
+                ReaderMarkStyle.outline,
+              ])
+                style: style.label,
+            },
+            optionName: (style) => style.name,
+            enabled: !_saving && !_selectingRange,
+            onChanged: _selectStyle,
+          ),
+          GlassChoiceGroup<ReaderMarkColor>(
+            name: 'reader-mark-color',
+            label: '标记颜色',
+            value: _color,
+            options: {
+              for (final color in ReaderMarkColor.values) color: color.label,
+            },
+            optionName: (color) => color.name,
+            enabled: !_saving,
+            leading: (color) => Icon(
+              CupertinoIcons.circle_fill,
+              size: 12,
+              color: readerMarkInk(color, scheme.onSurface, dark: dark),
+            ),
+            onChanged: (value) => setState(() => _color = value),
+          ),
+          const SizedBox(height: 20),
+          const AppText('个人批注', style: TextStyle(fontWeight: FontWeight.w600)),
+          const SizedBox(height: 10),
+          DefaultSelectionStyle.merge(
+            cursorColor: scheme.primary,
+            selectionColor: scheme.onSurface.withValues(
+              alpha: dark ? .20 : .18,
+            ),
+            child: DefaultTextStyle.merge(
+              textHeightBehavior: const TextHeightBehavior(),
+              child: DefaultTextHeightBehavior(
+                textHeightBehavior: const TextHeightBehavior(),
+                child: TextField(
+                  key: const ValueKey('reader-annotation-note'),
+                  controller: _note,
+                  enabled: !_saving,
+                  minLines: 5,
+                  maxLines: 12,
+                  maxLength: ReaderAnnotationData.maxNoteLength,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: inputStyle,
+                  strutStyle: inputStrut,
+                  textAlignVertical: TextAlignVertical.top,
+                  // Paragraph leading is not part of the visible caret height.
+                  cursorHeight: MediaQuery.textScalerOf(
+                    context,
+                  ).scale(inputStyle.fontSize!),
+                  cursorColor: scheme.primary,
+                  keyboardAppearance: theme.brightness,
+                  decoration: InputDecoration(
+                    hint: Text(
+                      '记下此刻的理解，或慢慢写一段长文想法…',
                       style: inputStyle.copyWith(
-                        height: 1.7,
                         color: scheme.onSurfaceVariant,
                       ),
+                      strutStyle: inputStrut,
+                      textHeightBehavior: const TextHeightBehavior(),
                     ),
+                    contentPadding: const EdgeInsets.all(14),
+                    isDense: true,
+                    filled: true,
+                    fillColor: scheme.onSurface.withValues(alpha: .045),
+                    border: inputBorder,
+                    enabledBorder: inputBorder,
+                    focusedBorder: inputBorder,
+                    disabledBorder: inputBorder,
+                    counterText: '',
                   ),
                 ),
               ),
-            ],
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: AppText(
+                _error!,
+                style: TextStyle(color: scheme.error, height: 1.5),
+              ),
+            ),
+          const SizedBox(height: 18),
+          GlassPillButton(
+            icon: CupertinoIcons.checkmark,
+            label: _saving ? '正在保存…' : '保存到书签',
+            onPressed: _saving ? null : _save,
+          ),
+          if (widget.bookmark != null) ...[
             const SizedBox(height: 8),
             GlassTextButton(
-              key: const ValueKey('annotation-adjust-range'),
-              onPressed: _saving || _selectingRange ? null : _adjustRange,
-              child: AppText(_selectingRange ? '正在载入原文…' : '调整原文范围'),
+              fullWidth: true,
+              onPressed: _saving ? null : _delete,
+              child: const AppText('删除这条记录'),
             ),
-            if (_rangeChange != null)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: AppText(
-                  '范围将在保存后更新；隐藏文字和其他片段保持不变。',
-                  style: TextStyle(fontSize: 12, height: 1.6),
-                ),
-              ),
-            GlassChoiceGroup<ReaderMarkStyle>(
-              name: 'reader-mark-style',
-              label: '标记方式',
-              value: _style,
-              options: {
-                for (final style in [
-                  ReaderMarkStyle.none,
-                  ReaderMarkStyle.underline,
-                  ReaderMarkStyle.highlight,
-                  ReaderMarkStyle.outline,
-                ])
-                  style: style.label,
-              },
-              optionName: (style) => style.name,
-              enabled: !_saving && !_selectingRange,
-              onChanged: _selectStyle,
-            ),
-            GlassChoiceGroup<ReaderMarkColor>(
-              name: 'reader-mark-color',
-              label: '标记颜色',
-              value: _color,
-              options: {
-                for (final color in ReaderMarkColor.values) color: color.label,
-              },
-              optionName: (color) => color.name,
-              enabled: !_saving,
-              leading: (color) => Icon(
-                CupertinoIcons.circle_fill,
-                size: 12,
-                color: readerMarkInk(color, scheme.onSurface, dark: dark),
-              ),
-              onChanged: (value) => setState(() => _color = value),
-            ),
-            const SizedBox(height: 20),
-            const AppText(
-              '个人批注',
-              style: TextStyle(fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 10),
-            DefaultSelectionStyle.merge(
-              cursorColor: scheme.primary,
-              selectionColor: scheme.onSurface.withValues(
-                alpha: dark ? .20 : .18,
-              ),
-              child: DefaultTextStyle.merge(
-                textHeightBehavior: const TextHeightBehavior(),
-                child: DefaultTextHeightBehavior(
-                  textHeightBehavior: const TextHeightBehavior(),
-                  child: TextField(
-                    key: const ValueKey('reader-annotation-note'),
-                    controller: _note,
-                    enabled: !_saving,
-                    minLines: 5,
-                    maxLines: 12,
-                    maxLength: ReaderAnnotationData.maxNoteLength,
-                    textCapitalization: TextCapitalization.sentences,
-                    style: inputStyle,
-                    strutStyle: inputStrut,
-                    textAlignVertical: TextAlignVertical.top,
-                    // Paragraph leading is not part of the visible caret height.
-                    cursorHeight: MediaQuery.textScalerOf(
-                      context,
-                    ).scale(inputStyle.fontSize!),
-                    cursorColor: scheme.primary,
-                    keyboardAppearance: theme.brightness,
-                    decoration: InputDecoration(
-                      hint: Text(
-                        '记下此刻的理解，或慢慢写一段长文想法…',
-                        style: inputStyle.copyWith(
-                          color: scheme.onSurfaceVariant,
-                        ),
-                        strutStyle: inputStrut,
-                        textHeightBehavior: const TextHeightBehavior(),
-                      ),
-                      contentPadding: const EdgeInsets.all(14),
-                      isDense: true,
-                      filled: true,
-                      fillColor: scheme.onSurface.withValues(alpha: .045),
-                      border: inputBorder,
-                      enabledBorder: inputBorder,
-                      focusedBorder: inputBorder,
-                      disabledBorder: inputBorder,
-                      counterText: '',
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: AppText(
-                  _error!,
-                  style: TextStyle(color: scheme.error, height: 1.5),
-                ),
-              ),
-            const SizedBox(height: 18),
-            GlassPillButton(
-              icon: CupertinoIcons.checkmark,
-              label: _saving ? '正在保存…' : '保存到书签',
-              onPressed: _saving ? null : _save,
-            ),
-            if (widget.bookmark != null) ...[
-              const SizedBox(height: 8),
-              GlassTextButton(
-                onPressed: _saving ? null : _delete,
-                child: const AppText('删除这条记录'),
-              ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }

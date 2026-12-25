@@ -50,13 +50,14 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
     final choice = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      heightFactor: .72,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
           const ArchiveSection(title: '更换封面', code: 'LOCAL / COVER'),
           const SizedBox(height: 16),
           GlassTextButton(
+            fullWidth: true,
             key: const ValueKey('local-cover-pick-image'),
             onPressed: () => Navigator.pop(sheet, -1),
             child: const AppText('从图片选择'),
@@ -66,6 +67,7 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
           const SizedBox(height: 12),
           for (final volume in volumes)
             GlassTextButton(
+              fullWidth: true,
               key: ValueKey('local-cover-volume-${volume.id}'),
               onPressed: () => Navigator.pop(sheet, volume.id),
               child: Row(
@@ -157,7 +159,7 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
     final value = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      heightFactor: .6,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
@@ -274,7 +276,7 @@ class _LocalBookEditorState extends State<LocalBookEditor> {
     await showJellySheet<void>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      heightFactor: .72,
+      size: ArchiveSheetSize.medium,
       builder: (_) => ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [

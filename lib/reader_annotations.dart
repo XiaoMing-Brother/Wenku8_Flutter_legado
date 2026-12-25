@@ -203,6 +203,7 @@ Future<void> showReaderNote(
   context: context,
   reduceMotion: reduceMotion,
   surfaceWrapper: surfaceWrapper,
+  size: ArchiveSheetSize.medium,
   builder: (sheet) => SingleChildScrollView(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
     child: Column(
@@ -215,6 +216,7 @@ Future<void> showReaderNote(
         ),
         const SizedBox(height: 20),
         GlassTextButton(
+          fullWidth: true,
           onPressed: () => Navigator.pop(sheet),
           child: const AppText('回到正文'),
         ),

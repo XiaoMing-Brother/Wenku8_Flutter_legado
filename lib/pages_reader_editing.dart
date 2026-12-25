@@ -24,7 +24,7 @@ extension _ReaderEditing on _ReaderPageState {
       context: context,
       reduceMotion: widget.state.reduceMotion,
       surfaceWrapper: _readerSurface,
-      heightFactor: .9,
+      size: ArchiveSheetSize.large,
       builder: (_) => ReaderContentEditor(
         chapterTitle: chapter.title,
         paragraphs: content.paragraphs,
@@ -95,8 +95,7 @@ extension _ReaderEditing on _ReaderPageState {
         context: context,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
-        heightFactor: .82,
-        maxWidth: 720,
+        size: ArchiveSheetSize.large,
         builder: (_) => SourceSwitchSheet(
           showClose: false,
           novel: current,
@@ -130,6 +129,7 @@ extension _ReaderEditing on _ReaderPageState {
           context: context,
           reduceMotion: widget.state.reduceMotion,
           surfaceWrapper: _readerSurface,
+          size: ArchiveSheetSize.large,
           builder: (_) => ReaderCatalogue(
             novel: detail.withChapters(chapters),
             currentChapter: match < 0
@@ -218,7 +218,7 @@ extension _ReaderEditing on _ReaderPageState {
             context: context,
             reduceMotion: widget.state.reduceMotion,
             surfaceWrapper: _readerSurface,
-            maxWidth: 720,
+            size: ArchiveSheetSize.medium,
             builder: (_) => ReaderRangeSheet(
               book: book,
               index: _chapter,

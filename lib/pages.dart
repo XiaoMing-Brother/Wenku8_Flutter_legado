@@ -98,6 +98,7 @@ import 'user_fonts.dart' show followAppFont;
 import 'local_library_preferences.dart';
 import 'local_book_editor.dart';
 import 'local_book_importer.dart';
+import 'local_book_import_warning.dart';
 import 'local_text_reference.dart';
 import 'local_text_recovery.dart';
 import 'native_effects.dart' show NativeGlassGroup;
@@ -291,7 +292,8 @@ class HomeShellState extends State<HomeShell>
     canRequestFocus: false,
   );
   bool _searchStarted = false;
-  Future<void> showWelcome() => _showReaderGuide(context, widget.state, widget.repository);
+  Future<void> showWelcome() =>
+      _showReaderGuide(context, widget.state, widget.repository);
 
   bool? _routeCurrent;
   String _lastRecordedSearch = '';
@@ -822,41 +824,79 @@ Future<Novel?> matchPendingBook(
   ReadingEntry entry = ReadingEntry.shelf,
 }) async {
   if (!isPendingBook(pending.id)) return pending;
-  final selected = await showJellySheet<Novel>(
-    context: context,
-    reduceMotion: state.reduceMotion,
-    heightFactor: .85,
-    maxWidth: 720,
-    builder: (_) => _PendingBookMatchSheet(
-      pending: pending,
-      repository: repository,
-      library: bookSourceLibraryOf(repository),
-    ),
-  );
-  if (!context.mounted || selected == null) return null;
-  final record = state.pendingBook(pending.id);
-  if (record == null) {
-    showNovelFeedback(context, '待匹配记录已不存在', haptic: HapticCue.error);
-    return null;
-  }
-  try {
-    await state.replacePendingShelfBook(record, selected);
-  } on Object {
-    if (context.mounted) {
-      showNovelFeedback(context, '匹配结果保存失败，请重试', haptic: HapticCue.error);
+  final target = state.pendingBook(pending.id);
+  if (target == null) return null;
+  Novel? selected;
+  if (target.isLocalReference) {
+    final books = repository is OfflineNovelRepository
+        ? repository.local
+        : null;
+    if (books == null) {
+      showNovelFeedback(context, '本地书库不可用，请稍后重试', haptic: HapticCue.error);
+      return null;
     }
-    return null;
+    final importer = LocalBookImporter(books: books, library: state);
+    try {
+      await importer.run(
+        context,
+        pending: target,
+        onImported: (report) async {
+          if (report.failures.isNotEmpty) {
+            showNovelFeedback(
+              context,
+              report.failures.first.message,
+              haptic: HapticCue.error,
+            );
+            return;
+          }
+          final imported = books.book(report.bookIds.single);
+          selected = imported;
+          if (imported != null && report.notices.isNotEmpty) {
+            await showLocalBookImportIssues(
+              context,
+              book: imported,
+              books: books,
+              reduceMotion: state.reduceMotion,
+            );
+          }
+        },
+      );
+    } finally {
+      importer.dispose();
+    }
+  } else {
+    selected = await showJellySheet<Novel>(
+      context: context,
+      reduceMotion: state.reduceMotion,
+      size: ArchiveSheetSize.large,
+      builder: (_) => _PendingBookMatchSheet(
+        pending: pending,
+        repository: repository,
+        library: bookSourceLibraryOf(repository),
+      ),
+    );
+    final match = selected;
+    if (!context.mounted || match == null) return null;
+    try {
+      await state.replacePendingShelfBook(target, match);
+    } on Object {
+      if (context.mounted) {
+        showNovelFeedback(context, '匹配结果保存失败，请重试', haptic: HapticCue.error);
+      }
+      return null;
+    }
   }
-  if (!context.mounted) return selected;
+  final book = selected;
+  if (!context.mounted || book == null) return book;
   showNovelFeedback(
     context,
-    '已匹配《${selected.title}》',
+    target.isLocalReference ? '已关联《${book.title}》' : '已匹配《${book.title}》',
     haptic: HapticCue.selection,
   );
   if (openAfterMatch) {
     openDetail(
       context,
-      selected,
+      book,
       state,
       repository,
       coverHeroTag: coverHeroTag,
@@ -865,7 +905,7 @@ Future<Novel?> matchPendingBook(
       promptAddToShelfOnExit: promptAddToShelfOnExit,
     );
   }
-  return selected;
+  return book;
 }
 
 /// 发现页里只能浏览的平台（七猫、书旗等）点书时，不直连官网正文，
@@ -889,8 +929,7 @@ Future<void> openInSourceSearch(
   final selected = await showJellySheet<Novel>(
     context: context,
     reduceMotion: state.reduceMotion,
-    heightFactor: .85,
-    maxWidth: 720,
+    size: ArchiveSheetSize.large,
     builder: (_) => _PendingBookMatchSheet(
       pending: query,
       repository: repository,
@@ -1552,11 +1591,12 @@ class NovelRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final modern = UiSkinTokens.of(context).modern;
-    final secondaryStyle = TextStyle(
-      fontSize: modern ? 13 : 12,
-      height: 1.4,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
-    );
+    final details = [
+      if (showAuthor) novel.author.trim(),
+      sourceText?.trim() ?? '',
+      supportingText?.trim() ?? '',
+      meta?.trim() ?? '',
+    ].where((text) => text.isNotEmpty).join(' · ');
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: ContentPanel(
@@ -1601,40 +1641,13 @@ class NovelRow extends StatelessWidget {
                             fontSize: 15,
                           ),
                   ),
-                  if (showAuthor ||
-                      (sourceText?.trim().isNotEmpty ?? false)) ...[
+                  if (details.isNotEmpty) ...[
                     const SizedBox(height: 7),
                     AppText(
-                      // 作者与分类合并成一行副信息，确保副信息不超过规范要求的两行。
-                      switch (sourceText) {
-                        final text? when text.trim().isNotEmpty =>
-                          !showAuthor || novel.author.trim().isEmpty
-                              ? text
-                              : '${novel.author} · $text',
-                        _ => novel.author,
-                      },
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: secondaryStyle,
-                    ),
-                  ],
-                  if (supportingText case final text?
-                      when text.trim().isNotEmpty) ...[
-                    const SizedBox(height: 5),
-                    AppText(
-                      text,
+                      details,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: secondaryStyle,
-                    ),
-                  ],
-                  if (meta case final line? when line.trim().isNotEmpty) ...[
-                    const SizedBox(height: 5),
-                    AppText(
-                      line,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: secondaryStyle,
+                      style: appListDetailStyle(context),
                     ),
                   ],
                   if (progress != null) ...[
@@ -1713,7 +1726,9 @@ class ShelfPage extends StatefulWidget {
       );
     }
 
-    final hasPendingBooks = state.shelf.any(isPendingBook);
+    final hasPendingBooks = state.shelf.any(
+      (id) => state.pendingBook(id)?.isLocalReference == false,
+    );
     void openCoverMatch() {
       unawaited(
         pushNovelPage<void>(
@@ -2153,7 +2168,7 @@ class _ShelfPageState extends State<ShelfPage>
       ? state.shelfContent.category
       : LocalLibraryPreferences.all;
 
-  int _addedAt(int id) => isLocalBook(id)
+  int _addedAt(int id) => isLocalBook(id) && state.addedAt(id) == 0
       ? _offline?.local?.importedAt(id) ?? 0
       : state.addedAt(id);
 
@@ -2422,7 +2437,7 @@ class _ShelfPageState extends State<ShelfPage>
     final chosen = await showJellySheet<String>(
       context: context,
       reduceMotion: state.reduceMotion,
-      maxHeight: MediaQuery.sizeOf(context).height * .7,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -2470,7 +2485,7 @@ class _ShelfPageState extends State<ShelfPage>
   Future<void> _openShelfSettings() => showJellySheet<void>(
     context: context,
     reduceMotion: state.reduceMotion,
-    heightFactor: .88,
+    size: ArchiveSheetSize.large,
     builder: (_) => AnimatedBuilder(
       animation: Listenable.merge([
         state.shelfViewChanges,
@@ -2503,7 +2518,10 @@ class _ShelfPageState extends State<ShelfPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              const ArchiveSection(title: '布局设置', code: 'LIBRARY / LAYOUT'),
+              const SizedBox(height: 12),
               GlassTextButton(
+                fullWidth: true,
                 key: const ValueKey('shelf-tag-filter'),
                 onPressed: _pickTagFilter,
                 child: AppText(switch (LocalLibraryPreferences.categoryTag(
@@ -2521,25 +2539,13 @@ class _ShelfPageState extends State<ShelfPage>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        AppText(
-                          '隐藏空分类',
-                          style: UiSkinTokens.of(context).modern
-                              ? ModernTypography.settingTitle
-                              : const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                        ),
+                        AppText('隐藏空分类', style: appListTitleStyle(context)),
                         const SizedBox(height: 2),
                         AppText(
                           '分类选择器不再列出没有书籍的分类，管理页仍可查看',
-                          style: TextStyle(
-                            fontSize: UiSkinTokens.of(context).modern ? 13 : 11,
-                            height: 1.3,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: appListDetailStyle(context),
                         ),
                       ],
                     ),
@@ -2609,6 +2615,7 @@ class _ShelfPageState extends State<ShelfPage>
                       state.combinedShelf &&
                           _offline?.local?.books.isNotEmpty == true
                       ? GlassTextButton(
+                          fullWidth: true,
                           key: const ValueKey('shelf-manage-local'),
                           onPressed: () => openLocalBookBatch(
                             context,
@@ -2625,6 +2632,7 @@ class _ShelfPageState extends State<ShelfPage>
               ],
               const SizedBox(height: 20),
               GlassTextButton(
+                fullWidth: true,
                 key: const ValueKey('shelf-manage-categories'),
                 onPressed: () {
                   Navigator.pop(context);
@@ -3530,32 +3538,38 @@ class _DetailLoaderPageState extends State<DetailLoaderPage> {
   late Future<Novel> _loaded = _load();
   Novel? _cached;
 
+  bool _usable(Novel book) =>
+      book.chapters.isNotEmpty &&
+      book.source?.sourceKey == widget.novel.source?.sourceKey &&
+      book.source?.bookUrl == widget.novel.source?.bookUrl;
+
   @override
   void initState() {
     super.initState();
     if (widget.repository case final OfflineNovelRepository offline) {
       final saved = offline.cache.book(widget.novel.id)?.novel;
-      if (saved != null && saved.chapters.isNotEmpty) _cached = saved;
+      if (saved != null && _usable(saved)) _cached = saved;
     }
-    unawaited(_seedFromCache());
   }
 
-  Future<void> _seedFromCache() async {
-    if (widget.repository case final OfflineNovelRepository offline) {
+  Future<Novel> _load({bool refresh = false}) async {
+    final entered = waitForRouteEntry(context);
+    final id = widget.novel.id;
+    if (!refresh && !isLocalBook(id)) {
+      Novel? saved;
       try {
-        if (!await waitForRouteEntry(context)) return;
-        final cached = await offline.cachedBook(widget.novel.id);
-        if (mounted && cached != null && cached.chapters.isNotEmpty) {
-          setState(() => _cached = cached);
-        }
+        saved = widget.repository is OfflineNovelRepository
+            ? await (widget.repository as OfflineNovelRepository).cachedBook(id)
+            : widget.state.cachedNovel(id);
       } catch (_) {
         // Online loading remains available when a local snapshot is damaged.
       }
+      if (!mounted) return widget.novel;
+      if (saved != null && _usable(saved)) {
+        _cached = saved;
+        return saved;
+      }
     }
-  }
-
-  Future<Novel> _load() async {
-    final entered = waitForRouteEntry(context);
     final detail = await widget.repository.detail(widget.novel);
     if (!await entered || !mounted) return detail;
     final chapters = await widget.repository.chapters(widget.novel.id);
@@ -3583,13 +3597,13 @@ class _DetailLoaderPageState extends State<DetailLoaderPage> {
       loadError: _cached == null ? snapshot.error : null,
       promptAddToShelfOnExit: widget.promptAddToShelfOnExit,
       fromCache:
-          (_cached != null && !snapshot.hasData) ||
+          _cached != null ||
           (widget.repository is OfflineNovelRepository &&
               (widget.repository as OfflineNovelRepository).isDirectoryOffline(
                 widget.novel.id,
               )),
       onRetry: () => setState(() {
-        _loaded = _load();
+        _loaded = _load(refresh: true);
       }),
     ),
   );
@@ -4470,43 +4484,31 @@ class _SourceSwitchSheetState extends State<SourceSwitchSheet> {
         : '${_stopped ? '搜索已停止 · ' : ''}找到 ${visible.length} 个候选'
               '${visible.length == _items.length ? '' : ' / 共 ${_items.length} 个'}'
               ' · 当前：$currentName';
-    return SizedBox(
-      height: math.min(650, MediaQuery.sizeOf(context).height * .76),
-      child: Column(
+    return ArchiveSheetLayout(
+      title: '换源',
+      code: 'LIBRARY / SOURCE SWITCH',
+      actions: [
+        if (library != null)
+          GlassIconButton(
+            icon: CupertinoIcons.line_horizontal_3_decrease,
+            label: '设置换源搜索范围',
+            onPressed: _chooseScope,
+          ),
+        GlassIconButton(
+          icon: _loading ? CupertinoIcons.pause : CupertinoIcons.refresh,
+          label: _loading ? '停止换源搜索' : '重新搜索换源候选',
+          onPressed: _loading ? _stopSearch : _search,
+        ),
+        if (widget.showClose)
+          GlassIconButton(
+            icon: CupertinoIcons.xmark,
+            label: '关闭换源列表',
+            onPressed: () => Navigator.pop(context),
+          ),
+      ],
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ArchiveSection(
-                    title: '换源',
-                    code: 'LIBRARY / SOURCE SWITCH',
-                  ),
-                ),
-                if (library != null)
-                  GlassIconButton(
-                    icon: CupertinoIcons.line_horizontal_3_decrease,
-                    label: '设置换源搜索范围',
-                    onPressed: _chooseScope,
-                  ),
-                GlassIconButton(
-                  icon: _loading
-                      ? CupertinoIcons.pause
-                      : CupertinoIcons.refresh,
-                  label: _loading ? '停止换源搜索' : '重新搜索换源候选',
-                  onPressed: _loading ? _stopSearch : _search,
-                ),
-                if (widget.showClose)
-                  GlassIconButton(
-                    icon: CupertinoIcons.xmark,
-                    label: '关闭换源列表',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-              ],
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
             child: AppText(
@@ -4598,69 +4600,48 @@ class _SourceSwitchSheetState extends State<SourceSwitchSheet> {
         ),
       );
     }
-    if (_items.isEmpty && _error != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const AppText('换源搜索失败'),
-            const SizedBox(height: 6),
-            GlassTextButton(onPressed: _search, child: const AppText('重试')),
-          ],
-        ),
-      );
-    }
     if (_items.isEmpty) {
-      final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-      final noSources = _total == 0;
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppText(noSources ? '没有可用书源' : '没有找到同名书籍'),
-              if (_failed > 0) ...[
-                const SizedBox(height: 8),
-                AppText(
-                  '$_failed 个书源搜索失败，可稍后重试',
-                  style: TextStyle(fontSize: 12, color: muted),
-                ),
-              ],
-              if (!noSources &&
-                  _checkAuthor &&
-                  widget.novel.author.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                GlassTextButton(
-                  onPressed: () async {
-                    setState(() => _checkAuthor = false);
-                    await _search();
-                  },
-                  child: const AppText('关闭作者校验后重试'),
-                ),
-              ],
-              if (!_scope.isAll) ...[
-                const SizedBox(height: 8),
-                GlassTextButton(
+      final canRelax =
+          _error == null &&
+          _total > 0 &&
+          _checkAuthor &&
+          widget.novel.author.trim().isNotEmpty;
+      return ContentNotice(
+        icon: _error == null
+            ? CupertinoIcons.search
+            : CupertinoIcons.exclamationmark_circle,
+        title: _error != null
+            ? '换源搜索失败'
+            : _total == 0
+            ? '没有可用书源'
+            : '没有找到同名书籍',
+        message: _failed > 0 ? '$_failed 个书源搜索失败，可稍后重试' : null,
+        actionLabel: canRelax ? '关闭作者校验后重试' : '重试',
+        onRetry: canRelax
+            ? () {
+                setState(() => _checkAuthor = false);
+                _search();
+              }
+            : _search,
+        secondaryAction: _scope.isAll
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: GlassTextButton(
+                  fullWidth: true,
                   onPressed: () async {
                     const all = BookSourceSearchScope.all();
                     setState(() => _scope = all);
-                    final library = widget.library;
-                    if (library != null) {
-                      try {
-                        await library.setChangeSourceScope(all);
-                      } on Object {
-                        // 偏好写入失败时本次仍按全部书源搜索。
-                      }
+                    try {
+                      await widget.library?.setChangeSourceScope(all);
+                    } on Object {
+                      // 偏好写入失败时本次仍按全部书源搜索。
                     }
-                    await _search();
+                    if (mounted) await _search();
                   },
                   child: const AppText('改用全部书源搜索'),
                 ),
-              ],
-            ],
-          ),
-        ),
+              ),
       );
     }
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -4669,13 +4650,11 @@ class _SourceSwitchSheetState extends State<SourceSwitchSheet> {
         icon: CupertinoIcons.search,
         title: '没有匹配筛选条件的候选',
         message: '调整书名、作者或来源筛选后再试。',
-        secondaryAction: GlassTextButton(
-          onPressed: () {
-            _filter.clear();
-            setState(() => _filterQuery = '');
-          },
-          child: const AppText('清空筛选'),
-        ),
+        actionLabel: '清除搜索',
+        onRetry: () {
+          _filter.clear();
+          setState(() => _filterQuery = '');
+        },
       );
     }
     return ListView.builder(
@@ -4690,7 +4669,6 @@ class _SourceSwitchSheetState extends State<SourceSwitchSheet> {
             author.isNotEmpty &&
             author == widget.novel.author.trim();
         final parts = <String>[
-          if (author.isNotEmpty) author,
           if (sourceName.isNotEmpty) sourceName,
           if (sameAuthor) '作者一致',
         ];
@@ -4906,51 +4884,37 @@ class _PendingBookMatchSheetState extends State<_PendingBookMatchSheet> {
               ? '正在搜索书源 · $_completed / $_total'
               : '正在搜索书源'
         : _items.isEmpty
-        ? '没有找到匹配书籍'
+        ? null
         : '找到 ${_items.length} 个候选';
-    return SizedBox(
-      height: math.min(650, MediaQuery.sizeOf(context).height * .8),
-      child: Column(
+    return ArchiveSheetLayout(
+      title: '匹配书源',
+      code: 'LIBRARY / SOURCE MATCH',
+      actions: [
+        GlassIconButton(
+          icon: _loading ? CupertinoIcons.pause : CupertinoIcons.refresh,
+          label: _loading ? '停止匹配搜索' : '重新搜索',
+          onPressed: _loading
+              ? () {
+                  _generation++;
+                  unawaited(widget.library?.cancelSourceCandidateSearch());
+                  unawaited(
+                    (libraryRepositoryOf(widget.repository) ??
+                            widget.repository)
+                        .cancelSearch(),
+                  );
+                  setState(() => _loading = false);
+                }
+              : _search,
+        ),
+        GlassIconButton(
+          icon: CupertinoIcons.xmark,
+          label: '关闭匹配',
+          onPressed: () => Navigator.pop(context),
+        ),
+      ],
+      body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ArchiveSection(
-                    title: '匹配书源',
-                    code: 'LIBRARY / SOURCE MATCH',
-                  ),
-                ),
-                GlassIconButton(
-                  icon: _loading
-                      ? CupertinoIcons.pause
-                      : CupertinoIcons.refresh,
-                  label: _loading ? '停止匹配搜索' : '重新搜索',
-                  onPressed: _loading
-                      ? () {
-                          _generation++;
-                          unawaited(
-                            widget.library?.cancelSourceCandidateSearch(),
-                          );
-                          unawaited(
-                            (libraryRepositoryOf(widget.repository) ??
-                                    widget.repository)
-                                .cancelSearch(),
-                          );
-                          setState(() => _loading = false);
-                        }
-                      : _search,
-                ),
-                GlassIconButton(
-                  icon: CupertinoIcons.xmark,
-                  label: '关闭匹配',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
             child: AppText(
@@ -5000,18 +4964,19 @@ class _PendingBookMatchSheetState extends State<_PendingBookMatchSheet> {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-            child: Semantics(
-              liveRegion: true,
-              child: AppText(
-                status,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12, color: muted),
+          if (status != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Semantics(
+                liveRegion: true,
+                child: AppText(
+                  status,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: muted),
+                ),
               ),
             ),
-          ),
           Expanded(child: _body(context)),
         ],
       ),
@@ -5038,36 +5003,27 @@ class _PendingBookMatchSheetState extends State<_PendingBookMatchSheet> {
       );
     }
     if (_items.isEmpty) {
-      final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppText(_error == null ? '没有找到匹配书籍' : '搜索失败，请稍后重试'),
-              if (_checkAuthor && widget.pending.author.trim().isNotEmpty) ...[
-                const SizedBox(height: 8),
-                GlassTextButton(
+      final canRelax = _checkAuthor && widget.pending.author.trim().isNotEmpty;
+      return ContentNotice(
+        icon: _error == null
+            ? CupertinoIcons.search
+            : CupertinoIcons.exclamationmark_circle,
+        title: _error == null ? '没有找到匹配书籍' : '搜索失败，请稍后重试',
+        actionLabel: '重新搜索',
+        onRetry: _search,
+        secondaryAction: !canRelax
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: GlassTextButton(
+                  fullWidth: true,
                   onPressed: () async {
                     setState(() => _checkAuthor = false);
                     await _search();
                   },
                   child: const AppText('关闭作者校验后重试'),
                 ),
-              ],
-              const SizedBox(height: 8),
-              GlassTextButton(onPressed: _search, child: const AppText('重新搜索')),
-              if (_error != null) ...[
-                const SizedBox(height: 8),
-                AppText(
-                  '可以关闭作者校验或稍后重试',
-                  style: TextStyle(fontSize: 12, color: muted),
-                ),
-              ],
-            ],
-          ),
-        ),
+              ),
       );
     }
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
@@ -5154,10 +5110,8 @@ class _ReaderPageState extends State<ReaderPage>
     _replaceRulesChanged();
   }
 
-  bool get _replaceRulesActive => widget.state.replaceRulesEnabledFor(
-    widget.novel.id,
-    fallback: _replaceRules.enabled,
-  );
+  bool get _replaceRulesActive =>
+      widget.state.replaceRulesEnabledFor(widget.novel.id);
   String get _replaceRuleSignature => _replaceRulesActive
       ? '${_replaceRules.signature}:$_replaceSessionRevision'
       : 'off';
@@ -6462,6 +6416,7 @@ class _ReaderPageState extends State<ReaderPage>
             : _readerDockKey.currentContext,
         reduceMotion: widget.state.reduceMotion,
         surfaceWrapper: _readerSurface,
+        navigable: true,
         builder: (context) => ReaderTextRegion(
           region: _readerTextRegion,
           child: ReaderCatalogue(

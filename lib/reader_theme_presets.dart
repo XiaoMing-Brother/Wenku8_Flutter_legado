@@ -345,14 +345,14 @@ class ReaderPaperTheme {
   );
 }
 
-/// 内置“纸间”主题。4 套主题共用 4 张日间、3 张夜间纸纹，并用不同的
+/// 内置“纸间”主题。4 套主题共用 4 张日间、3 张夜间背景，并用不同的
 /// 正文／强调／页眉页脚色区分。
 const readerPaperThemes = <ReaderPaperTheme>[
   ReaderPaperTheme(
     id: -101,
     name: '米纸',
     dayTexture: 'assets/reader_paper/day_mist.jpg',
-    nightTexture: 'assets/reader_paper/night_ink.jpg',
+    nightTexture: 'assets/reader_paper/night_sky.jpg',
     dayPaper: Color(0xFFEFEEEC),
     nightPaper: Color(0xFF161616),
     dayInk: Color(0xFF35302A),

@@ -10,7 +10,66 @@ import 'reader_rich_content.dart';
 import 'reader_coordinate_map.dart';
 import 'reader_languages.dart';
 
-ReaderRichBody _splitParagraphs(String source) => ReaderRichBody.decode(source);
+ReaderRichBody _splitParagraphs(String source) =>
+    ReaderRichBody.decode(source, tolerateInvalidMetadata: true);
+
+/// 合并插图页后一个章节可包含多组排版记录。只净化连续正文，保留原书的段落和字符坐标。
+Future<String> filterRichReaderText(
+  String source,
+  Future<String> Function(String) transform,
+) async {
+  final parts = source.split('\n\n');
+  late final rich = _splitParagraphs(source);
+  var start = 0, metadataCount = 0;
+  for (var i = 0; i <= parts.length; i++) {
+    if (i < parts.length &&
+        !parts[i].startsWith(ReaderRichBody.prefix) &&
+        !parts[i].startsWith('<!--image-->')) {
+      continue;
+    }
+    if (i > start) {
+      final original = parts.sublist(start, i).join('\n\n');
+      final filtered = await transform(original);
+      if (filtered != original) {
+        final updated = filtered.split('\n\n');
+        if (updated.length == i - start) {
+          for (var j = 0; j < updated.length; j++) {
+            final before = parts[start + j];
+            final after = updated[j];
+            if (after == before) continue;
+            if (after.length != before.length) {
+              final format = rich.formats[start + j - metadataCount];
+              if (rich.coordinateMap != null ||
+                  format != null &&
+                      (format.ruby.isNotEmpty ||
+                          format.references.isNotEmpty ||
+                          format.emphasis.isNotEmpty ||
+                          format.inlineImages.isNotEmpty)) {
+                continue;
+              }
+            } else if (before.contains(readerInlineImagePlaceholder) &&
+                readerInlineImagePlaceholder
+                    .allMatches(before)
+                    .any(
+                      (m) => !after.startsWith(
+                        readerInlineImagePlaceholder,
+                        m.start,
+                      ),
+                    )) {
+              continue;
+            }
+            parts[start + j] = after;
+          }
+        }
+      }
+    }
+    if (i < parts.length && parts[i].startsWith(ReaderRichBody.prefix)) {
+      metadataCount++;
+    }
+    start = i + 1;
+  }
+  return parts.join('\n\n');
+}
 
 class ReaderContent {
   const ReaderContent(

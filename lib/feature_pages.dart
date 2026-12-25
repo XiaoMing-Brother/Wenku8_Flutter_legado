@@ -296,24 +296,14 @@ class FeatureEntry extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AppText(
-                    title,
-                    style: TextStyle(
-                      fontSize: modern ? 16 : null,
-                      fontWeight: modern ? FontWeight.w400 : FontWeight.w600,
-                    ),
-                  ),
+                  AppText(title, style: appListTitleStyle(context)),
                   if (subtitle != null) ...[
                     const SizedBox(height: 5),
                     AppText(
                       subtitle!,
-                      maxLines: modern ? 2 : null,
-                      overflow: modern ? TextOverflow.ellipsis : null,
-                      style: TextStyle(
-                        fontSize: modern ? 13 : 12,
-                        height: 1.4,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: appListDetailStyle(context),
                     ),
                   ],
                 ],

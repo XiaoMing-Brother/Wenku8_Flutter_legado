@@ -64,6 +64,7 @@ class _BookOpenMonitorState extends State<BookOpenMonitor>
       final choice = await showJellySheet<String>(
         context: context,
         reduceMotion: widget.library.reduceMotion,
+        size: ArchiveSheetSize.medium,
         builder: (sheet) => Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(

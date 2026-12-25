@@ -56,7 +56,7 @@ class _LocalBookTagsEditorState extends State<LocalBookTagsEditor> {
     final tags = await showJellySheet<List<String>>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .82,
+      size: ArchiveSheetSize.large,
       builder: (_) => _TagChoices(
         selected: widget.value,
         candidates: normalizeBookTags([

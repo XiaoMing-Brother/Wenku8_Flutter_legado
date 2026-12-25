@@ -84,9 +84,9 @@ class _LibrarySyncConflictsPageState extends State<LibrarySyncConflictsPage> {
                           children: [
                             AppText(
                               widget.sync.describe(variant),
-                              maxLines: 4,
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13, height: 1.6),
+                              style: appListDetailStyle(context),
                             ),
                             const SizedBox(height: 6),
                             GlassTextButton(

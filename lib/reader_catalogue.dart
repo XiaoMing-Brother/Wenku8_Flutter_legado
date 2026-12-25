@@ -316,15 +316,13 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
         icon: CupertinoIcons.search,
         title: '没有匹配的章节',
         message: '换个章节名或章序再试。',
-        secondaryAction: _search.text.trim().isEmpty
+        actionLabel: '清除搜索',
+        onRetry: _search.text.trim().isEmpty
             ? null
-            : GlassTextButton(
-                onPressed: () {
-                  _search.clear();
-                  _filterChanged('');
-                },
-                child: const AppText('清除搜索'),
-              ),
+            : () {
+                _search.clear();
+                _filterChanged('');
+              },
       );
     }
     final matches = _matches.toSet();
@@ -391,31 +389,22 @@ class _ReaderCatalogueState extends State<ReaderCatalogue>
         _expanded.contains(volume.key) || _search.text.trim().isNotEmpty;
     return Semantics(
       expanded: expanded,
-      child: JellyTapSurface(
-        key: ValueKey('reader-volume-${volume.key}'),
-        onTap: _search.text.trim().isNotEmpty
-            ? null
-            : () => _changeRows(() {
-                if (!_expanded.add(volume.key)) _expanded.remove(volume.key);
-              }),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 18),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: ContentPanel(
+          key: ValueKey('reader-volume-${volume.key}'),
+          onTap: _search.text.trim().isNotEmpty
+              ? null
+              : () => _changeRows(() {
+                  if (!_expanded.add(volume.key)) _expanded.remove(volume.key);
+                }),
           child: Row(
             children: [
               Expanded(
-                child: AppText(
-                  volume.title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
-                ),
+                child: AppText(volume.title, style: appListTitleStyle(context)),
               ),
               const SizedBox(width: 8),
-              AppText(
-                '${volume.length} 章',
-                style: const TextStyle(fontSize: 11),
-              ),
+              AppText('${volume.length} 章', style: appListDetailStyle(context)),
               const SizedBox(width: 10),
               AnimatedRotation(
                 turns: expanded ? .25 : 0,

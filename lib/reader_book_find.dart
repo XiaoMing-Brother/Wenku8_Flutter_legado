@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'app_ui.dart';
@@ -156,26 +155,19 @@ class _ReaderSearchPanelState extends State<ReaderSearchPanel> {
   late int _tab = widget.wholeBook ? 1 : 0;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: math.min(600, MediaQuery.sizeOf(context).height * .72),
-    child: Column(
+  Widget build(BuildContext context) => ArchiveSheetLayout(
+    title: '查找',
+    code: 'READER / FIND',
+    actions: [
+      GlassIconButton(
+        icon: CupertinoIcons.xmark,
+        label: '关闭查找',
+        onPressed: () => Navigator.pop(context),
+      ),
+    ],
+    body: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
-          child: Row(
-            children: [
-              const Expanded(
-                child: ArchiveSection(title: '查找', code: 'READER / FIND'),
-              ),
-              GlassIconButton(
-                icon: CupertinoIcons.xmark,
-                label: '关闭查找',
-                onPressed: () => Navigator.pop(context),
-              ),
-            ],
-          ),
-        ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
           child: AppControls.segments<int>(
@@ -262,6 +254,12 @@ class _ReaderBookFindPanelState extends State<ReaderBookFindPanel> {
     _generation++;
     _debounce?.cancel();
     if (composing) return;
+    final term = value.text.trim();
+    setState(() {
+      _busy = term.isNotEmpty && term.length <= 120;
+      _result = const BookTextSearchResult([], 0, 0, 0);
+    });
+    if (!_busy) return;
     // An IME may commit the same characters by changing only its composing
     // range. The controller observes that commit; onChanged does not.
     _debounce = Timer(const Duration(milliseconds: 250), _search);
@@ -308,92 +306,108 @@ class _ReaderBookFindPanelState extends State<ReaderBookFindPanel> {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: MediaQuery.sizeOf(context).height * .64,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (!widget.embedded)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 14, 8),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ArchiveSection(
-                    title: '整书查找',
-                    code: 'READER / BOOK QUERY',
+    child: CustomScrollView(
+      primary: false,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!widget.embedded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 8, 14, 8),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: ArchiveSection(
+                          title: '整书查找',
+                          code: 'READER / BOOK QUERY',
+                        ),
+                      ),
+                      GlassIconButton(
+                        icon: CupertinoIcons.xmark,
+                        label: '关闭整书查找',
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
                   ),
                 ),
-                GlassIconButton(
-                  icon: CupertinoIcons.xmark,
-                  label: '关闭整书查找',
-                  onPressed: () => Navigator.pop(context),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: AppSearchField(
+                  inputKey: const ValueKey('reader-book-find-field'),
+                  controller: _query,
+                  hint: '查找整本书的文字',
+                  onSubmitted: (_) => _search(),
                 ),
-              ],
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: AppSearchField(
-            inputKey: const ValueKey('reader-book-find-field'),
-            controller: _query,
-            hint: '查找整本书的文字',
-            onSubmitted: (_) => _search(),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+                child: AppText(
+                  _query.text.trim().length > 120
+                      ? '查找文字请控制在 120 字以内'
+                      : _query.text.trim().isEmpty
+                      ? '查找本地原书和已缓存正文；不会自动缓存整本在线书。'
+                      : '${_busy ? '正在查找 · ' : ''}${_result.matches.length} 处 · 已查 ${_result.scanned}/${widget.novel.chapters.length} 章${_result.failed > 0 ? ' · ${_result.failed} 章读取失败' : ''}${_result.truncated ? ' · 显示前 500 处' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.6,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (_result.missing > 0 && !_busy)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: GlassTextButton(
+                    fullWidth: true,
+                    onPressed: () => _search(network: true),
+                    child: AppText('联网查找未缓存章节（${_result.missing} 章）'),
+                  ),
+                ),
+              if (!_busy &&
+                  _query.text.trim().isNotEmpty &&
+                  _query.text.trim().length <= 120 &&
+                  _result.matches.isEmpty)
+                ContentNotice(
+                  icon: CupertinoIcons.search,
+                  title: _result.missing > 0 ? '已查章节没有匹配文字' : '没有找到匹配文字',
+                  actionLabel: '清除搜索',
+                  onRetry: _query.clear,
+                ),
+            ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
-          child: AppText(
-            _query.text.trim().length > 120
-                ? '查找文字请控制在 120 字以内'
-                : _query.text.isEmpty
-                ? '查找本地原书和已缓存正文；不会自动缓存整本在线书。'
-                : '${_busy ? '正在查找 · ' : ''}${_result.matches.length} 处 · 已查 ${_result.scanned}/${widget.novel.chapters.length} 章${_result.failed > 0 ? ' · ${_result.failed} 章读取失败' : ''}${_result.truncated ? ' · 显示前 500 处' : ''}',
-            style: TextStyle(
-              fontSize: 12,
-              height: 1.6,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        if (_result.missing > 0 && !_busy)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: GlassTextButton(
-              onPressed: () => _search(network: true),
-              child: AppText('联网查找未缓存章节（${_result.missing} 章）'),
-            ),
-          ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+          sliver: SliverList.separated(
+            separatorBuilder: (_, _) => const SizedBox(height: 14),
             itemCount: _result.matches.length,
             itemBuilder: (context, index) {
               final match = _result.matches[index];
-              return JellyTapSurface(
+              return ContentPanel(
                 key: ValueKey('book-find-result-$index'),
                 onTap: () {
                   FocusScope.of(context).unfocus();
                   Navigator.pop(context, match.location);
                 },
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      AppText(
-                        widget.novel.chapters[match.location.chapter!].title,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      AppText(
-                        match.preview,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ],
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AppText(
+                      widget.novel.chapters[match.location.chapter!].title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: appListTitleStyle(context),
+                    ),
+                    const SizedBox(height: 6),
+                    AppText(
+                      match.preview,
+                      maxLines: 2,
+                      style: appListDetailStyle(context),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
                 ),
               );
             },

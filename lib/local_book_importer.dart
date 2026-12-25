@@ -23,6 +23,7 @@ import 'local_library_preferences.dart';
 import 'local_series_actions.dart';
 import 'local_scan_page.dart';
 import 'local_scan_selection.dart';
+import 'pending_book.dart';
 import 'txt_toc_rules/txt_toc_rule_engine.dart';
 import 'txt_toc_rules/txt_toc_rule_store.dart';
 
@@ -271,7 +272,7 @@ class LocalBookImporter extends ChangeNotifier {
             await showJellySheet<void>(
               context: page,
               reduceMotion: library.reduceMotion,
-              heightFactor: .86,
+              size: ArchiveSheetSize.large,
               builder: (_) => CloudBookSyncPanel(sync: activeSync),
             );
           },
@@ -290,8 +291,10 @@ class LocalBookImporter extends ChangeNotifier {
     bool automatic = false,
     bool copyLocal = false,
     List<BookDocumentSelection>? selectedBooks,
+    PendingBook? pending,
     Future<void> Function(LocalImportReport report)? onImported,
   }) async {
+    assert(pending == null || (!fromCloud && !fromScan && !automatic));
     if (busy || _disposed || fromScan && _scanning) return;
     if (fromScan) {
       _scanning = true;
@@ -387,6 +390,12 @@ class LocalBookImporter extends ChangeNotifier {
         _ImportedCategoryBatch? categories,
       }) async {
         final parent = books.seriesFor(imported.id);
+        if (pending != null) {
+          if (parent != null) {
+            throw const FormatException('原文件已属于本地合集，无法单独关联');
+          }
+          return imported;
+        }
         final book = parent == null ? imported : books.book(parent.id)!;
         if (parent != null) await reconcileLocalSeries(books, library);
         await library.setShelfMembership(book.id, false, novel: book);
@@ -467,6 +476,9 @@ class LocalBookImporter extends ChangeNotifier {
         // Its immediate write/failure contract remains unchanged.
         final categories = fromScan ? null : _ImportedCategoryBatch();
         try {
+          if (pending != null && sources.length != 1) {
+            throw const FormatException('请只选择一本书的原文件');
+          }
           documents.pdfMode = organization?.pdfMode ?? 'auto';
           final imported = await importLocalDocuments(
             selections: sources,
@@ -551,6 +563,7 @@ class LocalBookImporter extends ChangeNotifier {
               );
             },
             releaseSources: releaseSources,
+            singleBook: pending != null,
             onCleanupFailed: staged.addAll,
             onProgress: (done, total) {
               if (updateProgress) {
@@ -691,10 +704,15 @@ class LocalBookImporter extends ChangeNotifier {
         report = await importPrepared(selections, releaseSources: true);
       }
       final completed = report;
+      if (pending != null && completed != null && completed.failures.isEmpty) {
+        final book = books.book(completed.bookIds.single);
+        if (book == null) throw const FormatException('无法读取导入的书籍');
+        await library.replacePendingShelfBook(pending, book);
+      }
       if (!context.mounted || _disposed || completed == null) return;
       await releaseStaging();
       if (!context.mounted || _disposed) return;
-      if (!automatic) {
+      if (!automatic && pending == null) {
         for (final id in completed.bookIds) {
           await library.setLocalBookHidden(id, false);
         }

@@ -223,8 +223,8 @@ class _FrameRateOptionsState extends State<FrameRateOptions>
                   label: '滚动与动效',
                   value: selectedRate!,
                   options: {
+                    -1: '跟随系统',
                     0: '自动高刷',
-                    -1: '系统调度',
                     for (final rate in availableRates)
                       rate: displayRateLabel(rate),
                     if (info.target > 0 &&

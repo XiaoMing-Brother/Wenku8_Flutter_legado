@@ -131,96 +131,129 @@ class _ReaderEyeSheetState extends State<ReaderEyeSheet> {
 
   String time(int n) =>
       '${(n ~/ 60).toString().padLeft(2, '0')}:${(n % 60).toString().padLeft(2, '0')}';
+  String? editing;
+  int selected = 0;
+
+  Widget picker(String key) => SizedBox(
+    height: 180,
+    child: CupertinoDatePicker(
+      key: ValueKey(key),
+      mode: CupertinoDatePickerMode.time,
+      use24hFormat: true,
+      initialDateTime: DateTime(2020, 1, 1, selected ~/ 60, selected % 60),
+      onDateTimeChanged: (value) => selected = value.hour * 60 + value.minute,
+    ),
+  );
+
   Future<void> pick(String key, String label) async {
-    final initial = data[key] as int;
-    var selected = initial;
+    if (editing == key) {
+      setState(() => editing = null);
+      return;
+    }
+    selected = data[key] as int;
+    if (ArchiveSheetNavigator.isDetail(context)) {
+      setState(() => editing = key);
+      return;
+    }
     final result = await showJellySheet<int>(
       context: context,
+      secondary: true,
+      size: ArchiveSheetSize.small,
       reduceMotion: widget.reduceMotion,
-      builder: (sheet) => ListView(
-        shrinkWrap: true,
-        padding: _padding,
-        children: [
-          ArchiveSection(title: label, code: 'READER / TIME'),
-          SizedBox(
-            height: 180,
-            child: CupertinoDatePicker(
-              mode: CupertinoDatePickerMode.time,
-              use24hFormat: true,
-              initialDateTime: DateTime(
-                2020,
-                1,
-                1,
-                initial ~/ 60,
-                initial % 60,
-              ),
-              onDateTimeChanged: (v) => selected = v.hour * 60 + v.minute,
+      builder: (sheet) => ArchiveSheetLayout(
+        title: label,
+        code: 'READER / TIME',
+        body: ListView(
+          shrinkWrap: true,
+          padding: _padding,
+          children: [
+            picker(key),
+            GlassTextButton(
+              fullWidth: true,
+              onPressed: () => ArchiveSheetNavigator.finish(sheet, selected),
+              child: const AppText('确定'),
             ),
-          ),
-          GlassTextButton(
-            fullWidth: true,
-            onPressed: () => Navigator.pop(sheet, selected),
-            child: const AppText('确定'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     if (result != null && mounted) update(key, result);
   }
 
   @override
-  Widget build(BuildContext context) => ListView(
-    shrinkWrap: true,
-    padding: _padding,
-    children: [
-      const ArchiveSection(title: '护眼模式', code: 'READER / EYE COMFORT'),
-      _toggle(context, '开启护眼', data['enabled'], (v) => update('enabled', v)),
-      _toggle(
-        context,
-        '夜读时自动开启',
-        data['autoNight'],
-        (v) => update('autoNight', v),
-      ),
-      ReaderValueSlider(
-        sliderKey: const ValueKey('reader-eye-intensity'),
-        stepper: true,
-        label: '强度',
-        value: (data['intensity'] as int).toDouble(),
-        min: 0,
-        max: 100,
-        divisions: 100,
-        format: (v) => '${v.round()}%',
-        onPreview: (v) => update('intensity', v.round(), persist: false),
-        onCommitted: (v) => update('intensity', v.round()),
-      ),
-      _toggle(
-        context,
-        '限定生效时段',
-        data['schedule'],
-        (v) => update('schedule', v),
-      ),
-      if (data['schedule'] == true) ...[
-        for (final entry in const {'start': '开始时间', 'end': '结束时间'}.entries)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: ContentPanel(
-              onTap: () => pick(entry.key, entry.value),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: AppText(
-                      entry.value,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
+  Widget build(BuildContext context) => ArchiveSheetLayout(
+    title: '护眼模式',
+    code: 'READER / EYE COMFORT',
+    body: ListView(
+      shrinkWrap: true,
+      padding: _padding,
+      children: [
+        _toggle(context, '开启护眼', data['enabled'], (v) => update('enabled', v)),
+        _toggle(
+          context,
+          '夜读时自动开启',
+          data['autoNight'],
+          (v) => update('autoNight', v),
+        ),
+        ReaderValueSlider(
+          sliderKey: const ValueKey('reader-eye-intensity'),
+          stepper: true,
+          label: '强度',
+          value: (data['intensity'] as int).toDouble(),
+          min: 0,
+          max: 100,
+          divisions: 100,
+          format: (v) => '${v.round()}%',
+          onPreview: (v) => update('intensity', v.round(), persist: false),
+          onCommitted: (v) => update('intensity', v.round()),
+        ),
+        _toggle(context, '限定生效时段', data['schedule'], (value) {
+          editing = null;
+          update('schedule', value);
+        }),
+        if (data['schedule'] == true) ...[
+          for (final entry in const {
+            'start': '开始时间',
+            'end': '结束时间',
+          }.entries) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 14),
+              child: ContentPanel(
+                onTap: () => pick(entry.key, entry.value),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: AppText(
+                        entry.value,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
                     ),
-                  ),
-                  AppText(time(data[entry.key])),
-                ],
+                    AppText(time(data[entry.key])),
+                  ],
+                ),
               ),
             ),
-          ),
-        const AppText('时段可跨午夜。起止时间相同时全天生效。'),
+            if (editing == entry.key) ...[
+              picker(entry.key),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: () {
+                  editing = null;
+                  update(entry.key, selected);
+                },
+                child: const AppText('确定'),
+              ),
+              GlassTextButton(
+                fullWidth: true,
+                onPressed: () => setState(() => editing = null),
+                child: const AppText('取消'),
+              ),
+            ],
+          ],
+          const AppText('时段可跨午夜。起止时间相同时全天生效。'),
+        ],
       ],
-    ],
+    ),
   );
 }
 
@@ -260,7 +293,7 @@ class _ReaderMenuSheetState extends State<ReaderMenuSheet> {
       showNovelFeedback(context, '请至少保留一个选文操作');
       return;
     }
-    Navigator.pop(
+    ArchiveSheetNavigator.finish(
       context,
       ReaderMenuConfig(
         primary: group(0),
@@ -272,115 +305,102 @@ class _ReaderMenuSheetState extends State<ReaderMenuSheet> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
-        child: Row(
-          children: [
-            const Expanded(
-              child: ArchiveSection(title: '选文菜单', code: 'READER / SELECTION'),
-            ),
-            GlassTextButton(
-              compact: true,
-              onPressed: save,
-              child: const AppText('保存'),
-            ),
-          ],
-        ),
-      ),
-      Flexible(
-        child: ReorderableListView.builder(
-          padding: _padding,
-          shrinkWrap: true,
-          buildDefaultDragHandles: false,
-          header: Column(
-            children: [
-              _toggle(
-                context,
-                '直接展开全部操作',
-                expand,
-                (v) => setState(() => expand = v),
-              ),
-              _toggle(context, '显示图标', icons, (v) => setState(() => icons = v)),
-              const AppText('拖动调整顺序，点按右侧菜单可移动或隐藏操作。'),
-              const SizedBox(height: 14),
-            ],
-          ),
-          onReorder: (a, b) => setState(() {
-            final item = ids.removeAt(a);
-            ids.insert(b > a ? b - 1 : b, item);
-          }),
-          itemCount: ids.length,
-          itemBuilder: (context, i) {
-            final id = ids[i], label = readerSelectionLabels[id]!;
-            return Padding(
-              key: ValueKey(id),
-              padding: const EdgeInsets.only(bottom: 14),
-              child: ContentPanel(
-                child: Row(
-                  children: [
-                    ArchiveReorderHandle(index: i, label: '拖动调整$label'),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          AppText(
-                            label,
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          AppText(
-                            groups[sections[id]!],
-                            style: TextStyle(
-                              fontSize: 12,
-                              height: 1.4,
-                              color: Theme.of(
-                                context,
-                              ).colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    GlassMenuAnchor(
-                      child: Builder(
-                        builder: (anchor) => CompactRowMenuButton(
-                          label: '移动$label',
-                          onPressed: () async {
-                            final n = await showGlassMenu<int>(
-                              context: anchor,
-                              reduceMotion: widget.reduceMotion,
-                              builder: (menu) => Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  for (var j = 0; j < groups.length; j++)
-                                    GlassMenuItem(
-                                      order: j,
-                                      label: groups[j],
-                                      icon: j == sections[id]
-                                          ? CupertinoIcons.check_mark
-                                          : CupertinoIcons.arrow_right,
-                                      onPressed: () => Navigator.pop(menu, j),
-                                    ),
-                                ],
-                              ),
-                            );
-                            if (n != null && mounted) {
-                              setState(() => sections[id] = n);
-                            }
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        ),
+  Widget build(BuildContext context) => ArchiveSheetLayout(
+    title: '选文菜单',
+    code: 'READER / SELECTION',
+    actions: [
+      GlassTextButton(
+        compact: true,
+        onPressed: save,
+        child: const AppText('保存'),
       ),
     ],
+    body: ReorderableListView.builder(
+      padding: _padding,
+      shrinkWrap: true,
+      buildDefaultDragHandles: false,
+      header: Column(
+        children: [
+          _toggle(
+            context,
+            '直接展开全部操作',
+            expand,
+            (v) => setState(() => expand = v),
+          ),
+          _toggle(context, '显示图标', icons, (v) => setState(() => icons = v)),
+          const AppText('拖动调整顺序，点按右侧菜单可移动或隐藏操作。'),
+          const SizedBox(height: 14),
+        ],
+      ),
+      onReorder: (a, b) => setState(() {
+        final item = ids.removeAt(a);
+        ids.insert(b > a ? b - 1 : b, item);
+      }),
+      itemCount: ids.length,
+      itemBuilder: (context, i) {
+        final id = ids[i], label = readerSelectionLabels[id]!;
+        return Padding(
+          key: ValueKey(id),
+          padding: const EdgeInsets.only(bottom: 14),
+          child: ContentPanel(
+            child: Row(
+              children: [
+                ArchiveReorderHandle(index: i, label: '拖动调整$label'),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppText(
+                        label,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      AppText(
+                        groups[sections[id]!],
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                GlassMenuAnchor(
+                  child: Builder(
+                    builder: (anchor) => CompactRowMenuButton(
+                      label: '移动$label',
+                      onPressed: () async {
+                        final n = await showGlassMenu<int>(
+                          context: anchor,
+                          reduceMotion: widget.reduceMotion,
+                          builder: (menu) => Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (var j = 0; j < groups.length; j++)
+                                GlassMenuItem(
+                                  order: j,
+                                  label: groups[j],
+                                  icon: j == sections[id]
+                                      ? CupertinoIcons.check_mark
+                                      : CupertinoIcons.arrow_right,
+                                  onPressed: () => Navigator.pop(menu, j),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (n != null && mounted) {
+                          setState(() => sections[id] = n);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ),
   );
 }
 
@@ -390,7 +410,9 @@ class ReaderRulesSheet extends StatefulWidget {
     required this.rules,
     required this.reduceMotion,
     required this.onChanged,
+    this.onBack,
   });
+  final VoidCallback? onBack;
   final List<ReaderHighlightRule> rules;
   final bool reduceMotion;
   final ValueChanged<List<ReaderHighlightRule>> onChanged;
@@ -409,8 +431,8 @@ class _ReaderRulesSheetState extends State<ReaderRulesSheet> {
     final result = await showJellySheet<ReaderHighlightRule>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .86,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
+      secondary: true,
       builder: (_) => ReaderRuleEditor(
         rule: i == null ? null : rules[i],
         reduceMotion: widget.reduceMotion,
@@ -532,6 +554,12 @@ class _ReaderRulesSheetState extends State<ReaderRulesSheet> {
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 8),
         child: Row(
           children: [
+            if (widget.onBack != null)
+              GlassIconButton(
+                icon: CupertinoIcons.chevron_back,
+                label: '返回阅读设置分类',
+                onPressed: widget.onBack,
+              ),
             const Expanded(
               child: ArchiveSection(title: '高亮规则', code: 'READER / HIGHLIGHTS'),
             ),
@@ -666,6 +694,8 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
   String? error;
   bool night = false;
   String sampleText = '高亮效果预览';
+  String? editingColor;
+  late Color initialColor;
 
   void save() {
     try {
@@ -684,7 +714,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
           rule.fontPath == null) {
         throw const FormatException('请选择至少一种高亮样式');
       }
-      Navigator.pop(context, rule);
+      ArchiveSheetNavigator.finish(context, rule);
     } on FormatException catch (e) {
       setState(() => error = e.message);
     }
@@ -702,10 +732,13 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
       }
       final path = picked.path!;
       final name = picked.name;
-      final extension = RegExp(
-        r'\.([A-Za-z0-9]+)$',
-      ).firstMatch(name)?.group(1)?.toLowerCase() ??
-          RegExp(r'\.([A-Za-z0-9]+)$').firstMatch(path)?.group(1)?.toLowerCase() ??
+      final extension =
+          RegExp(
+            r'\.([A-Za-z0-9]+)$',
+          ).firstMatch(name)?.group(1)?.toLowerCase() ??
+          RegExp(
+            r'\.([A-Za-z0-9]+)$',
+          ).firstMatch(path)?.group(1)?.toLowerCase() ??
           '';
       final allowed = font
           ? const {'ttf', 'otf'}
@@ -830,18 +863,24 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
                       : key.startsWith('borderColor')
                       ? data['borderColor'] ?? 0xff63c37d
                       : data['underlineColor'] ?? 0xffecac30;
+                  final initial = Color(
+                    ((value ?? data[dayKey] ?? fallback) as int) & 0xffffffff,
+                  );
+                  if (ArchiveSheetNavigator.isDetail(context)) {
+                    setState(() {
+                      initialColor = initial;
+                      editingColor = editingColor == key ? null : key;
+                    });
+                    return;
+                  }
                   final picked = await showJellySheet<int>(
                     context: context,
                     reduceMotion:
                         widget.reduceMotion ??
                         MediaQuery.disableAnimationsOf(context),
-                    maxWidth: 560,
-                    builder: (_) => _ReaderColorSheet(
-                      initial: Color(
-                        ((value ?? data[dayKey] ?? fallback) as int) &
-                            0xffffffff,
-                      ),
-                    ),
+                    secondary: true,
+                    size: ArchiveSheetSize.large,
+                    builder: (_) => _ReaderColorSheet(initial: initial),
                   );
                   if (picked != null && mounted) {
                     setState(() => data[key] = picked);
@@ -853,6 +892,15 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
           ),
         ],
       ),
+      if (editingColor == key)
+        _ReaderColorSheet(
+          key: ValueKey(key),
+          initial: initialColor,
+          onDone: (value) => setState(() {
+            if (value != null) data[key] = value;
+            editingColor = null;
+          }),
+        ),
     ],
   );
   @override
@@ -872,11 +920,9 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
       'pattern': '_',
       'regex': false,
     });
-    var previewHits = readerRuleHits(
-      sampleText,
-      [previewRule],
-      title: previewRule.scope == 1,
-    );
+    var previewHits = readerRuleHits(sampleText, [
+      previewRule,
+    ], title: previewRule.scope == 1);
     if (previewHits.isEmpty && sampleText.isNotEmpty) {
       previewHits = [
         (
@@ -895,10 +941,8 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
       fontSize: previewFont,
       height: previewLineHeight,
     );
-    final previewPoints = readerRuleBoundaries(
-      sampleText,
-      previewHits,
-    ).toList()..sort();
+    final previewPoints = readerRuleBoundaries(sampleText, previewHits).toList()
+      ..sort();
     final previewSpans = <InlineSpan>[];
     for (var i = 0; i + 1 < previewPoints.length; i++) {
       final start = previewPoints[i], end = previewPoints[i + 1];
@@ -913,15 +957,16 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
       previewSpans.add(
         TextSpan(
           text: sampleText.substring(start, end),
-          style: (rule == null
-                  ? const TextStyle()
-                  : readerRuleRenderStyle(
-                      rule,
-                      night,
-                      baseFontSize: previewFont,
-                      baseLineHeight: previewLineHeight,
-                    ))
-              .copyWith(letterSpacing: spacing == 0 ? null : spacing),
+          style:
+              (rule == null
+                      ? const TextStyle()
+                      : readerRuleRenderStyle(
+                          rule,
+                          night,
+                          baseFontSize: previewFont,
+                          baseLineHeight: previewLineHeight,
+                        ))
+                  .copyWith(letterSpacing: spacing == 0 ? null : spacing),
         ),
       );
     }
@@ -938,7 +983,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
     return ListView(
       padding: _padding,
       children: [
-        ArchiveSection(
+        ArchiveSheetHeading(
           title: widget.rule == null ? '新增高亮规则' : '编辑高亮规则',
           code: 'READER / HIGHLIGHT',
         ),
@@ -992,8 +1037,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
               GlassTextButton(
                 compact: true,
                 selected: data['fontWeight'] == item.$1,
-                onPressed: () =>
-                    setState(() => data['fontWeight'] = item.$1),
+                onPressed: () => setState(() => data['fontWeight'] = item.$1),
                 child: AppText(item.$2),
               ),
           ],
@@ -1014,17 +1058,12 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
           value: ((data['fontSizeOffset'] as num?) ?? 0).toDouble(),
           format: (v) {
             final offset = v.round();
-            return offset == 0
-                ? '默认'
-                : '${offset > 0 ? '+' : ''}$offset pt';
+            return offset == 0 ? '默认' : '${offset > 0 ? '+' : ''}$offset pt';
           },
           onCommitted: (v) =>
               setState(() => data['fontSizeOffset'] = v.round()),
         ),
-        const ArchiveSection(
-          title: '命中排版',
-          code: 'READER / MATCH SPACING',
-        ),
+        const ArchiveSection(title: '命中排版', code: 'READER / MATCH SPACING'),
         const AppText('字距只加在命中前、后，行距会参与横向分页和竖排重排。'),
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-rule-spacing-before'),
@@ -1035,8 +1074,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
           divisions: 80,
           value: (data['letterSpacingBefore'] as num).toDouble(),
           format: (v) => '${v.toStringAsFixed(1)} dp',
-          onCommitted: (v) =>
-              setState(() => data['letterSpacingBefore'] = v),
+          onCommitted: (v) => setState(() => data['letterSpacingBefore'] = v),
         ),
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-rule-spacing-after'),
@@ -1047,8 +1085,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
           divisions: 80,
           value: (data['letterSpacingAfter'] as num).toDouble(),
           format: (v) => '${v.toStringAsFixed(1)} dp',
-          onCommitted: (v) =>
-              setState(() => data['letterSpacingAfter'] = v),
+          onCommitted: (v) => setState(() => data['letterSpacingAfter'] = v),
         ),
         ReaderValueSlider(
           sliderKey: const ValueKey('reader-rule-line-top'),
@@ -1097,8 +1134,7 @@ class _ReaderRuleEditorState extends State<ReaderRuleEditor> {
             divisions: 48,
             value: (data['underlineOffset'] as num).toDouble(),
             format: (v) => '${v.toStringAsFixed(1)} dp',
-            onCommitted: (v) =>
-                setState(() => data['underlineOffset'] = v),
+            onCommitted: (v) => setState(() => data['underlineOffset'] = v),
           ),
           if (data['underlineMode'] == 5) ...[
             TextFormField(
@@ -1308,7 +1344,8 @@ int? _parseColorHex(String text) {
 }
 
 class _ReaderColorSheet extends StatefulWidget {
-  const _ReaderColorSheet({required this.initial});
+  const _ReaderColorSheet({super.key, required this.initial, this.onDone});
+  final ValueChanged<int?>? onDone;
   final Color initial;
   @override
   State<_ReaderColorSheet> createState() => _ReaderColorSheetState();
@@ -1344,14 +1381,16 @@ class _ReaderColorSheetState extends State<_ReaderColorSheet> {
   @override
   Widget build(BuildContext context) => ListView(
     shrinkWrap: true,
-    padding: EdgeInsets.fromLTRB(
-      24,
-      8,
-      24,
-      24 + MediaQuery.viewInsetsOf(context).bottom,
-    ),
+    primary: false,
+    physics: widget.onDone == null
+        ? null
+        : const NeverScrollableScrollPhysics(),
+    padding: widget.onDone == null ? _padding : EdgeInsets.zero,
     children: [
-      const ArchiveSection(title: '自选高亮颜色', code: 'READER / COLOR'),
+      if (widget.onDone == null)
+        const ArchiveSheetHeading(title: '自选高亮颜色', code: 'READER / COLOR')
+      else
+        const ArchiveSection(title: '自选高亮颜色', code: 'READER / COLOR'),
       const SizedBox(height: 14),
       Container(
         height: 52,
@@ -1416,10 +1455,23 @@ class _ReaderColorSheetState extends State<_ReaderColorSheet> {
       GlassTextButton(
         fullWidth: true,
         onPressed: valid
-            ? () => Navigator.pop(context, hsv.toColor().toARGB32())
+            ? () {
+                final value = hsv.toColor().toARGB32();
+                if (widget.onDone case final done?) {
+                  done(value);
+                } else {
+                  ArchiveSheetNavigator.finish(context, value);
+                }
+              }
             : null,
         child: const AppText('使用此颜色'),
       ),
+      if (widget.onDone case final done?)
+        GlassTextButton(
+          fullWidth: true,
+          onPressed: () => done(null),
+          child: const AppText('取消'),
+        ),
     ],
   );
 }

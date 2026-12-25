@@ -151,9 +151,17 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
     if (preview == null || repository == null) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final shelfKeys = <String, int>{};
+    final localReferences = <(String, String, String), int>{};
     for (final id in widget.state.shelf) {
       final book = widget.state.cachedNovel(id);
-      if (book != null) shelfKeys[_bookKey(book.title, book.author)] = id;
+      if (book == null) continue;
+      final key = _bookKey(book.title, book.author);
+      final reference = widget.state.pendingBook(id);
+      if (reference != null && reference.isLocalReference) {
+        localReferences[(key, reference.origin, reference.bookUrl)] = id;
+      } else {
+        shelfKeys[key] = id;
+      }
     }
     final recordedKeys = <String, int>{};
     for (final id in widget.state.recordedReadingIds) {
@@ -186,7 +194,9 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
 
     for (final entry in preview.entries) {
       final key = _bookKey(entry.title, entry.author);
-      final existingId = shelfKeys[key];
+      final existingId = PendingBook.isLocalOrigin(entry.origin, entry.bookUrl)
+          ? localReferences[(key, entry.origin, entry.bookUrl)]
+          : shelfKeys[key];
       final int id;
       if (existingId != null) {
         skipped++;
@@ -212,7 +222,7 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
         );
       }
       resolved[key] = id;
-      final position = _legadoPosition(
+      final position = ReadingPosition.fromLegado(
         chapter: entry.durChapterIndex,
         charOffset: entry.durChapterPos,
         readAt: entry.durChapterTime,
@@ -304,7 +314,13 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
         final details = entries['readrecorddetail.json'] == null
             ? const <LegadoReadRecordDetail>[]
             : parseLegadoReadRecordDetails(readText('readrecorddetail.json'));
-        final localKeys = {...shelfKeys, ...recordedKeys, ...resolved};
+        final localKeys = {
+          for (final entry in localReferences.entries)
+            entry.key.$1: entry.value,
+          ...shelfKeys,
+          ...recordedKeys,
+          ...resolved,
+        };
         final historyPending = <PendingBook>[];
         final recordPositions = <int, ReadingPosition>{};
 
@@ -349,7 +365,7 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
           if (position != null) recordPositions[id] = position;
           // 新加入的仅历史书目没有旧进度，补一条零章节进度用于展示。
           if (base == null && record.lastRead <= 0) {
-            recordPositions[id] = _legadoPosition(
+            recordPositions[id] = ReadingPosition.fromLegado(
               chapter: 0,
               charOffset: 0,
               readAt: now,
@@ -366,7 +382,7 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
               ? detail.firstReadTime
               : (DateTime.tryParse(detail.date)?.millisecondsSinceEpoch ?? now);
           final id = idForRecord(detail.title, detail.author, readAt);
-          final position = _legadoPosition(
+          final position = ReadingPosition.fromLegado(
             chapter: 0,
             charOffset: 0,
             readAt: readAt,
@@ -441,6 +457,7 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
     setState(() {
       _legadoResult = _LegadoImportResult(
         added: added,
+        local: pending.where((book) => book.isLocalReference).length,
         skipped: skipped,
         total: preview.entries.length,
         backup: backup,
@@ -452,31 +469,11 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
       backup != null && backup.total > 0
           ? '已导入书架和其他备份内容'
           : added > 0
-          ? '已加入书架，点开时再匹配书源'
+          ? '已加入书架，点开书目即可继续导入'
           : '书单中的书都已在书架',
       haptic: HapticCue.selection,
     );
   });
-
-  ReadingPosition? _legadoPosition({
-    required int? chapter,
-    required int charOffset,
-    required int readAt,
-    required String chapterTitle,
-  }) {
-    if (chapter == null && readAt <= 0) return null;
-    return ReadingPosition(
-      chapter: chapter ?? 0,
-      chapterId: 0,
-      offset: 0,
-      fraction: 0,
-      fontSize: 19,
-      width: 0,
-      updatedAt: readAt,
-      legadoCharOffset: charOffset > 0 ? charOffset : null,
-      legadoChapterTitle: chapterTitle,
-    );
-  }
 
   ReadingPosition? _withLegadoLastRead(ReadingPosition? base, int lastRead) {
     if (lastRead <= 0) return base;
@@ -691,19 +688,22 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
                       ],
                       const SizedBox(height: 10),
                       AppText(
-                        preview.hasSourceCoordinates
-                            ? '已识别到 Legado 书源和书籍地址，点开时会优先按原坐标匹配。'
-                            : '未识别到书源地址，点开时会按书名和作者搜索。',
+                        _legadoInstructions(
+                          preview.entries
+                              .where(
+                                (entry) => PendingBook.isLocalOrigin(
+                                  entry.origin,
+                                  entry.bookUrl,
+                                ),
+                              )
+                              .length,
+                          preview.entries.length,
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.6,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      AppText(
-                        '导入后书架会显示「待匹配」，不需要等待搜索。',
-                        style: appListDetailStyle(context),
                       ),
                       const SizedBox(height: 16),
                       AppText('书单预览', style: appListTitleStyle(context)),
@@ -775,9 +775,7 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
                       ),
                       const SizedBox(height: 6),
                       AppText(
-                        result.added > 0
-                            ? '待匹配书籍会在点开时自动搜索书源；也可以从书架右上角菜单选择「自动匹配封面」。'
-                            : '没有新增待匹配书籍。',
+                        _legadoInstructions(result.local, result.added),
                         style: TextStyle(
                           fontSize: 12,
                           height: 1.6,
@@ -871,9 +869,16 @@ class _LibraryBackupPageState extends State<LibraryBackupPage> {
   }
 }
 
+String _legadoInstructions(int local, int total) => [
+  if (total == 0) '没有新增书籍。',
+  if (local > 0) '本地书显示「待导入原文件」，点开书目选择对应的原文件。',
+  if (total > local) '联网书显示「待匹配」，点开书目选择书源。',
+].join('\n');
+
 class _LegadoImportResult {
   const _LegadoImportResult({
     required this.added,
+    required this.local,
     required this.skipped,
     required this.total,
     this.backup,
@@ -881,6 +886,7 @@ class _LegadoImportResult {
   });
 
   final int added;
+  final int local;
   final int skipped;
   final int total;
   final LegadoBackupReport? backup;

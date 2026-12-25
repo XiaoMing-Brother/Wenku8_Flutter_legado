@@ -55,7 +55,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
     final value = await showJellySheet<String>(
       context: context,
       reduceMotion: state.reduceMotion,
-      heightFactor: .72,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => ListView(
         cacheExtent: 0,
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
@@ -104,7 +104,7 @@ class _FontSettingsPageState extends State<FontSettingsPage> {
     final value = await showJellySheet<String>(
       context: context,
       reduceMotion: state.reduceMotion,
-      heightFactor: .72,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => Padding(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(

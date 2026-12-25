@@ -37,6 +37,16 @@ class PendingBook {
   final String origin;
   final String originName;
   final String bookUrl;
+  bool get isLocalReference => isLocalOrigin(origin, bookUrl);
+
+  static bool isLocalOrigin(String origin, String bookUrl) =>
+      origin == 'loc_book' ||
+      origin.startsWith('loc_book::') ||
+      origin.startsWith('webDav::') ||
+      bookUrl.startsWith('content://') ||
+      bookUrl.startsWith('file://');
+
+  String get shelfLabel => isLocalReference ? '待导入原文件' : '待匹配';
   final int addedAt;
   final int? lastChapter;
   final int lastCharOffset;
@@ -65,7 +75,7 @@ class PendingBook {
       id: id,
       title: title,
       author: author,
-      genre: '待匹配',
+      genre: shelfLabel,
       summary: '',
       colors: const [Color(0xFF202020), Color(0xFF333333)],
       coverUrl: customCoverUrl.isNotEmpty

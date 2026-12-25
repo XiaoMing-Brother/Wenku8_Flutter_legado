@@ -30,7 +30,7 @@ Future<bool> showBookCategoryEditor(
     await showJellySheet<bool>(
       context: context,
       reduceMotion: reduceMotion,
-      heightFactor: .86,
+      size: ArchiveSheetSize.large,
       builder: (_) =>
           BookCategoryEditorSheet(organization: organization, id: id),
     ) ??
@@ -167,11 +167,13 @@ class _BookCategoryEditorSheetState extends State<BookCategoryEditorSheet> {
     final result = await showJellySheet<String>(
       context: context,
       reduceMotion: _reduceMotion,
+      secondary: true,
+      size: ArchiveSheetSize.small,
       builder: (sheet) => ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
-          const ArchiveSection(title: '图片地址', code: 'LIBRARY / COVER'),
+          const ArchiveSheetHeading(title: '图片地址', code: 'LIBRARY / COVER'),
           const SizedBox(height: 16),
           TextField(
             autofocus: true,
@@ -182,13 +184,14 @@ class _BookCategoryEditorSheetState extends State<BookCategoryEditorSheet> {
             onChanged: (text) => value = text.trim(),
           ),
           GlassTextButton(
+            fullWidth: true,
             onPressed: () {
               final text = value;
               if (!text.startsWith('http://') && !text.startsWith('https://')) {
                 _feedback('需要 http(s) 图片地址');
                 return;
               }
-              Navigator.pop(sheet, text);
+              ArchiveSheetNavigator.finish(sheet, text);
             },
             child: const AppText('使用这张图片'),
           ),

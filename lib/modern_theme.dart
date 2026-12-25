@@ -29,8 +29,8 @@ const _darkOutline = Color(0xFF2A2F38);
 
 /// 极简现代的 HyperOS 字号与字重层级。
 ///
-/// 参考 `mi_like_ui` 的 `MiTypography`：顶栏与弹窗标题用 Medium，设置行和正文
-/// 保持 Regular，按钮与胶囊用 Medium。主导航和悬浮操作 Dock 例外，保留按
+/// 参考 `mi_like_ui` 的 `MiTypography`：顶栏与弹窗标题用 Medium，设置行标题
+/// 与列表标题共用半粗体，按钮与胶囊用 Medium。主导航和悬浮操作 Dock 保留按
 /// HyperOS 4 截图对齐过的 13 / w600。
 abstract final class ModernTypography {
   static const masthead = TextStyle(
@@ -55,11 +55,7 @@ abstract final class ModernTypography {
     height: 1.45,
     fontWeight: FontWeight.w400,
   );
-  static const settingTitle = TextStyle(
-    fontSize: 16,
-    height: 1.35,
-    fontWeight: FontWeight.w400,
-  );
+  static const settingTitle = listTitle;
   static const settingSubtitle = TextStyle(
     fontSize: 13,
     height: 1.4,
@@ -73,10 +69,10 @@ abstract final class ModernTypography {
   static const listTitle = TextStyle(
     fontSize: 16,
     height: 1.35,
-    fontWeight: FontWeight.w400,
+    fontWeight: FontWeight.w600,
   );
   static const listSubtitle = TextStyle(
-    fontSize: 13,
+    fontSize: 12,
     height: 1.4,
     fontWeight: FontWeight.w400,
   );

@@ -6,7 +6,8 @@ import 'package:flutter/material.dart';
 import 'app_search_field.dart';
 import 'app_ui.dart';
 import 'app_interactions.dart';
-import 'feature_pages.dart' show confirmNovelAction;
+import 'feature_pages.dart'
+    show ArchiveFeaturePage, confirmNovelAction, featurePadding;
 import 'book_documents.dart';
 import 'dictionary_store.dart';
 import 'dict_rules/dict_rule_store.dart';
@@ -19,8 +20,6 @@ String _formatLabel(String format) => switch (format) {
   _ => 'MDX',
 };
 
-/// Looks up the selection in-place; dictionary management is another sheet,
-/// never a browser or a replacement reading page.
 Future<void> showReaderDictionarySheet({
   required BuildContext context,
   required String word,
@@ -32,9 +31,8 @@ Future<void> showReaderDictionarySheet({
 }) => showJellySheet<void>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: readerTextSheetHeightFactor(context, word),
-  maxWidth: 640,
   surfaceWrapper: surfaceWrapper,
+  size: readerTextSheetSize(context, word),
   builder: (_) => DictionaryLookupSheet(
     word: word,
     store: store ?? DictionaryStore.shared,
@@ -51,8 +49,7 @@ Future<void> showDictionaryManagementSheet({
 }) => showJellySheet<void>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: .82,
-  maxWidth: 640,
+  size: ArchiveSheetSize.large,
   builder: (_) => DictionaryManagementSheet(
     store: store ?? DictionaryStore.shared,
     reduceMotion: reduceMotion,
@@ -268,9 +265,17 @@ class _DictionaryLookupSheetState extends State<DictionaryLookupSheet> {
     if (_managing) return;
     _managing = true;
     try {
-      await showDictionaryManagementSheet(
-        context: context,
-        store: widget.store,
+      await pushNovelPage<void>(
+        context,
+        ArchiveFeaturePage(
+          title: '词典管理',
+          code: 'LOCAL / DICTIONARIES',
+          child: DictionaryManagementSheet(
+            store: widget.store,
+            reduceMotion: widget.reduceMotion,
+            embedded: true,
+          ),
+        ),
         reduceMotion: widget.reduceMotion,
       );
     } finally {
@@ -573,7 +578,9 @@ class DictionaryManagementSheet extends StatefulWidget {
     required this.store,
     this.reduceMotion = false,
     this.documents,
+    this.embedded = false,
   });
+  final bool embedded;
   final DictionaryStore store;
   final BookDocuments? documents;
   final bool reduceMotion;
@@ -683,25 +690,28 @@ class _DictionaryManagementSheetState extends State<DictionaryManagementSheet> {
     final name = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      maxHeight: 340,
-      builder: (sheet) => Padding(
+      secondary: true,
+      size: ArchiveSheetSize.small,
+      builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const ArchiveSection(title: '词典名称', code: 'LOCAL / NAME'),
+            const ArchiveSheetHeading(title: '词典名称', code: 'LOCAL / NAME'),
             const SizedBox(height: 18),
             TextFormField(
               initialValue: dictionary.name,
               autofocus: true,
               maxLength: 160,
               onChanged: (value) => edited = value,
-              onFieldSubmitted: (value) => Navigator.pop(sheet, value),
+              onFieldSubmitted: (value) =>
+                  ArchiveSheetNavigator.finish(sheet, value),
             ),
             const SizedBox(height: 12),
             GlassTextButton(
-              onPressed: () => Navigator.pop(sheet, edited),
+              fullWidth: true,
+              onPressed: () => ArchiveSheetNavigator.finish(sheet, edited),
               child: const AppText('保存'),
             ),
           ],
@@ -717,25 +727,28 @@ class _DictionaryManagementSheetState extends State<DictionaryManagementSheet> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.store,
     builder: (context, _) => Padding(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      padding: widget.embedded
+          ? featurePadding(context)
+          : const EdgeInsets.fromLTRB(24, 8, 24, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: ArchiveSection(
-                  title: '词典管理',
-                  code: 'LOCAL / DICTIONARIES',
+          if (!widget.embedded)
+            Row(
+              children: [
+                const Expanded(
+                  child: ArchiveSection(
+                    title: '词典管理',
+                    code: 'LOCAL / DICTIONARIES',
+                  ),
                 ),
-              ),
-              ArchiveIconButton(
-                tooltip: '关闭词典管理',
-                onPressed: () => Navigator.pop(context),
-                icon: const ArchiveIcon(CupertinoIcons.xmark, size: 20),
-              ),
-            ],
-          ),
+                ArchiveIconButton(
+                  tooltip: '关闭词典管理',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const ArchiveIcon(CupertinoIcons.xmark, size: 20),
+                ),
+              ],
+            ),
           const SizedBox(height: 14),
           const AppText(
             '拖动调整查询优先级。支持 MDX/MDD、StarDict、MOBI 词典或 ZIP，文件会复制到本地词典库。',
@@ -744,6 +757,7 @@ class _DictionaryManagementSheetState extends State<DictionaryManagementSheet> {
           const SizedBox(height: 12),
           GlassTextButton(
             key: const ValueKey('dictionary-import'),
+            fullWidth: true,
             onPressed: _busy ? null : _import,
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -760,6 +774,7 @@ class _DictionaryManagementSheetState extends State<DictionaryManagementSheet> {
           const SizedBox(height: 4),
           GlassTextButton(
             key: const ValueKey('dictionary-online-rules'),
+            fullWidth: true,
             onPressed: _busy
                 ? null
                 : () => pushNovelPage<void>(

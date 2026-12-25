@@ -192,8 +192,7 @@ extension _ReaderDockActions on _ReaderPageState {
       context: context,
       reduceMotion: widget.state.reduceMotion,
       surfaceWrapper: _readerSurface,
-      maxHeight: math.min(760, MediaQuery.sizeOf(context).height * .82),
-      maxWidth: 720,
+      size: ArchiveSheetSize.medium,
       builder: (_) => ReaderMoreSheet(
         entries: _readerEntries,
         dockActions: _readerPreferences.dockActions,
@@ -231,7 +230,8 @@ extension _ReaderDockActions on _ReaderPageState {
           context: overlayContext,
           surfaceWrapper: _readerSurface,
           reduceMotion: motion,
-          maxWidth: 640,
+          size: ArchiveSheetSize.small,
+          secondary: true,
           builder: (_) => ReaderEyeSheet(
             eye: prefs.eye,
             reduceMotion: motion,
@@ -244,8 +244,8 @@ extension _ReaderDockActions on _ReaderPageState {
           context: overlayContext,
           surfaceWrapper: _readerSurface,
           reduceMotion: motion,
-          maxWidth: 640,
-          heightFactor: .85,
+          size: ArchiveSheetSize.large,
+          secondary: true,
           builder: (_) =>
               ReaderMenuSheet(config: prefs.menu, reduceMotion: motion),
         );
@@ -256,8 +256,7 @@ extension _ReaderDockActions on _ReaderPageState {
             context: overlayContext,
             surfaceWrapper: _readerSurface,
             reduceMotion: motion,
-            maxWidth: 640,
-            heightFactor: .86,
+            size: ArchiveSheetSize.large,
             builder: (_) =>
                 ReaderRuleEditor(selected: selected, reduceMotion: motion),
           );
@@ -268,7 +267,7 @@ extension _ReaderDockActions on _ReaderPageState {
           context: overlayContext,
           surfaceWrapper: _readerSurface,
           reduceMotion: motion,
-          maxWidth: 640,
+          size: ArchiveSheetSize.large,
           builder: (_) => ReaderRulesSheet(
             rules: prefs.rules,
             reduceMotion: motion,

@@ -9,7 +9,6 @@ import '../app_interactions.dart';
 import '../app_ui.dart';
 import '../app_search_field.dart';
 import '../catalog.dart';
-import '../archive_search_page.dart';
 import '../book_documents.dart';
 import '../feature_pages.dart';
 import '../rule_list_page.dart';
@@ -84,8 +83,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
     final rule = await showJellySheet<ReplaceRule>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .92,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _ReplaceRuleEditor(
         rule: current,
         books: widget.books,
@@ -189,8 +187,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
     await showJellySheet<void>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .84,
-      maxWidth: 720,
+      size: ArchiveSheetSize.large,
       builder: (_) => _ReplaceRuleTester(
         store: _store,
         books: widget.books,
@@ -238,31 +235,14 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
         onFile: _importFromFile,
         builtinLabel: '导入内置净化规则',
         onBuiltin: _importBuiltin,
-        dockToggle: ArchiveDockToggle(
-          key: const ValueKey('replace-master-switch'),
-          toggleKey: const ValueKey('replace-master-toggle'),
-          label: '总开关',
-          value: _store.enabled,
-          onChanged: _setMasterEnabled,
-        ),
       );
     },
   );
 
-  Future<void> _setMasterEnabled(bool value) async {
-    try {
-      await _store.setEnabled(value);
-    } catch (error) {
-      _feedback(_message(error), error: true);
-    }
-  }
-
   Widget _toolbar(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
     final enabled = _store.rules.where((rule) => rule.enabled).length;
-    final status =
-        '${_store.rules.length} 条规则 · $enabled 条启用 · '
-        '${_store.enabled ? '默认启用' : '默认关闭'}';
+    final status = '${_store.rules.length} 条规则 · $enabled 条启用';
     return SizedBox(
       height: 46,
       child: Tooltip(
@@ -440,7 +420,7 @@ class _ReplaceRulesPageState extends State<ReplaceRulesPage> {
     ),
   );
 
-  Widget _empty(BuildContext context) => _store.rules.isEmpty
+  Widget _empty(BuildContext context) => _query.text.trim().isEmpty
       ? ContentNotice(
           icon: CupertinoIcons.sparkles,
           title: appText(context, '还没有替换规则'),
@@ -476,8 +456,7 @@ Future<void> showReaderReplaceEditor(
   final rule = await showJellySheet<ReplaceRule>(
     context: context,
     reduceMotion: reduceMotion,
-    heightFactor: .92,
-    maxWidth: 720,
+    size: ArchiveSheetSize.large,
     builder: (_) => _ReplaceRuleEditor(
       order: 0,
       initialScope: bookTitle,
@@ -612,6 +591,7 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
         const SizedBox(height: 14),
         Expanded(
           child: ListView(
+            padding: const EdgeInsets.only(top: 6),
             children: [
               _field('规则名称', _name, hint: '例如：去除广告尾巴'),
               _field('分组', _group, hint: '可选，同一分组的规则便于整理'),
@@ -689,6 +669,7 @@ class _ReplaceRuleEditorState extends State<_ReplaceRuleEditor> {
         ),
         const SizedBox(height: 10),
         GlassTextButton(
+          fullWidth: true,
           key: const ValueKey('replace-rule-editor-save'),
           onPressed: _save,
           child: const AppText('保存规则'),
@@ -786,7 +767,8 @@ Future<Novel?> _chooseRuleBook(
   return showJellySheet<Novel>(
     context: context,
     reduceMotion: MediaQuery.disableAnimationsOf(context),
-    heightFactor: .8,
+    secondary: true,
+    size: ArchiveSheetSize.large,
     builder: (sheet) => StatefulBuilder(
       builder: (context, update) {
         final matches = options
@@ -802,7 +784,7 @@ Future<Novel?> _chooseRuleBook(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              ArchiveSection(
+              ArchiveSheetHeading(
                 title: source ? '选择书源' : '选择书籍',
                 code: source ? 'RULES / SOURCES' : 'RULES / BOOKS',
               ),
@@ -834,7 +816,8 @@ Future<Novel?> _chooseRuleBook(
                           final book = matches[index];
                           final origin = ReplaceRuleStore.originFor(book);
                           return ContentPanel(
-                            onTap: () => Navigator.pop(sheet, book),
+                            onTap: () =>
+                                ArchiveSheetNavigator.finish(sheet, book),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -949,14 +932,35 @@ class _ReplaceRuleTesterState extends State<_ReplaceRuleTester> {
         bookTitle: book,
         origin: origin,
       );
-      final title = await ReplaceRuleEngine.diagnose(rawTitle,titles,log,titles:true,
-        bookTitle:book,bookAuthor:_author,origin:origin,chapterTitle:rawTitle);
-      final body = await ReplaceRuleEngine.diagnose(rawBody,content,log,titles:false,
-        bookTitle:book,bookAuthor:_author,origin:origin,chapterTitle:rawTitle);
-      if (mounted && rawBody == _text.text && rawTitle == _title.text && book == _book.text.trim() && origin == _origin.text.trim()) {
+      final title = await ReplaceRuleEngine.diagnose(
+        rawTitle,
+        titles,
+        log,
+        titles: true,
+        bookTitle: book,
+        bookAuthor: _author,
+        origin: origin,
+        chapterTitle: rawTitle,
+      );
+      final body = await ReplaceRuleEngine.diagnose(
+        rawBody,
+        content,
+        log,
+        titles: false,
+        bookTitle: book,
+        bookAuthor: _author,
+        origin: origin,
+        chapterTitle: rawTitle,
+      );
+      if (mounted &&
+          rawBody == _text.text &&
+          rawTitle == _title.text &&
+          book == _book.text.trim() &&
+          origin == _origin.text.trim()) {
         setState(
           () => _result =
-              '适用规则 · 标题 ${titles.length} 条 · 正文 ${content.length} 条\n\n$title\n\n$body\n\n' '${log.join('\n')}',
+              '适用规则 · 标题 ${titles.length} 条 · 正文 ${content.length} 条\n\n$title\n\n$body\n\n'
+              '${log.join('\n')}',
         );
       }
     } catch (error) {
@@ -996,9 +1000,13 @@ class _ReplaceRuleTesterState extends State<_ReplaceRuleTester> {
           onPressed: _busy ? null : _chooseBook,
           child: const AppText('选择书籍'),
         ),
+      const SizedBox(height: 14),
       _field('书名', _book),
+      const SizedBox(height: 14),
       _field('书源地址（可选）', _origin, hint: '完整书源地址，本地书填 loc_book'),
+      const SizedBox(height: 14),
       _field('章节标题', _title),
+      const SizedBox(height: 14),
       _field('正文示例', _text, lines: 3),
       const SizedBox(height: 14),
       GlassTextButton(

@@ -9,11 +9,11 @@ export 'reader_word_segments.dart';
 
 /// Keeps short excerpts compact without measuring or segmenting the full input.
 /// Larger accessibility text retains the full scrolling surface.
-double readerTextSheetHeightFactor(BuildContext context, String text) {
-  if (MediaQuery.textScalerOf(context).scale(16) > 20) return .82;
-  if (text.length <= 32) return .50;
-  if (text.length <= 120) return .68;
-  return .82;
+ArchiveSheetSize readerTextSheetSize(BuildContext context, String text) {
+  if (MediaQuery.textScalerOf(context).scale(16) > 20 || text.length > 120) {
+    return ArchiveSheetSize.large;
+  }
+  return text.length <= 32 ? ArchiveSheetSize.small : ArchiveSheetSize.medium;
 }
 
 /// Picks one continuous range in the unchanged input text. Source/book mapping
@@ -34,8 +34,8 @@ Future<TextRange?> showReaderTextRangePicker({
 }) => showJellySheet<TextRange>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: readerTextSheetHeightFactor(context, text),
-  maxWidth: 640,
+  secondary: true,
+  size: readerTextSheetSize(context, text),
   builder: (sheet) => Padding(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
     child: Column(
@@ -44,7 +44,10 @@ Future<TextRange?> showReaderTextRangePicker({
         Row(
           children: [
             Expanded(
-              child: ArchiveSection(title: title, code: 'READER / TEXT PICKER'),
+              child: ArchiveSheetHeading(
+                title: title,
+                code: 'READER / TEXT PICKER',
+              ),
             ),
             ArchiveIconButton(
               tooltip: '取消选择文字',
@@ -75,7 +78,7 @@ Future<TextRange?> showReaderTextRangePicker({
             maxSelectionRunes: maxSelectionRunes,
             segmentProvider: segmentProvider,
             stableScrollGeometry: stableScrollGeometry,
-            onConfirm: (range) => Navigator.pop(sheet, range),
+            onConfirm: (range) => ArchiveSheetNavigator.finish(sheet, range),
             onCancel: () => Navigator.pop(sheet),
           ),
         ),

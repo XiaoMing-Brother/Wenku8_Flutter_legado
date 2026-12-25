@@ -117,7 +117,8 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
     final result = await showJellySheet<ReaderLook>(
       context: context,
       reduceMotion: widget.reduceMotion,
-      heightFactor: .85,
+      secondary: true,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => StatefulBuilder(
         builder: (sheet, refresh) {
           final colors = [
@@ -142,7 +143,7 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
           return ListView(
             padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
             children: [
-              ArchiveSection(
+              ArchiveSheetHeading(
                 title: '编辑 · ${initial.label}',
                 code: 'READER / THEME EDITOR',
               ),
@@ -188,6 +189,7 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
                 ),
               ),
               GlassTextButton(
+                fullWidth: true,
                 onPressed: () async {
                   final documents = BookDocuments();
                   try {
@@ -212,11 +214,13 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
               if (draft.backgroundImage != null ||
                   draft.theme?.imageUrl != null)
                 GlassTextButton(
+                  fullWidth: true,
                   onPressed: () =>
                       refresh(() => draft = update(replaceImage: true)),
                   child: const AppText('使用纯色背景'),
                 ),
               GlassTextButton(
+                fullWidth: true,
                 onPressed: () async {
                   final current = initial.theme;
                   var original = current;
@@ -240,15 +244,17 @@ class _ReaderThemeShelfState extends State<ReaderThemeShelf> {
                 child: const AppText('恢复原配色'),
               ),
               GlassTextButton(
+                fullWidth: true,
                 selected: true,
                 onPressed: () {
                   if (form.currentState!.validate()) {
-                    Navigator.pop(sheet, draft);
+                    ArchiveSheetNavigator.finish(sheet, draft);
                   }
                 },
                 child: const AppText('保存主题'),
               ),
               GlassTextButton(
+                fullWidth: true,
                 onPressed: () => Navigator.pop(sheet),
                 child: const AppText('取消'),
               ),

@@ -44,7 +44,7 @@ extension _ShelfRows on _ShelfPageState {
   }
 
   String _progressLabel(Novel book) => isPendingBook(book.id)
-      ? '待匹配'
+      ? state.pendingBook(book.id)?.shelfLabel ?? '待匹配'
       : !state.hasRead(book.id)
       ? '未读'
       : state.finishedReading(book)
@@ -57,7 +57,7 @@ extension _ShelfRows on _ShelfPageState {
     key: ValueKey('shelf-grid-book-${book.id}'),
     book: book,
     sourceLabel: isPendingBook(book.id)
-        ? '待匹配'
+        ? state.pendingBook(book.id)?.shelfLabel ?? '待匹配'
         : state.combinedShelf
         ? bookshelfSource(book.id, _offline)
         : null,
@@ -81,11 +81,15 @@ extension _ShelfRows on _ShelfPageState {
       key: ValueKey('shelf-book-${book.id}'),
       novel: book,
       sourceLabel: isPendingBook(book.id)
-          ? '待匹配'
+          ? state.pendingBook(book.id)?.shelfLabel ?? '待匹配'
           : state.combinedShelf
           ? bookshelfSource(book.id, _offline)
           : null,
-      supportingText: isPendingBook(book.id) ? '点开自动搜索书源' : null,
+      supportingText: switch (state.pendingBook(book.id)?.isLocalReference) {
+        true => '点开选择原文件',
+        false => '点开自动搜索书源',
+        null => null,
+      },
       code: isPendingBook(book.id) ? 'PENDING' : null,
       showAuthor: display.author,
       sourceText: display.category ? _shelfCategoryLabel(book.id) : null,
@@ -272,29 +276,31 @@ extension _ShelfRows on _ShelfPageState {
   }
 
   Widget _emptyShelfNotice({required bool filtered}) {
-    final String title;
-    final String message;
-    if (_cacheOnly) {
-      title = '没有可离线阅读的书';
-      message = '已缓存的收藏和本地导入书籍会显示在这里。';
-    } else if (filtered) {
-      title = '没有符合条件的书';
-      message = '换个关键词、分类或阅读状态再试。';
-    } else {
-      title = '书架还空着';
-      message = '收藏喜欢的书，或点击右上角更多按钮导入书籍。';
+    final searching = _query.text.trim().isNotEmpty;
+    if (searching || filtered) {
+      return ContentNotice(
+        icon: CupertinoIcons.search,
+        title: '没有符合条件的书',
+        message: '换个关键词、分类或阅读状态再试。',
+        actionLabel: searching ? '清除搜索' : '清除筛选',
+        onRetry: searching
+            ? () => _rebuild(_query.clear)
+            : () => unawaited(_clearShelfFilters()),
+      );
     }
-    final VoidCallback? action = _cacheOnly
-        ? null
-        : filtered
-        ? () => unawaited(_clearShelfFilters())
-        : _openShelfSearch;
+    if (_cacheOnly) {
+      return const ContentNotice(
+        icon: CupertinoIcons.book,
+        title: '没有可离线阅读的书',
+        message: '已缓存的收藏和本地导入书籍会显示在这里。',
+      );
+    }
     return ContentNotice(
-      icon: filtered ? CupertinoIcons.search : CupertinoIcons.book,
-      title: title,
-      message: message,
-      onRetry: action,
-      actionLabel: filtered ? '清除筛选' : '搜索图书',
+      icon: CupertinoIcons.book,
+      title: '书架还空着',
+      message: '收藏喜欢的书，或点击右上角更多按钮导入书籍。',
+      onRetry: _openShelfSearch,
+      actionLabel: '搜索图书',
     );
   }
 

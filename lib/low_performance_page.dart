@@ -180,11 +180,9 @@ class _LowPerformancePageState extends State<LowPerformancePage> {
               const SizedBox(height: 6),
               AppText(
                 description,
-                style: TextStyle(
-                  fontSize: UiSkinTokens.of(context).modern ? 13 : 12,
-                  height: 1.4,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: appListDetailStyle(context),
               ),
             ],
           ),

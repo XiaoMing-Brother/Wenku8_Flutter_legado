@@ -434,8 +434,7 @@ Future<void> showReadingMomentsHistory(
 }) => showJellySheet<void>(
   context: context,
   reduceMotion: reduceMotion,
-  heightFactor: .82,
-  maxWidth: 640,
+  size: ArchiveSheetSize.large,
   builder: (context) =>
       ReadingMomentsHistorySheet(store: store, reduceMotion: reduceMotion),
 );

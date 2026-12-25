@@ -180,7 +180,7 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
       padding: const EdgeInsets.only(bottom: 14),
       child: ContentPanel(
         key: ValueKey('system-engine-${engine.id}'),
-        onTap: () => Navigator.pop(context, engine.defaultVoice),
+        onTap: () => ArchiveSheetNavigator.finish(context, engine.defaultVoice),
         child: Row(
           children: [
             Expanded(
@@ -224,7 +224,7 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
     padding: const EdgeInsets.only(bottom: 14),
     child: ContentPanel(
       key: ValueKey('system-voice-${voice.id}'),
-      onTap: () => Navigator.pop(context, voice),
+      onTap: () => ArchiveSheetNavigator.finish(context, voice),
       child: Row(
         children: [
           Expanded(
@@ -270,6 +270,12 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
           padding: const EdgeInsets.fromLTRB(24, 8, 14, 12),
           child: Row(
             children: [
+              if (_engine == null && ArchiveSheetNavigator.isDetail(context))
+                GlassIconButton(
+                  icon: CupertinoIcons.chevron_back,
+                  label: '返回上一级',
+                  onPressed: () => Navigator.maybePop(context),
+                ),
               if (_engine != null)
                 GlassIconButton(
                   icon: CupertinoIcons.back,
@@ -280,6 +286,7 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
                 child: ArchiveSection(
                   title: _engine?.name ?? '朗读引擎',
                   code: 'AUDIO / SYSTEM ENGINES',
+                  centeredTitle: ArchiveSheetNavigator.isDetail(context),
                 ),
               ),
               GlassIconButton(
@@ -287,11 +294,12 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
                 label: '重新检测引擎',
                 onPressed: _busy ? null : () => _load(_engine),
               ),
-              GlassIconButton(
-                icon: CupertinoIcons.xmark,
-                label: '关闭朗读引擎',
-                onPressed: () => Navigator.pop(context),
-              ),
+              if (!ArchiveSheetNavigator.isDetail(context) || _engine != null)
+                GlassIconButton(
+                  icon: CupertinoIcons.xmark,
+                  label: '关闭朗读引擎',
+                  onPressed: () => Navigator.pop(context),
+                ),
             ],
           ),
         ),
@@ -315,10 +323,12 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
                         !_busy &&
                         _engines.isEmpty &&
                         _error == null)
-                      AppText(
-                        LocalPlatform.harmony
+                      ContentNotice(
+                        icon: CupertinoIcons.speaker_2,
+                        title: '没有检测到系统语音引擎',
+                        message: LocalPlatform.harmony
                             ? '此设备没有提供系统语音服务，可选择在线音色或自定义接口。'
-                            : '没有检测到系统 TTS 引擎。安装支持文字转语音的引擎后，点右上角重新检测。',
+                            : '安装支持文字转语音的引擎后，点右上角重新检测。',
                       ),
                   ],
                 );
@@ -333,6 +343,7 @@ class _SystemSpeechEnginesPanelState extends State<SystemSpeechEnginesPanel>
                 children: [
                   const SizedBox(height: 16),
                   GlassTextButton(
+                    fullWidth: true,
                     onPressed: _settings,
                     child: AppText(
                       LocalPlatform.ios

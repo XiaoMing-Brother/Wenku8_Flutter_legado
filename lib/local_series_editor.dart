@@ -117,7 +117,7 @@ class _LocalSeriesEditorState extends State<LocalSeriesEditor> {
     final selected = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      heightFactor: .68,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
@@ -259,7 +259,8 @@ class _LocalSeriesEditorState extends State<LocalSeriesEditor> {
     final value = await showJellySheet<String>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      builder: (sheet) => Padding(
+      size: ArchiveSheetSize.small,
+      builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -305,7 +306,7 @@ class _LocalSeriesEditorState extends State<LocalSeriesEditor> {
     final added = await showJellySheet<List<int>>(
       context: context,
       reduceMotion: widget.library.reduceMotion,
-      heightFactor: .82,
+      size: ArchiveSheetSize.large,
       builder: (_) => _AddVolumesSheet(books: candidates),
     );
     if (mounted && added != null) {

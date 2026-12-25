@@ -12,7 +12,7 @@ Future<void> showBlockedTagsSettings(
 }) => showJellySheet<void>(
   context: context,
   reduceMotion: state.reduceMotion,
-  heightFactor: .75,
+  size: ArchiveSheetSize.large,
   builder: (_) => DiscoveryFilters(
     sort: feed.sort,
     books: feed.allItems,

@@ -73,6 +73,7 @@ class _WidgetCardsPageState extends State<ReadingWidgetSettingsPage> {
     final design = await showJellySheet<ReadingWidgetDesign>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      size: ArchiveSheetSize.medium,
       builder: (context) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -298,6 +299,7 @@ class _ReadingWidgetSettingsPageState extends State<ReadingWidgetCardEditor> {
     final value = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
+      size: ArchiveSheetSize.small,
       builder: (_) => _ReadingGoalEditor(initial: _controller.dailyGoalMinutes),
     );
     if (value != null && mounted) await _configure(dailyGoalMinutes: value);
@@ -533,7 +535,7 @@ class _ReadingGoalEditorState extends State<_ReadingGoalEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => SingleChildScrollView(
     padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
     child: Column(
       mainAxisSize: MainAxisSize.min,
@@ -555,9 +557,14 @@ class _ReadingGoalEditorState extends State<_ReadingGoalEditor> {
           ),
         ),
         const SizedBox(height: 24),
-        GlassTextButton(onPressed: _save, child: const AppText('保存')),
+        GlassTextButton(
+          fullWidth: true,
+          onPressed: _save,
+          child: const AppText('保存'),
+        ),
         const SizedBox(height: 8),
         GlassTextButton(
+          fullWidth: true,
           onPressed: () => Navigator.pop(context),
           child: const AppText('取消'),
         ),

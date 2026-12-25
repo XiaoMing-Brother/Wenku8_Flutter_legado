@@ -205,85 +205,85 @@ class _ReaderFindPanelState extends State<ReaderFindPanel> {
                   onSubmitted: (_) => _search(),
                 ),
                 const SizedBox(height: 12),
-                Text(
-                  _searching
-                      ? '正在查找…'
-                      : _query.text.trim().isEmpty
-                      ? '仅查找已加载的本章正文，点按结果跳到原文。'
-                      : _query.text.trim().length > 120
-                      ? '查找文字请控制在 120 字以内'
-                      : _result.matches.isEmpty
-                      ? '本章没有匹配文字'
-                      : _result.truncated
-                      ? '显示前 500 处匹配，请缩短查找范围'
-                      : '${_result.matches.length} 处匹配',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                if (!_searching &&
+                    _query.text.trim().isNotEmpty &&
+                    _query.text.trim().length <= 120 &&
+                    _result.matches.isEmpty)
+                  ContentNotice(
+                    icon: CupertinoIcons.search,
+                    title: '本章没有匹配文字',
+                    actionLabel: '清除搜索',
+                    onRetry: _query.clear,
+                  )
+                else
+                  AppText(
+                    _searching
+                        ? '正在查找…'
+                        : _query.text.trim().isEmpty
+                        ? '仅查找已加载的本章正文，点按结果跳到原文。'
+                        : _query.text.trim().length > 120
+                        ? '查找文字请控制在 120 字以内'
+                        : _result.truncated
+                        ? '显示前 500 处匹配，请缩短查找范围'
+                        : '${_result.matches.length} 处匹配',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
         ),
         if (!_searching)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
-            sliver: SliverList.builder(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
+            sliver: SliverList.separated(
+              separatorBuilder: (_, _) => const SizedBox(height: 14),
               itemCount: _result.matches.length,
               itemBuilder: (context, index) {
                 final match = _result.matches[index];
                 final text = widget.content.paragraphs[match.paragraph];
                 final start = math.max(0, match.start - 24);
                 final end = math.min(text.length, match.end + 56);
-                return JellyTapSurface(
+                return ContentPanel(
                   key: ValueKey('reader-find-result-$index'),
                   onTap: () {
                     FocusScope.of(context).unfocus();
                     Navigator.pop(context, match);
                   },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 14,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '第 ${match.paragraph + 1} 段 · ${index + 1}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.onSurfaceVariant,
-                          ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      AppText(
+                        '第 ${match.paragraph + 1} 段 · ${index + 1}',
+                        style: appListTitleStyle(context),
+                      ),
+                      const SizedBox(height: 5),
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text:
+                                  '${start > 0 ? '…' : ''}${text.substring(start, match.start)}',
+                            ),
+                            TextSpan(
+                              text: text.substring(match.start, match.end),
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            TextSpan(
+                              text:
+                                  '${text.substring(match.end, end)}${end < text.length ? '…' : ''}',
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 5),
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              TextSpan(
-                                text:
-                                    '${start > 0 ? '…' : ''}${text.substring(start, match.start)}',
-                              ),
-                              TextSpan(
-                                text: text.substring(match.start, match.end),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              TextSpan(
-                                text:
-                                    '${text.substring(match.end, end)}${end < text.length ? '…' : ''}',
-                              ),
-                            ],
-                          ),
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
+                        style: appListDetailStyle(context),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
                   ),
                 );
               },
@@ -394,6 +394,7 @@ class ReaderHighlightText extends StatelessWidget {
         child: rendered,
       );
     }
+
     return _annotate(
       context,
       continuesParagraph && alignment == TextAlign.justify
@@ -573,15 +574,14 @@ class ReaderHighlightText extends StatelessWidget {
           continue;
         }
         // 用户自己划了线的区间，自动下划线让位，底色和边框不受影响。
-        final cuts =
-            <int>{
-              hit.start,
-              hit.end,
-              for (final range in userUnderlines) ...[
-                range.$1.clamp(hit.start, hit.end),
-                range.$2.clamp(hit.start, hit.end),
-              ],
-            }.toList()..sort();
+        final cuts = <int>{
+          hit.start,
+          hit.end,
+          for (final range in userUnderlines) ...[
+            range.$1.clamp(hit.start, hit.end),
+            range.$2.clamp(hit.start, hit.end),
+          ],
+        }.toList()..sort();
         for (var i = 0; i + 1 < cuts.length; i++) {
           final start = cuts[i], end = cuts[i + 1];
           if (end <= start) continue;
@@ -589,12 +589,7 @@ class ReaderHighlightText extends StatelessWidget {
             (range) => start < range.$2 && end > range.$1,
           );
           paintedRules.add(
-            ReaderRulePaintRange(
-              start,
-              end,
-              rule,
-              paintUnderline: !covered,
-            ),
+            ReaderRulePaintRange(start, end, rule, paintUnderline: !covered),
           );
         }
       }

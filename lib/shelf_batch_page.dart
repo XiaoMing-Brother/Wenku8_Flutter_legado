@@ -143,7 +143,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
     }());
   }
 
-  int _addedAt(int id) => isLocalBook(id)
+  int _addedAt(int id) => isLocalBook(id) && state.addedAt(id) == 0
       ? _offline?.local?.importedAt(id) ?? 0
       : state.addedAt(id);
 
@@ -209,7 +209,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
     final chosen = await showJellySheet<String>(
       context: context,
       reduceMotion: state.reduceMotion,
-      heightFactor: .7,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         child: Column(
@@ -305,7 +305,7 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
           if (picked.isNotEmpty && offline != null)
             GlassMenuItem(
               order: 7,
-              label: '只清除缓存',
+              label: '只删除缓存',
               icon: CupertinoIcons.arrow_counterclockwise,
               onPressed: () => Navigator.pop(menu, 'cache'),
             ),
@@ -393,13 +393,20 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
   }
 
   Future<void> _switchSource(Set<int> ids) async {
+    final books = [
+      for (final id in ids)
+        if (!isLocalBook(id) && state.pendingBook(id)?.isLocalReference != true)
+          ?_known(id),
+    ];
+    if (books.isEmpty) {
+      showNovelFeedback(context, '没有可换源的联网书籍');
+      return;
+    }
     final library = bookSourceLibraryOf(widget.repository);
     if (library == null) {
       showNovelFeedback(context, '当前书库不支持书源换源');
       return;
     }
-    final books = [for (final id in ids) ?_known(id)];
-    if (books.isEmpty) return;
     _selection.clear();
     await pushNovelPage<void>(
       context,
@@ -539,21 +546,21 @@ class _ShelfBatchPageState extends State<ShelfBatchPage> {
     }
     final confirmed = await confirmNovelAction(
       context,
-      title: '清除 ${cached.length} 本书的缓存？',
-      message: '只移除本机缓存的正文与插图，书籍仍留在书架，阅读进度保留。',
+      title: '删除离线缓存？',
+      message: '将从本机删除 ${cached.length} 本书的离线正文与插图。书架和阅读进度保留，离线阅读需重新缓存。',
       destructive: true,
-      confirmLabel: '清除缓存',
+      confirmLabel: '删除离线缓存',
       reduceMotion: state.reduceMotion,
     );
     if (!confirmed || !mounted) return;
     try {
       await cache.removeBooks(cached);
     } catch (_) {
-      if (mounted) showNovelFeedback(context, '清除缓存失败，请重试');
+      if (mounted) showNovelFeedback(context, '删除缓存失败，请重试');
       return;
     }
     if (!mounted) return;
-    showNovelFeedback(context, '已清除 ${cached.length} 本书的缓存');
+    showNovelFeedback(context, '已删除 ${cached.length} 本书的缓存');
   }
 
   /// 批量移出书架；本地导入书交给本地书库流程处理。

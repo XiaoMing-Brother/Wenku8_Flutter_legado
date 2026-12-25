@@ -140,7 +140,7 @@ class _IllustrationLayoutPageState extends State<IllustrationLayoutPage> {
     final selected = await showJellySheet<int>(
       context: context,
       reduceMotion: widget.state.reduceMotion,
-      heightFactor: .78,
+      size: ArchiveSheetSize.large,
       builder: (sheet) => ListView.separated(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         itemCount: ids.length + 1,

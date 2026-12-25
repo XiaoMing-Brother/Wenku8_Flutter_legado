@@ -138,7 +138,7 @@ class OfflineBookMenu extends StatelessWidget {
     return showJellySheet<(int, int)>(
       context: context,
       reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
-      heightFactor: .56,
+      size: ArchiveSheetSize.medium,
       builder: (sheet) => StatefulBuilder(
         builder: (context, setLocal) {
           final count = end - start + 1;
@@ -181,6 +181,7 @@ class OfflineBookMenu extends StatelessWidget {
                 ),
                 const Spacer(),
                 GlassTextButton(
+                  fullWidth: true,
                   key: const ValueKey('cache-range-confirm'),
                   onPressed: () => Navigator.pop(sheet, (start, end)),
                   child: const AppText('开始缓存'),
@@ -276,6 +277,7 @@ class OfflineBookMenu extends StatelessWidget {
         if (await _confirmClear(
           context,
           bookTitle: novel.title,
+          bookCount: 1,
           reduceMotion: reduceMotion,
         )) {
           try {
@@ -291,6 +293,7 @@ class OfflineBookMenu extends StatelessWidget {
 Future<bool> _confirmClear(
   BuildContext context, {
   String? bookTitle,
+  required int bookCount,
   bool reduceMotion = false,
 }) async {
   final single = bookTitle != null;
@@ -299,7 +302,7 @@ Future<bool> _confirmClear(
     title: single ? '删除离线缓存？' : '删除全部离线缓存？',
     message: single
         ? '「$bookTitle」的离线正文与插图会从本机缓存移除，书架、阅读进度和书签保留，也不需要重新导入书籍。'
-        : '所有离线正文与插图会从本机缓存移除，书架、阅读进度和书签保留。',
+        : '本机缓存和任务共涉及 $bookCount 本书。将停止缓存任务并删除全部离线正文与插图。书架、阅读进度和书签保留，离线阅读需重新缓存。',
     destructive: true,
     confirmLabel: single ? '删除离线缓存' : '删除全部离线缓存',
     reduceMotion: reduceMotion || MediaQuery.disableAnimationsOf(context),
@@ -346,6 +349,7 @@ class _OfflineVolumeCacheSheetState extends State<OfflineVolumeCacheSheet> {
         if (snapshot.hasError) {
           return Center(
             child: GlassTextButton(
+              fullWidth: true,
               onPressed: () =>
                   setState(() => _loaded = widget.repository.loadCache()),
               child: const AppText('缓存信息读取失败，点按重试'),
@@ -751,7 +755,22 @@ class _OfflineCachePageState extends State<OfflineCachePage> {
   );
 
   Future<void> _clear(BuildContext context) async {
-    if (!await _confirmClear(context, reduceMotion: widget.reduceMotion)) {
+    try {
+      await _loaded;
+    } catch (_) {
+      if (context.mounted) _storageFailure(context);
+      return;
+    }
+    if (!context.mounted) return;
+    final ids = {
+      for (final book in widget.repository.cache.books) book.novel.id,
+      for (final job in widget.repository.jobs) job.novel.id,
+    };
+    if (!await _confirmClear(
+      context,
+      bookCount: ids.length,
+      reduceMotion: widget.reduceMotion,
+    )) {
       return;
     }
     try {

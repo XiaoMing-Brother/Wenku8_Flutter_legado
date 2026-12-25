@@ -49,7 +49,6 @@ class LegadoBackupReport {
 /// Legado 备份里支持的文件名与展示名。顺序即报告顺序。
 const legadoBackupFiles = <String, String>{
   'bookSource.json': '书源',
-  'homepageModules.json': '首页模块',
   'replaceRule.json': '替换净化',
   'highlightRule.json': '高亮规则',
   'dictRule.json': '字典规则',
@@ -186,30 +185,6 @@ Future<LegadoBackupReport> importLegadoBackup({
         }
       } on FormatException catch (error) {
         failed.add('书源导入失败：${error.message}');
-      }
-    }
-  }
-
-  final homepage = entries['homepagemodules.json'];
-  if (homepage != null) {
-    if (organization == null) {
-      skipped.add('首页模块：当前没有可写入的本地设置');
-    } else {
-      try {
-        final sets = entries['homepagecustomsets.json'];
-        final groups = <String,String>{
-          if (sets != null)
-            for (final group in (jsonDecode(textOf(sets)) as List).whereType<Map>())
-              if (group['id'] is String && group['name'] is String) group['id']: group['name'],
-        };
-        final modules = jsonDecode(textOf(homepage)) as List;
-        final count = await organization.mergeHomepageModules(modules, groups);
-        imported['首页模块'] = count;
-        if (modules.length > count) {
-          skipped.add('首页模块：${modules.length - count} 条重复或缺少来源、标题');
-        }
-      } catch (_) {
-        failed.add('首页模块格式无效或保存失败');
       }
     }
   }

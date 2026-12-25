@@ -2,7 +2,6 @@ part of 'pages.dart';
 
 /// 书架页立体书架预览：加载、失败与兜底提示。
 extension _ShelfPreview on _ShelfPageState {
-
   Widget _preview(List<int> ids) {
     Widget carousel(List<Novel> books) => ArchiveFileCarousel(
       key: ValueKey((
@@ -24,7 +23,7 @@ extension _ShelfPreview on _ShelfPageState {
       animateEntrance: true,
       repeatFill: state.shelfPreferences.repeatFill,
       sourceLabel: (book) => isPendingBook(book.id)
-          ? '待匹配'
+          ? state.pendingBook(book.id)?.shelfLabel ?? '待匹配'
           : state.combinedShelf
           ? bookshelfSource(book.id, _offline)
           : null,
